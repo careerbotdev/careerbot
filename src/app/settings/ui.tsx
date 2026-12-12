@@ -11,13 +11,29 @@ import { toast } from "@/components/Toast";
 // A pane: its title (52px on medium and up; under the phone's Back as a larger title), then its settings kept to a 640px
 // measure. `back`: a pane inside a section (Compare models in AI) leads with the way back to it on medium and up (the
 // phone's Back does it there). `wide`: content that needs the width (models side by side) sets its own measure.
-export function SettingsPane({ title, size, back, wide = false, children }: { title: string; size: ScreenSize; back?: { href: string; label: string }; wide?: boolean; children: ReactNode }) {
+// `actions`: the pane's own buttons, at the right of its title (under it on a phone).
+export function SettingsPane({
+  title,
+  size,
+  back,
+  wide = false,
+  actions,
+  children,
+}: {
+  title: ReactNode;
+  size: ScreenSize;
+  back?: { href: string; label: string };
+  wide?: boolean;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   const pad = size === "large" ? "px-8" : size === "medium" ? "px-6" : "px-4";
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       {size === "small" ? (
-        <div className={`${pad} pt-1 pb-3`}>
+        <div className={`${pad} flex flex-col gap-3 pt-1 pb-3`}>
           <Heading>{title}</Heading>
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
       ) : (
         <header className={`flex h-[52px] shrink-0 items-center gap-3 ${pad}`}>
@@ -27,6 +43,7 @@ export function SettingsPane({ title, size, back, wide = false, children }: { ti
             </span>
           )}
           <Heading size="md">{title}</Heading>
+          {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
         </header>
       )}
       <div className={`@container flex w-full flex-col gap-8 pt-2 pb-8 ${wide ? "" : "max-w-176"} ${pad}`}>{children}</div>

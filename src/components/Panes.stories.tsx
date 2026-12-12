@@ -55,7 +55,7 @@ function Screen({ size, current, width, height = 900, children }: { size: Screen
                   { label: "Today", icon: "today", href: "/" },
                   { label: "Review", icon: "review", href: "/review", count: 14 },
                   { label: "Pursuits", icon: "pursuits", href: "/pursuits" },
-                  { label: "More", icon: "more" },
+                  { label: "Search", icon: "search" }, { label: "More", icon: "more" },
                 ],
               }}
             />

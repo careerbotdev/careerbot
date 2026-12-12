@@ -3,6 +3,7 @@ import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { parsePhoneNumberFromString } from "libphonenumber-js";
 import { requireWorkspace } from "./workspaces";
+import { syncSoon } from "./driveSoon";
 
 // Phones are shown the standard way however they were typed: (512) 555-0142 for US numbers, international format
 // otherwise. Anything that isn't a valid number is kept as typed.
@@ -35,5 +36,6 @@ export const save = mutation({
     const p = await ctx.db.query("profiles").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
     if (p) await ctx.db.patch(p._id, fields);
     else await ctx.db.insert("profiles", { workspaceId, ...fields });
+    await syncSoon(ctx, workspaceId);
   },
 });

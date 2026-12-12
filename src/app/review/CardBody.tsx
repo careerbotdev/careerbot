@@ -11,6 +11,7 @@ import { titleNote } from "../record/roles/words";
 import { capAll, goalIndustriesLabel, RECORD_INDUSTRIES_LABEL } from "../goals/directions/words";
 
 const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const snapshotDay = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "numeric" });
 
 // A card's sources as BuiltOn shows them: "Ironbridge story · written Sep 8", a fact with where it is.
 export function builtOn(card: Card): BuiltOnSource[] {
@@ -102,12 +103,19 @@ export function CardBody({ card }: { card: Card }) {
       return (
         <>
           <ReviewCompany name={card.name} line={card.line || undefined} fit={card.fit ?? undefined} />
+          {!card.fit && <Text size="sm" muted>Fit not assessed yet</Text>}
           {card.about && card.about !== card.line && <Text size="sm">{card.about}</Text>}
-          {card.openRoles !== null && (
-            <Text size="sm" muted>
-              {card.openRoles} open {card.openRoles === 1 ? "role" : "roles"}
-            </Text>
-          )}
+          {card.website && <a href={card.website} target="_blank" rel="noopener noreferrer" className="w-fit break-all text-body-sm leading-body-sm text-text underline decoration-border underline-offset-4 hover:decoration-text">{card.website.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>}
+          <Text size="sm" muted>
+            {card.openRoles === null ? `Open roles unknown${card.jobsAt === null ? " · no job-board snapshot yet" : ""}` : `${card.openRoles} ${card.openRoles === 1 ? "role" : "roles"} in the last saved snapshot`}
+            {card.jobsAt ? ` · ${snapshotDay.format(card.jobsAt)}` : ""}
+            {card.jobsPartial ? " · partial coverage, not the whole board" : card.openRoles !== null ? " · coverage may be incomplete" : ""}
+            {card.jobsFailedAt ? ` · latest read failed ${snapshotDay.format(card.jobsFailedAt)}` : ""}
+          </Text>
+          {card.matchingRoles !== null && <div className="flex flex-col gap-1 text-body-sm leading-body-sm">
+            <span className="text-muted">{card.matchingRoles.length} matching {card.matchingRoles.length === 1 ? "role" : "roles"} in that snapshot</span>
+            {card.matchingRoles.slice(0, 3).map((j) => <a key={j.url} href={j.url} target="_blank" rel="noopener noreferrer" className="w-fit underline decoration-border underline-offset-4 hover:decoration-text">{j.title}{j.location ? ` · ${j.location}` : ""} ↗</a>)}
+          </div>}
         </>
       );
     case "role": {
@@ -126,6 +134,13 @@ export function CardBody({ card }: { card: Card }) {
           <ReviewStatement>{card.title}</ReviewStatement>
           {card.summary && <Text>{card.summary}</Text>}
           <Chips label="Stack" items={card.stack} />
+        </>
+      );
+    case "education":
+      return (
+        <>
+          <ReviewStatement>{card.title}</ReviewStatement>
+          {card.line && <Text muted>{card.line}</Text>}
         </>
       );
     case "fact":
@@ -178,7 +193,12 @@ export function CardBody({ card }: { card: Card }) {
         </>
       );
     case "insight":
-      return <ReviewStatement>{card.text}</ReviewStatement>;
+      return (
+        <>
+          <ReviewStatement>{card.text}</ReviewStatement>
+          {card.afterCombine && <Text muted>Facts it rests on were combined; it may now tell the same story as another insight.</Text>}
+        </>
+      );
     case "skill":
       return (
         <>
@@ -201,6 +221,19 @@ export function CardBody({ card }: { card: Card }) {
         <>
           <ReviewStatement>{`${card.name} and ${card.otherName}`}</ReviewStatement>
           <Text muted>These look like the same thing. Keep one name, or keep both.</Text>
+        </>
+      );
+    case "combine":
+      return (
+        <>
+          <ul className="flex flex-col gap-2.5">
+            {card.facts.map((f) => (
+              <li key={f.id} className="text-body-md leading-body-md text-text">
+                {f.text}
+              </li>
+            ))}
+          </ul>
+          <Sides sides={[["Combined", card.text]]} />
         </>
       );
     case "duplicate":

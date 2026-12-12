@@ -5,19 +5,21 @@ sources:
   - src/app/pursuits
   - src/app/tours/pursuits.ts
   - convex/pursuitSteps.ts
+  - convex/pursuits.ts
   - convex/contactGroups.ts
+  - convex/knownShape.ts
 screen: pursuits
 ---
 
 <ScreenFacts screen="pursuits" />
 
-Pursuits is the main screen of a job search. A **role** is an open job CareerBot found and ranked for your directions. A **pursuit** is a role you decided to go after: it keeps the status, tailored resume, cover letter, answers, contacts, outreach messages and follow-ups for that one role together.
+Pursuits is the main screen of a job search. A **role** is a posting CareerBot found or you added. A **pursuit** keeps your status, tailored resume, cover letter, answers, contacts, outreach messages and follow-ups together. You can start one before there's a posting.
 
 ## Layout
 
 On a large screen there are three parts: the list on the left, the open role or pursuit beside it, and, when you ask for it, a third pane with the tailored resume, **Ask about this role** or a message. On a medium screen the third pane slides over as a drawer; on a phone it is a sheet.
 
-The address keeps what is open, so a link to a role opens it again.
+The address keeps what is open. A link to a role opens its pursuit once you’ve started it, even after you close the pursuit.
 
 With nothing open, the item side shows **By direction**: for each direction, how many pursuits were started, contacted, applied to (a pursuit can be both), interviewed, got offers and closed (and why), **What stands out**, and **Where roles come from** with each company's job board and **Check again**.
 
@@ -33,6 +35,28 @@ The tabs:
 On a narrow screen tabs fold into **More**. Above the list, **Direction** shows one direction's roles. On **All roles** and **Interested**, **+ Filter** adds role filters (score, pay, place, work setup, posted within, company, seniority, years asked, employment type, rating, travel, clearance and visa sponsorship); most can also **Include roles that don’t say**. **Clear** puts them back. **Posted within** counts whole days in UTC: 7 days is today and the six days before it; with no roles that new, the list says **No roles posted in the last 7 days** (or the days you chose).
 
 Each row shows the fit score, title, company and place, its status or next step, and when it was posted. A role listed in several places is one row. At the end, folded: **Against your limits** (roles that state pay, a place, a level, travel, a schedule, an employer, a clearance or a visa against a firm limit, each saying which) and **Other roles** (not the work of your directions).
+
+The score is about the work. Check the recommendation before applying: a firm conflict can outweigh a high score. A missed preference lowers the role's place in Best fit order. Missing details are things to ask about, not automatic failures. Try a different direction if your limits differ by direction.
+
+While selecting, <Kbd>I</Kbd> and <Kbd>R</Kbd> rate the checked roles, not the role open beside the list. Press <Kbd>Esc</Kbd> to leave selection.
+
+## Add a role or link one to a pursuit
+
+Already talking to a company? Open that pursuit first. On **Role**, choose **Attach a role**. Pick a saved posting by title and location, even if it's no longer listed. If the company has two openings with the same title, check the location, link and description before you choose **Confirm link**. A company name alone never links a posting.
+
+- No readable posting? Choose **Paste a posting**. Enter the job title and, if you know it, the location. Paste the description, an `https://` link or both. **Review** shows what you'll save. **Cancel** leaves the pursuit and your saved roles alone.
+- Starting from scratch? In the list's ⋯ menu, choose **Add a role**. Pick the employer from your companies and, if you like, a direction. Enter the posting as above, then choose **Review** and **Start pursuit**. You can also choose **Paste a posting** beside an unreadable board in **By direction**.
+- If the role is already saved, review that version instead of adding a second copy. If another pursuit has it, **Open pursuit** shows that pursuit, even if it's closed or for a different direction.
+
+Saving a role is free. A link alone is a bookmark: it won't supply a description. To fill it in later, choose **Change linked role**, then **Add the missing description**.
+
+## Prepare for an interview
+
+On **Role**, open **Saved description** to read the copy kept for interview prep. If the listing changes, the latest posting appears separately. Closing a listing doesn't erase your copy. Use **Ask about this role** to try a question such as “Which two stories should I tell about leading a warehouse rollout?” When you're Interviewing, **Prepare for the interview** (**Prepare** on a phone) opens the same conversation.
+
+To correct a link or save a newer version, choose **Change linked role**, review the posting and choose **Confirm link**. This replaces the interview copy. The timeline records the change. Your direction, notes, contacts, earlier answers, letters and sent materials stay with the pursuit. Tailored drafts stay with their original role. Review old wording before using it for a different opening.
+
+A [connected chat](/docs/using/settings) can use the saved version only when you've shared both pursuits and job postings. It never visits a posting link or changes the pursuit.
 
 ## Decide on a role
 
@@ -58,25 +82,43 @@ There are two ways into a role, and they carry equal weight:
 - **Apply**: send your tailored resume, letter and answers through the posting, then mark it Applied.
 - **Outreach**: write to the people who hire (the hiring manager, someone on the team or a recruiter) with a short outreach message from your record, sent from your own email.
 
-While a pursuit is Preparing and its resume is tailored, the Overview shows both as check boxes. Tick one or both. The choice only changes the next steps CareerBot suggests: **Open the posting** and **Find contacts** stay on every pursuit, and an outreach message marked sent or **Applied** counts on its path whatever you ticked.
+While a pursuit is Preparing and its resume is tailored, the Overview shows both as check boxes. Tick one or both. The choice only changes the next steps CareerBot suggests. **Open the posting** is available if you have a link. An outreach message marked sent or **Applied** counts on its path whatever you ticked.
 
-A pursuit started with **Start outreach** on a company has no open role: it's titled with what you're after, says No open role in the list, is on the Outreach path, and has only Overview, Role, People and Notes. Its **Role** tab shows what the company does and the direction the pursuit is for, and is left out when neither is known.
+A pursuit started with **Start outreach** on a company starts without a role. It's titled with what you're after, says No open role in the list, and has only Overview, Role, People and Notes until you attach a posting.
 
 Its tabs:
 
 <Terms>
-<Term title="Overview">The next step (from the path), **Outreach** and **Apply** while it's being prepared, the interview date, the follow-up draft when one is due, and the **Timeline** of everything that happened.</Term>
-<Term title="Role">The role as it showed before you started it: **About the job**, **For you**, the fit for each direction with its stretch, the **Full description**, your notes on the role, and its **Details** beside (under it on smaller screens).</Term>
+<Term title="Overview">The next step (from the path), **Outreach** and **Apply** while it's being prepared, the interview date, the follow-up draft when one is due, **What you know** on an internal move, and the **Timeline** of everything that happened. Choose **Earlier events** to read further back on a long timeline.</Term>
+<Term title="Role">Your saved interview copy, the latest job details, fit for each direction when scored, and your notes on the role. Without a posting, see what the company does, your direction and **Attach a role**.</Term>
 <Term title="Resume">The tailored resume. **Tailor a resume** writes one for this posting from your direction's resume, with **Requirements** showing how you cover each one. Once you apply, it's **Kept as sent**.</Term>
-<Term title="Letter">**Write a cover letter** from your approved record and the tailored resume. **Write it again** keeps earlier versions.</Term>
-<Term title="Answers">Answers to the application's questions you kept from Ask, or added with **Add an answer**.</Term>
+<Term title="Letter">**Write a cover letter** from your stories, your approved record and the tailored resume. **Write it again** keeps earlier versions.</Term>
+<Term title="Answers">Answers to the application's questions you kept from Ask, or added with **Add an answer**. They form one document, up to 2 MB including the passages they cite. If an answer or the document is too long, shorten it and save again. Earlier answers aren't cut to fit.</Term>
 <Term title="People">**Find contacts** at the company (free), in three groups: **Hiring manager**, **Team** and **Recruiting**. A person's ⋯ menu moves them to another group. **Add a contact** adds someone you know, with the email you type (free). When someone answers, **Mark a reply** (in their ⋯ menu or under the message) records it and moves the pursuit to In conversation if it's behind. Revealing an email costs **1 Apollo credit**. **Draft a message** writes an outreach message; **Copy and open Mail** opens it in your email, and you mark it sent. The first one marked sent moves the pursuit to Contacted. While outreach is quiet, the step due leads the tab, and the person it's for is marked **Follow up** or **Next contact**.</Term>
 <Term title="Notes">Your own dated notes.</Term>
 </Terms>
 
+### An internal move
+
+A pursuit at the company you work at now is an internal move, and says **Internal move** beside its title. CareerBot tells from your record: an approved role with no end date at that company. When the names don't match (a brand of the company your record names, or its parent), **I work here now** in the pursuit's ⋯ menu says so yourself; **I don’t work here** says the opposite, and **Tell from my record** drops your own answer. Each is free, and <Kbd>U</Kbd> undoes it.
+
+The Overview of an internal move has **What you know**. Type, paste or dictate what you know as an insider (who suggested it, why the role is open, what your manager said) and choose **Sort it**: one AI call from your AI budget, its cost shown beside it. What you said is sorted into three kinds, each used only where it says:
+
+- **For your record**: a piece of work you did, kept together as one story (the problem, what you did, what came of it) however many paragraphs you told it in. Approved, it's added to the end of the story of the job you hold there, for you to take or leave on that story; with no story for that job, it's kept as a note under the job, so resumes and fit use it from then on.
+- **For this pursuit only**: why the role is open, its terms, what you want from the move, and your case for it (what you'd bring, why you'd be good at it). **Ask about this role** uses it; it never goes on a resume.
+- **People who back you**: who they are, what they said and how they can help. They're kept on this pursuit, and **Ask about this role** uses them.
+
+Nothing is used until you approve it. **Approve**, **Edit** or **Leave out** each one, or **Approve all**; <Kbd>U</Kbd> undoes a decision, and **Put back** returns one you left out. Something for your record is sent a moment after you approve it, together with whatever else you approved by then, as one addition to your job's story (or one note); until then you can still edit it or put it back. Then it says **Sent to Review**: its words are changed there, and leaving it out afterwards stops it here.
+
+**Tailor a resume** for an internal move writes for colleagues: readers who know the company and its systems and can check every line. It says what you did at its true size, never rounded up and never undersold, uses the company's own names for products and systems where your record gives them, leads with your work there, and offers no other title for the job you hold there now.
+
 <Shot id="role-tab" alt="The Role tab of a pursuit at Loadstar Systems, now Interviewing: the role as it showed before it was started, with About the job, For you, its fit for each of Wren’s directions and its stretch." />
 
-**Ask about this role** (<Kbd>/</Kbd>) opens beside the pursuit. Paste an application question or ask anything; answers come from your approved record, the resume and the posting. **Keep** saves an answer to Answers.
+**Ask about this role** (<Kbd>/</Kbd>) opens beside the pursuit. Paste an application question or ask anything; answers come from your stories, your approved record, the resume and the posting. **Keep** saves an answer to Answers. If a story it quotes has changed, ask again before keeping the answer.
+
+Check the passages in **Built on** before using a letter, answer or message. A passage shows where an idea came from, not whether the wording is accurate. Check that the draft distinguishes your work from the team's and estimates from results. Greetings, advice and details of a posting need no story.
+
+If an answer, cover letter or message pauses, **Resume** tries the same request again within your budget. **Cancel** stops it. You can type your next question while you decide. It stays in the box until you send it. Waiting for your budget to reset or raising it also resumes paused work.
 
 ## Go in and follow up
 

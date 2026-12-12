@@ -16,7 +16,8 @@ import { toast } from "@/components/Toast";
 import { useBar } from "../../shell/ShellContext";
 import { Notice } from "../ui";
 import { KEEP_BOTH_WORDS } from "./Clash";
-import { type Clash, clashName, clashWhy, clashWith, conditionsOf, effectLong, type Effects, type Limit, ruleFieldRows } from "./words";
+import { LimitEffect } from "./LimitEffect";
+import { type Clash, clashName, clashWhy, clashWith, conditionsOf, type Effects, type Limit, ruleFieldRows } from "./words";
 
 // One form for a limit, to change it (Save and approve) or to add one (its kind first): the sentence, how firm, the
 // directions it applies to, its rule's fields, when it holds, and what it would do with these values, counted as you
@@ -49,7 +50,7 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
   const addLimit = useMutation(api.goals.addLimit);
   const rule = useRuleDraft(kind, (limit?.data.rule ?? {}) as Record<string, unknown>);
   const [value, setValue] = useState(limit?.data.value ?? "");
-  const [firm, setFirm] = useState<Firmness>(limit?.data.firm === false ? "preference" : "firm");
+  const [firm, setFirm] = useState<Firmness>(limit && limit.data.firm !== true ? "preference" : "firm");
   const [scope, setScope] = useState<string[]>(limit?.data.appliesTo ?? []);
   const [when, setWhen] = useState<string[]>(limit ? conditionsOf(limit.data) : []);
   const [error, setError] = useState<{ on: "value" | "form"; text: string } | null>(null);
@@ -65,7 +66,7 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
     const t = window.setTimeout(() => setAsked(key), 400);
     return () => window.clearTimeout(t);
   }, [key]);
-  const probe = useQuery(api.goals.effects, { draft: JSON.parse(asked) as typeof draft });
+  const probe = useQuery(api.goals.effects, !limit && !draft.rule ? "skip" : { draft: JSON.parse(asked) as typeof draft });
   const now = limit ? effects?.limits.find((l) => l.id === limit.id)?.fails : undefined;
   const clash = clashWith(limits, { id: limit?.id, kind, appliesTo: scope, when, rule: draft.rule });
   // Keep both, chosen here: saved with the limit, so the pair isn't marked as clashing (goals.keepBoth).
@@ -151,7 +152,6 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
       : null,
   );
 
-  const draftEffect = probe?.draft;
   return (
     <div ref={root} className="flex flex-col gap-5">
       <Field label="Limit" error={error?.on === "value" ? error.text : undefined} hint={limit ? undefined : "In your words. Leave it empty to word it from the rule’s values."}>
@@ -176,13 +176,16 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
       <div className="max-w-sm">
         <MultiSelect label="Only when" value={when} onChange={setWhen} options={CONDITIONS.map((c) => ({ value: c, label: CONDITION_LABELS[c] }))} empty="Always" />
       </div>
-      <p aria-live="polite" className="flex flex-wrap items-baseline gap-x-2 border-t pt-4 text-body-sm leading-body-sm">
-        <span className="font-medium text-text">With these values</span>
-        <span className="text-muted tabular-nums">
-          {draftEffect ? effectLong(firm === "firm", draftEffect.fails) : "Counting…"}
-          {now !== undefined && ` · now ${now.toLocaleString("en-US")}`}
-        </span>
-      </p>
+      <div aria-live="polite" className="flex flex-col gap-2 border-t pt-4 text-body-sm leading-body-sm">
+        <p className="font-medium text-text">With these values</p>
+        {!limit && !draft.rule ? (
+          <p className="text-muted">Set a rule to preview it, or save your sentence to have the rule read from it.</p>
+        ) : asked === key && probe?.draft ? (
+          <LimitEffect effects={probe} effect={probe.draft} firm={draft.firm} off={limit?.data.off}>
+            {now !== undefined && `Now: ${now.toLocaleString("en-US")}`}
+          </LimitEffect>
+        ) : "Counting…"}
+      </div>
       {error?.on === "form" && <ErrorLine>{error.text}</ErrorLine>}
       {!small && (
         <div className="flex flex-wrap items-center gap-2">

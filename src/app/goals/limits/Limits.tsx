@@ -48,8 +48,8 @@ export function Limits() {
   const groups: Group[] = useMemo(() => {
     const approved = limits.filter((l) => l.status === "approved");
     return [
-      { label: "Firm", rows: approved.filter((l) => l.data.firm !== false) },
-      { label: "Preference", rows: approved.filter((l) => l.data.firm === false) },
+      { label: "Firm", rows: approved.filter((l) => l.data.firm === true) },
+      { label: "Preference", rows: approved.filter((l) => l.data.firm !== true) },
       ...(show.proposed ? [{ label: "Proposed", rows: limits.filter((l) => l.status === "proposed") }] : []),
       ...(show.rejected ? [{ label: "Rejected", rows: limits.filter((l) => l.status === "rejected") }] : []),
     ];
@@ -132,7 +132,7 @@ export function Limits() {
     "separator",
     { label: "Your goals story", icon: "goals", detail: "Opens your goals story, where proposed limits are read from.", note: "Free", onSelect: () => router.push("/goals") },
     { label: "Proposed limits in Review", icon: "review", detail: "Opens Review, where proposed limits wait for you to approve or reject them.", note: "Free", onSelect: () => router.push("/review") },
-    { label: "Roles in Pursuits", icon: "pursuits", detail: "Opens every role in Pursuits, to see what your limits hide and rank lower.", note: "Free", onSelect: () => router.push("/pursuits?status=all") },
+    { label: "Roles in Pursuits", icon: "pursuits", detail: "Opens All roles, including the ones listed separately under Against your limits.", note: "Free", onSelect: () => router.push("/pursuits?status=all") },
     tour.menu,
   ];
 

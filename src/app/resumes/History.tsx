@@ -6,6 +6,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { Contact, ResumeDoc } from "../../../convex/resumeDoc";
 import { BuiltOnPeek } from "@/components/BuiltOn";
+import { quotesOf, type StoryNames } from "../storyQuotes";
 import { Button } from "@/components/Button";
 import { StatusTag } from "@/components/StatusTag";
 import { toast } from "@/components/Toast";
@@ -13,16 +14,18 @@ import { sourcesOf } from "./EditSheet";
 import { Line, ResumeSheet } from "./Sheet";
 import { useAgainNote } from "./againNote";
 import { type Change, dayTime, EXPLAIN, keptWords, plural } from "./words";
+import { WordingReview } from "./PartRewrite";
 
 // History: every kept version of a base or direction resume, newest first, each with what it changed in substance
 // from the one before (roles, results and claims added, changed or dropped, with what they rest on). A version opens
-// read only, its lines resting on a fact since edited or rejected marked; Restore makes a copy of it the current
-// version without those lines.
+// read only, its lines resting on a story since changed or rejected marked; Restore makes a copy of it the current
+// version without the lines whose story was rejected (a line whose story changed stays, offered an update).
 
 const KIND = { added: "Added", changed: "Changed", dropped: "Dropped" } as const;
 
 // One row of what changed: its kind, what, and what it rests on.
-export function ChangeRow({ c, facts, wide = false }: { c: Change; facts: Record<string, string>; wide?: boolean }) {
+export function ChangeRow({ c, facts, stories, wide = false }: { c: Change; facts: Record<string, string>; stories: StoryNames; wide?: boolean }) {
+  const sources = sourcesOf(c, facts, stories, { where: c.where ?? "your record" });
   return (
     <li className={`flex items-start gap-3 ${wide ? "border-t py-2" : ""}`}>
       <span className={`shrink-0 text-body-sm leading-body-sm text-muted ${wide ? "w-22" : "w-17"}`}>{KIND[c.kind]}</span>
@@ -31,7 +34,7 @@ export function ChangeRow({ c, facts, wide = false }: { c: Change; facts: Record
         {c.where && c.kind !== "changed" && <span className="text-muted"> at {c.where}</span>}
         {c.note && <span className="text-muted"> ({c.note})</span>}
       </span>
-      {c.factIds.length > 0 && <BuiltOnPeek align="end" sources={sourcesOf(c.factIds, facts, { where: c.where ?? "your record" })} />}
+      {sources.length > 0 && <BuiltOnPeek align="end" sources={sources} />}
     </li>
   );
 }
@@ -46,7 +49,7 @@ export function KeptRow({ kept, wide = false }: { kept: { pins: number; hidden: 
   );
 }
 
-export function HistoryPane({ directionId, facts, viewing, onView }: { directionId: Id<"items"> | null; facts: Record<string, string>; viewing: Id<"resumes"> | null; onView: (id: Id<"resumes"> | null) => void }) {
+export function HistoryPane({ directionId, facts, stories, viewing, onView }: { directionId: Id<"items"> | null; facts: Record<string, string>; stories: StoryNames; viewing: Id<"resumes"> | null; onView: (id: Id<"resumes"> | null) => void }) {
   const data = useQuery(api.resume.history, directionId ? { directionId } : {});
   const again = useAgainNote(directionId ?? "base");
   if (!data) return null;
@@ -63,7 +66,7 @@ export function HistoryPane({ directionId, facts, viewing, onView }: { direction
               {viewing === v.id && !v.current && <StatusTag tone="info">Viewing</StatusTag>}
               {v.plain && <span className="text-label leading-label text-muted">Plain text</span>}
               <span className="flex-1" />
-              {v.facts !== null && <span className="text-label leading-label text-muted tabular-nums">{plural(v.facts, "fact")}</span>}
+              {v.stories !== null ? <span className="text-label leading-label text-muted tabular-nums">{plural(v.stories, "story", "stories")}</span> : v.facts !== null && <span className="text-label leading-label text-muted tabular-nums">{plural(v.facts, "fact")}</span>}
             </span>
           );
           return (
@@ -95,7 +98,7 @@ export function HistoryPane({ directionId, facts, viewing, onView }: { direction
               ) : v.changes.length || v.kept ? (
                 <ul className="flex flex-col gap-1.5">
                   {v.changes.map((c, i) => (
-                    <ChangeRow key={i} c={c} facts={facts} />
+                    <ChangeRow key={i} c={c} facts={facts} stories={stories} />
                   ))}
                   {v.kept && <KeptRow kept={v.kept} />}
                 </ul>
@@ -116,7 +119,8 @@ export function VersionView({ id, contact, small, onCompare, onDone }: { id: Id<
   const restore = useMutation(api.resume.restore);
   const undo = useMutation(api.resume.undoRestore);
   if (!v?.doc) return null;
-  const flagged = Object.keys(v.flags).length;
+  const rejected = Object.values(v.flags).filter((f) => f === "rejected").length;
+  const changed = Object.values(v.flags).length - rejected;
   const run = () =>
     void restore({ id })
       .then((copy) => {
@@ -126,7 +130,14 @@ export function VersionView({ id, contact, small, onCompare, onDone }: { id: Id<
       .catch((e: unknown) => toast({ message: e instanceof ConvexError ? String(e.data) : "Couldn’t restore it.", icon: "failed" }));
   return (
     <>
-      <Banner tone="steel" title={`Viewing the ${dayTime(v.at)} version`} line={flagged ? `${plural(flagged, "line rests", "lines rest")} on facts you have since edited or rejected. Restoring leaves them out.` : "Restoring makes it the current version. The one you have now stays in History."}>
+      <Banner
+        tone="steel"
+        title={`Viewing the ${dayTime(v.at)} version`}
+        line={[
+          rejected ? `${plural(rejected, "line rests", "lines rest")} on a story you have since rejected. Restoring leaves them out.` : "",
+          changed ? `${plural(changed, "line rests", "lines rest")} on a story you have changed since. Restoring keeps them and offers to update them.` : "",
+        ].filter(Boolean).join(" ") || "Restoring makes it the current version. The one you have now stays in History."}
+      >
         <Button variant="primary" icon="undo" detail="Makes a copy of this version the current one." note="Free · Undo from the message" onClick={run}>
           Restore
         </Button>
@@ -134,21 +145,25 @@ export function VersionView({ id, contact, small, onCompare, onDone }: { id: Id<
           Compare with current
         </Button>
       </Banner>
-      <FlaggedSheet doc={v.doc} flags={v.flags} contact={contact} small={small} />
+      <WordingReview id={id} doc={v.written ?? v.doc} stories={v.stories} canEdit={v.current && !v.waiting} />
+      <FlaggedSheet doc={v.doc} stories={v.stories} flags={v.flags} contact={contact} small={small} />
     </>
   );
 }
 
-export function FlaggedSheet({ doc, flags, contact, small }: { doc: ResumeDoc; flags: Record<string, "edited" | "rejected">; contact: Contact | null; small: boolean }) {
+export function FlaggedSheet({ doc, flags, stories, contact, small }: { doc: ResumeDoc; stories?: StoryNames; flags: Record<string, "edited" | "rejected">; contact: Contact | null; small: boolean }) {
   return (
     <ResumeSheet
       doc={doc}
       contact={contact}
       small={small}
       parts={{
+        ...(stories && doc.summarySources?.length ? { summary: (text: string) => (
+          <div className="text-body-sm leading-body-sm text-text">{text} <BuiltOnPeek sources={quotesOf(doc.summarySources, stories)} /></div>
+        ) } : {}),
         line: (b) => {
           const flag = flags[b.text];
-          return <Line text={b.text} look={flag ? { tone: "problem", aside: <StatusTag tone={flag === "rejected" ? "problem" : "caution"}>{flag === "rejected" ? "Fact rejected" : "Fact edited since"}</StatusTag> } : {}} />;
+          return <Line text={b.text} look={flag ? { tone: "problem", aside: <StatusTag tone={flag === "rejected" ? "problem" : "caution"}>{flag === "rejected" ? "Story rejected" : "Story changed since"}</StatusTag> } : {}} />;
         },
       }}
     />

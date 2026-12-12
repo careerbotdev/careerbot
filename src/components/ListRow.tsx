@@ -25,7 +25,10 @@ export function useRowKeys<T extends HTMLElement>() {
       (last.current && rows.includes(last.current) ? last.current : undefined) ??
       rows.find((r) => r.getAttribute("aria-current") === "true" || r.getAttribute("aria-selected") === "true") ??
       rows[0];
-    for (const r of rows) r.tabIndex = r === stop ? 0 : -1;
+    for (const row of rows) {
+      const index = row === stop ? 0 : -1;
+      if (row.getAttribute("tabindex") !== String(index)) row.tabIndex = index;
+    }
   }, []);
   useLayoutEffect(rove);
 
@@ -160,6 +163,29 @@ type ListRowProps = {
   wrap?: boolean;
 };
 
+// The browser delivers initial sizes too. Measure only the tags it reports, without a layout read or an
+// extra render on mount for every row. A ref cleanup releases just its own target when a list changes.
+const tags = new Map<Element, (text: string | undefined) => void>();
+let tagSizes: ResizeObserver | undefined;
+function measureCutTag(target: Element) {
+  const cut = Array.prototype.some.call(target.querySelectorAll("*"), (el: Element) => el.scrollWidth > el.clientWidth);
+  return cut ? (target.textContent ?? undefined) : undefined;
+}
+function watchTag(box: HTMLSpanElement, change: (text: string | undefined) => void) {
+  const observer = (tagSizes ??= new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const update = tags.get(target);
+      if (update) update(measureCutTag(target));
+    }
+  }));
+  tags.set(box, change);
+  observer.observe(box);
+  return () => {
+    observer.unobserve(box);
+    tags.delete(box);
+  };
+}
+
 export function ListRow({ title, line, lead, tag, meta, actions = [], menu, selected, unread, checked = false, onCheck, selecting, href, onOpen, compact, muted, below, trail, wrap = false }: ListRowProps) {
   const checkable = !!onCheck;
   // Whether Shift was held on the box's click, which its onChange doesn't carry.
@@ -196,16 +222,16 @@ export function ListRow({ title, line, lead, tag, meta, actions = [], menu, sele
   // A tag cut short (StatusTag ends a long one in an ellipsis) puts its full words in the row's tooltip, on medium
   // screens and up; on a phone a long press is the row's menu, and the words are in what the row opens.
   const small = useSmall();
-  const [tagBox, setTagBox] = useState<HTMLSpanElement | null>(null);
   const [cutTag, setCutTag] = useState<string>();
+  const tagBox = useRef<HTMLSpanElement | null>(null);
+  const tagRef = useCallback((box: HTMLSpanElement | null) => {
+    tagBox.current = box;
+    if (box) return watchTag(box, setCutTag);
+  }, []);
+  // Re-check truncation when tag content changes without changing the clamped box width.
   useLayoutEffect(() => {
-    if (!tagBox) return;
-    const measure = () => setCutTag([...tagBox.querySelectorAll("*")].some((el) => el.scrollWidth > el.clientWidth) ? (tagBox.textContent ?? undefined) : undefined);
-    measure();
-    const seen = new ResizeObserver(measure);
-    seen.observe(tagBox);
-    return () => seen.disconnect();
-  }, [tagBox]);
+    if (tagBox.current) setCutTag(measureCutTag(tagBox.current));
+  }, [tag]);
 
   const look = below
     ? "border-transparent bg-subtle"
@@ -239,7 +265,7 @@ export function ListRow({ title, line, lead, tag, meta, actions = [], menu, sele
           }`}
         >
           {tag && (
-            <span ref={setTagBox} className="flex max-w-full min-w-0">
+            <span ref={small ? undefined : tagRef} className="flex max-w-full min-w-0">
               {tag}
             </span>
           )}
@@ -273,7 +299,7 @@ export function ListRow({ title, line, lead, tag, meta, actions = [], menu, sele
           {checkable && <Checkbox label={`Select ${title}`} hideLabel checked={checked} onChange={(on) => onCheck(on, shiftOnBox.current)} />}
         </span>
       )}
-      {cutTag && !small ? <Tooltip content={cutTag}>{main}</Tooltip> : main}
+      {tag && cutTag && !small ? <Tooltip content={cutTag}>{main}</Tooltip> : main}
       {trail && <span className="flex shrink-0 items-center gap-1 pr-[11px]">{trail}</span>}
       {/* Over the tag and date, the row's full height so nothing of the line peeks out; only the buttons take the
           pointer, so the rest of the row still opens it. */}

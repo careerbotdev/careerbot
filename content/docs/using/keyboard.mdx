@@ -10,6 +10,7 @@ sources:
   - src/components/ListRow.tsx
   - src/components/useSelection.ts
   - src/app/shell/useTour.ts
+  - src/app/shell/support.ts
 screen: shell
 ---
 
@@ -19,11 +20,13 @@ CareerBot works fully with the keyboard. Single keys act only outside text field
 
 ## ⌘K: Search or jump to
 
-<Kbd>⌘K</Kbd> (<Kbd>Ctrl+K</Kbd> on Windows and Linux) opens **Search or jump to** from anywhere, and closes it again. It finds any screen, role, company or action by name. The screen you're on lists its own actions first; then come **Go to** (every screen and sub-page), **Help** and **Account**.
+<Kbd>⌘K</Kbd> (<Kbd>Ctrl+K</Kbd> on Windows and Linux) opens **Search or jump to** from anywhere, and closes it again. It finds any screen or action by name. The screen you're on lists its own actions first; then come **Go to** (every screen and sub-page), **Help** and **Account**.
+
+Type two letters or more and it also searches everything in your workspace, whichever screen you're on: companies, roles (by title, or title and company, with their fit score), pursuits, the people at them, directions, resumes (base, direction and tailored), your record (roles and breaks, projects, skills, tools, certifications, insights and stories, matched on what they say), limits, and these docs. Each kind shows its five best matches under its own heading, and choosing one opens it where it lives. Every word you type must match. Record entries that are still proposed, or that you rejected, are found too, and marked. Searching is free.
 
 - Arrow keys move, <Kbd>↵</Kbd> opens, <Kbd>Esc</Kbd> closes.
 - <Kbd>⌘↵</Kbd> opens the choice in the pane beside, rather than in place.
-- **Help** has **All shortcuts**, **Take the tour** of the screen you're on, and on large screens **Collapse sidebar** or **Expand sidebar**.
+- **Help** has **All shortcuts**, **Contact support** (an email to team@careerbot.dev on careerbot.dev; on a copy you run yourself, a new issue on GitHub; see [Getting help](/docs/getting-help)), **Take the tour** of the screen you're on, and on large screens **Collapse sidebar** or **Expand sidebar**.
 - **Account** has **Sign out**.
 
 ## G then a letter
@@ -70,7 +73,7 @@ On a decision card, in Review and wherever a proposed item opens (Record, Goals)
 | <Kbd>U</Kbd> | **Undo** |
 | <Kbd>J</Kbd> / <Kbd>K</Kbd> | **Next** / **Previous** card |
 
-In Review the arrow keys decide too: <Kbd>→</Kbd> approves, <Kbd>←</Kbd> rejects, <Kbd>↑</Kbd> edits and <Kbd>↓</Kbd> rejects with a note. <Kbd>S</Kbd> skips: the card comes back at the end of the group. The arrows leave alone whatever already uses them: a text field, a menu, a list of rows, a slider, or an open dialog.
+In Review the arrow keys decide too: <Kbd>→</Kbd> approves, <Kbd>←</Kbd> rejects, <Kbd>↑</Kbd> edits and <Kbd>↓</Kbd> rejects with a note. On company cards, <Kbd>↑</Kbd> means **Maybe** instead: <Kbd>→</Kbd> is **Target**, <Kbd>←</Kbd> is **Not for me**, and <Kbd>↓</Kbd> asks for a note. Companies hidden by your goals keep their individual **Keep anyway** decision. <Kbd>S</Kbd> skips: the card comes back at the end of the group, without starting monitoring. The arrows leave alone whatever already uses them: a text field, a menu, a list of rows, a slider, or an open dialog.
 
 A card's other actions show their own letter on the button (for example <Kbd>M</Kbd> **Maybe** on a company to rate). Where a card asks you to write (an edit, an answer), <Kbd>⌘↵</Kbd> saves and <Kbd>Esc</Kbd> cancels.
 
@@ -83,7 +86,7 @@ Each screen's page lists its own keys. The main ones:
 | [Pursuits](/docs/using/pursuits) | <Kbd>S</Kbd> Start, <Kbd>I</Kbd> Interested, <Kbd>R</Kbd> Not for me, <Kbd>O</Kbd> open the posting, <Kbd>L</Kbd> write a letter, <Kbd>/</Kbd> Ask about this role, <Kbd>X</Kbd> select the row |
 | [Companies](/docs/using/companies) | <Kbd>T</Kbd> Target, <Kbd>M</Kbd> Maybe, <Kbd>R</Kbd> Not for me, <Kbd>E</Kbd> edit the website or job board, <Kbd>N</Kbd> add a note, <Kbd>X</Kbd> select the row |
 | [Resumes](/docs/using/resumes) | <Kbd>L</Kbd> Layout, <Kbd>H</Kbd> History, <Kbd>U</Kbd> undo a line change |
-| [Record](/docs/using/record) | <Kbd>N</Kbd> new story, <Kbd>⇧N</Kbd> quick note, <Kbd>⇧T</Kbd> Talk, <Kbd>⇧V</Kbd> Versions, <Kbd>⌘S</Kbd> save, <Kbd>F</Kbd> add a fact, <Kbd>B</Kbd> add a break |
+| [Record](/docs/using/record) | <Kbd>N</Kbd> new story, <Kbd>⇧N</Kbd> quick note, <Kbd>⇧T</Kbd> Talk, <Kbd>⇧V</Kbd> Versions, <Kbd>⌘S</Kbd> save, <Kbd>B</Kbd> add a break |
 | [Goals](/docs/using/goals) | <Kbd>E</Kbd> edit, <Kbd>⌘↵</Kbd> save, <Kbd>.</Kbd> show a direction's resume |
 
 ## Tours

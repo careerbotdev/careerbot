@@ -4,6 +4,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { BottomBar } from "@/components/BottomBar";
 import { useScreenSize } from "@/components/Panes";
 import { ShellProvider, useShellState } from "../shell/ShellContext";
+import { inPane } from "../../../.storybook/storyPane";
 import { StoryConvex, StoryRouter } from "../storyConvex";
 import { resumesFixtures } from "./fixtures";
 import { factChangeAnswers } from "./factChangeFixtures";
@@ -44,19 +45,57 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const page = () => within(document.body);
-// The first theme's pane, where a play's clicks go when the themes show side by side.
-const pane = () => within(document.querySelector<HTMLElement>("[data-theme]") ?? document.body);
 
 export const Base: Story = { render: () => <Fixture query="resume=base" /> };
+
+export const SummaryRewrite: Story = {
+  name: "Summary, reviewable rewrite",
+  render: () => <Fixture query="resume=base" />,
+  play: async ({ canvasElement }) => {
+    const summary = await inPane(canvasElement).findByRole("button", { name: "Edit the summary" });
+    summary.focus();
+    await userEvent.click(within(summary.closest<HTMLElement>("[data-tour]")!).getByRole("button", { name: "Rewrite" }));
+    await userEvent.click(await page().findByRole("button", { name: "Rewrite summary" }));
+    await expect(await inPane(canvasElement).findByText("Summary draft")).toBeVisible();
+    await expect(inPane(canvasElement).getByText("Check for a changed claim")).toBeVisible();
+    await expect(inPane(canvasElement).getByText(/we went from 41 days of supply/)).toBeVisible();
+  },
+};
+
+export const SummaryRewritePhone: Story = {
+  ...SummaryRewrite,
+  name: "Summary, reviewable rewrite (phone)",
+  globals: { viewport: { value: "mobile2" } },
+};
+
+export const LineRewrite: Story = {
+  name: "Line, reviewable rewrite",
+  render: () => <Fixture query="resume=base" />,
+  play: async ({ canvasElement }) => {
+    const words = (await inPane(canvasElement).findByText(/^Lead supply planning for 640 SKUs/)).closest<HTMLElement>("[role=button]")!;
+    words.focus();
+    await userEvent.click(within(words.closest("li")!).getByRole("button", { name: "Rewrite" }));
+    await userEvent.click(await page().findByRole("button", { name: "Rewrite this line" }));
+    await expect(await inPane(canvasElement).findByText("Line draft")).toBeVisible();
+    await expect(inPane(canvasElement).getByText("Wording change")).toBeVisible();
+    await expect(inPane(canvasElement).getByText(/I run supply planning for 640 SKUs/)).toBeVisible();
+  },
+};
+
+export const TailoredSummaryRewrite: Story = {
+  ...SummaryRewrite,
+  name: "Tailored resume, summary rewrite",
+  render: () => <Fixture query="resume=t-meridian" />,
+};
 
 export const List: Story = { name: "List (phone)", render: () => <Fixture query="" /> };
 
 export const LineBuiltOn: Story = {
   name: "Line, Built on",
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
+  play: async ({ canvasElement }) => {
     // Focus on the line shows its actions, as pointing at it does.
-    const words = (await page().findByText(/^Lead supply planning for 640 SKUs/)).closest<HTMLElement>("[role=button]")!;
+    const words = (await inPane(canvasElement).findByText(/^Lead supply planning for 640 SKUs/)).closest<HTMLElement>("[role=button]")!;
     words.focus();
     await userEvent.click(within(words.closest("li")!).getByRole("button", { name: /Built on 1: show sources/ }));
   },
@@ -64,8 +103,8 @@ export const LineBuiltOn: Story = {
 
 export const Layout: Story = {
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Layout" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Layout" }));
   },
 };
 
@@ -75,11 +114,12 @@ export const LayoutPlacement: Story = {
   name: "Layout, placed here and in your record",
   globals: { viewport: { value: "desktop" } },
   render: () => <Fixture query="resume=base" placement />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Layout" }));
-    await expect(await page().findByText("Fold, leave its lines out")).toBeVisible();
-    await expect(page().getByText("Fold, keep its lines")).toBeVisible();
-    await expect(page().getByRole("button", { name: "Use your record’s" })).toBeVisible();
+  play: async ({ canvasElement }) => {
+    const pane = inPane(canvasElement);
+    await userEvent.click(await pane.findByRole("button", { name: "Layout" }));
+    await expect(await pane.findByText("Fold, leave its lines out")).toBeVisible();
+    await expect(pane.getByText("Fold, keep its lines")).toBeVisible();
+    await expect(pane.getByRole("button", { name: "Use your record’s" })).toBeVisible();
   },
 };
 
@@ -88,8 +128,8 @@ export const LayoutPlacementPhone: Story = {
   name: "Layout, placed here and in your record (phone)",
   globals: { viewport: { value: "mobile2" } },
   render: () => <Fixture query="resume=base" placement />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "More for Base resume" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Base resume" }));
     await userEvent.click(await page().findByRole("button", { name: /^Layout/ }));
     await expect(await page().findByText("Fold, leave its lines out")).toBeVisible();
     await userEvent.click(page().getByRole("button", { name: "Use your record’s" }));
@@ -101,9 +141,9 @@ export const LayoutPlacementPhone: Story = {
 export const RewriteFact: Story = {
   name: "Line, rewrite its fact",
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
+  play: async ({ canvasElement }) => {
     // Focus on the line shows its actions, as pointing at it does.
-    const words = (await page().findByText(/^Lead supply planning for 640 SKUs/)).closest<HTMLElement>("[role=button]")!;
+    const words = (await inPane(canvasElement).findByText(/^Lead supply planning for 640 SKUs/)).closest<HTMLElement>("[role=button]")!;
     words.focus();
     await userEvent.click(within(words.closest("li")!).getByRole("button", { name: /Built on 1: show sources/ }));
     await userEvent.click(await page().findByRole("button", { name: "Rewrite this fact…" }));
@@ -114,16 +154,16 @@ export const RewriteFact: Story = {
 
 export const Export: Story = {
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Export" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Export" }));
   },
 };
 
 export const EditContact: Story = {
   name: "Contact block",
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Edit the contact block" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Edit the contact block" }));
   },
 };
 
@@ -139,9 +179,37 @@ export const SideBySide: Story = { name: "Side by side", render: () => <Fixture 
 
 export const History: Story = {
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "History" }));
-    await userEvent.click(await page().findByRole("button", { name: /Sep 25/ }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "History" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Sep 25/ }));
+  },
+};
+
+export const WordingEvidenceHistory: Story = {
+  name: "Wording history, restore a cited line",
+  render: () => <Fixture query="resume=base" />,
+  play: async (context) => {
+    await LineRewrite.play!(context);
+    const pane = inPane(context.canvasElement);
+    const drafts = within(pane.getByRole("region", { name: "Wording drafts" }));
+    await userEvent.click(drafts.getByRole("button", { name: "Keep" }));
+    await userEvent.click(await drafts.findByRole("button", { name: /^Wording history/ }));
+    await expect(drafts.getByText(/I run supply planning for 640 SKUs/)).toBeVisible();
+    await userEvent.click(drafts.getByRole("button", { name: "Restore previous wording" }));
+    await expect(await drafts.findByText("Restored")).toBeVisible();
+    await expect(await pane.findByRole("button", { name: /^Edit: Lead supply planning for 640 SKUs/ })).toBeVisible();
+  },
+};
+export const HistoricalWordingDraft: Story = {
+  name: "History, recover a stranded wording draft",
+  render: () => <Fixture query="resume=base" historicalWording />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "History" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Sep 25/ }));
+    const draft = await inPane(canvasElement).findByRole("region", { name: "Wording drafts" });
+    await expect(within(draft).getByText("No passages saved")).toBeVisible();
+    await expect(within(draft).getByRole("button", { name: "Discard" })).toBeVisible();
+    await expect(within(draft).queryByRole("button", { name: "Keep" })).toBeNull();
   },
 };
 
@@ -158,9 +226,9 @@ export const CheckedLines: Story = { name: "Checked against facts", render: () =
 export const Empty: Story = { render: () => <Fixture query="tab=update" empty /> };
 
 // Opens Layout or History: the header's button on wider screens, the ⋯ menu's item on a phone.
-async function openPane(name: "Layout" | "History") {
-  const more = await pane().findByRole("button", { name: /^More for/ });
-  const button = pane().queryByRole("button", { name });
+async function openPane(canvas: HTMLElement, name: "Layout" | "History") {
+  const more = await inPane(canvas).findByRole("button", { name: "More for Base resume" });
+  const button = inPane(canvas).queryByRole("button", { name });
   if (button) return userEvent.click(button);
   await userEvent.click(more);
   // On a phone the menu is a sheet; its item is the last one with that name.
@@ -170,11 +238,13 @@ async function openPane(name: "Layout" | "History") {
 // Write again with a note on what should change (Resumes — large, write again with guidance).
 export const WriteAgainWithNote: Story = {
   name: "Write again with a note",
+  // Its open note is held outside the item, so two copies of the screen would open and close each other's.
+  globals: { theme: "light" },
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
-    const [button] = await pane().findAllByRole("button", { name: /^Write again/ });
+  play: async ({ canvasElement }) => {
+    const [button] = await inPane(canvasElement).findAllByRole("button", { name: /^Write again/ });
     await userEvent.click(button);
-    await userEvent.type(await pane().findByRole("textbox", { name: /What should change/ }), "Lead with the Palletwise launch and the forecast model");
+    await userEvent.type(await page().findByRole("textbox", { name: /What should change/ }), "Lead with the Palletwise launch and the forecast model");
   },
 };
 
@@ -182,8 +252,8 @@ export const WriteAgainWithNote: Story = {
 export const HistoryWithNotes: Story = {
   name: "History with notes",
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
-    await openPane("History");
+  play: async ({ canvasElement }) => {
+    await openPane(canvasElement, "History");
   },
 };
 
@@ -191,8 +261,8 @@ export const HistoryWithNotes: Story = {
 export const TailorAgainWithNote: Story = {
   name: "Tailor again with a note",
   render: () => <Fixture query="resume=t-meridian" />,
-  play: async () => {
-    const [button] = await pane().findAllByRole("button", { name: /^Tailor again/ });
+  play: async ({ canvasElement }) => {
+    const [button] = await inPane(canvasElement).findAllByRole("button", { name: /^Tailor again/ });
     await userEvent.click(button);
   },
 };
@@ -201,9 +271,9 @@ export const TailorAgainWithNote: Story = {
 export const LayoutVoice: Story = {
   name: "Layout, voice",
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
-    await openPane("Layout");
-    await pane().findByText("Example from your record");
+  play: async ({ canvasElement }) => {
+    await openPane(canvasElement, "Layout");
+    await inPane(canvasElement).findByText("Example from your record");
   },
 };
 
@@ -214,16 +284,16 @@ export const VoiceChanged: Story = { name: "Voice changed", render: () => <Fixtu
 export const AddALine: Story = {
   name: "Add a line",
   render: () => <Fixture query="resume=base" length="one" extra={5} />,
-  play: async () => {
-    await userEvent.click(await pane().findByRole("button", { name: /Add a line/ }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Add a line/ }));
   },
 };
 
 export const LineAdded: Story = {
   name: "Add a line, added",
   render: () => <Fixture query="resume=base" length="one" extra={5} writing={["f13"]} />,
-  play: async () => {
-    await userEvent.click(await pane().findByRole("button", { name: /Add a line/ }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Add a line/ }));
     await userEvent.click(await page().findByRole("button", { name: /Add as written/ }));
   },
 };
@@ -232,10 +302,10 @@ export const LineAdded: Story = {
 export const MoveLine: Story = {
   name: "Move a line",
   render: () => <Fixture query="resume=base" />,
-  play: async () => {
+  play: async ({ canvasElement }) => {
     // Focus on the line's words shows its actions, as pointing at it does.
-    (await pane().findByRole("button", { name: /^Edit: Took finished-goods inventory/ })).focus();
-    await userEvent.click(await pane().findByRole("button", { name: "More for this line" }));
+    (await inPane(canvasElement).findByRole("button", { name: /^Edit: Took finished-goods inventory/ })).focus();
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for this line" }));
   },
 };
 

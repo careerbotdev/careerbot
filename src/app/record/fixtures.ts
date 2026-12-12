@@ -506,6 +506,19 @@ function items(): Item[] {
       "kcPlan-mrp",
       R.kcPlan,
       "Set up the brewery’s first MRP in NetSuite, tying brew schedules to malt, hop and can orders.",
+      {
+        data: {
+          combine: {
+            ids: [itemId("f-kcPlan-mrp-later")],
+            text: "Set up the brewery’s first MRP in NetSuite, tying brew schedules to malt, hop and can orders, then extended it to the second brewhouse, ending emergency malt orders.",
+          },
+        },
+      },
+    ),
+    f(
+      "kcPlan-mrp-later",
+      R.kcPlan,
+      "Extended that MRP to the second brewhouse, which ended emergency malt orders.",
     ),
     f(
       "kcPlan-cans",
@@ -1238,6 +1251,8 @@ function stories(): { narratives: Narrative[]; versions: Version[] } {
       body: s.versions.at(-1)!,
       version: s.versions.length,
       updatedAt,
+      // Every story says what its facts say, as of now.
+      caughtUpAt: NOW,
       ...(s.rejected ? { rejectedAt: at(2) } : {}),
       ...(key === "ibNote" ? { roleKey: ROLE.ib } : {}),
     });
@@ -1357,10 +1372,12 @@ function jobs(): Job[] {
   ];
 }
 
-// A fresh copy of the record, or a new workspace with nothing in it (`empty`).
+// A fresh copy of the record, or a new workspace with nothing in it (`empty`). Facts are switched off (cb-81p), so the
+// record holds none; `facts` keeps them, for the stories showing the facts-on screens.
 export function recordState({
   empty = false,
-}: { empty?: boolean } = {}): RecordState {
+  facts = false,
+}: { empty?: boolean; facts?: boolean } = {}): RecordState {
   n = 0;
   if (empty)
     return {
@@ -1370,11 +1387,11 @@ export function recordState({
       notes: [],
       jobs: [],
       github: { ready: true, connected: null },
-      presentation: { roles: [], projects: [], skills: [] },
+      presentation: { roles: [], projects: [], education: [], hideEducation: false, hideHighlights: false, skills: [] },
     };
   const s = stories();
   return {
-    items: items(),
+    items: facts ? items() : items().filter((i) => i.kind !== "fact"),
     ...s,
     notes: notes(),
     jobs: jobs(),
@@ -1392,6 +1409,9 @@ export function recordState({
         { roleKey: ROLE.pantry, fold: { into: "previous", bullets: "move" } },
       ],
       projects: [{ projectKey: PROJECT.ridgeline, hidden: true }],
+      education: [],
+      hideEducation: false,
+      hideHighlights: false,
       skills: [],
     },
   };
@@ -1573,6 +1593,58 @@ function factAnswers(state: RecordState): Answers {
         data: { ...drop(f.data, "sameWork"), keptSeparate: [String(role)] },
       }));
     }),
+    // Combine with…: the wording is written later; here it waits as a combine on the first fact at once.
+    ...answer(api.combine.start, ({ ids }) => {
+      const [lead, ...rest] = ids.map((id) => find(id)!);
+      change(lead._id, (f) => ({
+        ...f,
+        data: {
+          ...f.data,
+          combine: {
+            ids: rest.map((x) => x._id),
+            text: [lead, ...rest].map((x) => x.data.text.replace(/\.$/, "")).join("; ") + ".",
+          },
+        },
+      }));
+      return "job-combine" as Id<"jobs">;
+    }),
+    ...answer(api.combine.accept, ({ id, text }) => {
+      const lead = find(id)!;
+      const c = lead.data.combine!;
+      const rest = c.ids.map((x) => find(x)!);
+      before.set(id, [lead, ...rest]);
+      change(id, (f) => ({
+        ...f,
+        status: "approved",
+        sources: [...f.sources, ...rest.flatMap((x) => x.sources)],
+        data: { ...drop(f.data, "combine"), text: text ?? c.text },
+      }));
+      for (const x of rest)
+        change(x._id, (f) => ({
+          ...f,
+          status: "superseded",
+          data: { ...f.data, mergedInto: lead._id },
+        }));
+    }),
+    ...answer(api.combine.undo, ({ id }) => {
+      const was = before.get(id) ?? [];
+      state.items = state.items.map(
+        (i) => was.find((w) => w._id === i._id) ?? i,
+      );
+    }),
+    ...answer(api.combine.keepSeparate, ({ id }) => {
+      const declined = find(id)!.data.combine!;
+      change(id, (f) => ({
+        ...f,
+        data: { ...drop(f.data, "combine"), combineDeclined: declined, keptApart: declined.ids.map(String) },
+      }));
+    }),
+    ...answer(api.combine.reopen, ({ id }) =>
+      change(id, (f) => ({
+        ...f,
+        data: { ...drop(f.data, "combineDeclined"), combine: f.data.combineDeclined, keptApart: [] },
+      })),
+    ),
     // The base resume uses every approved fact; two direction resumes the Brightwater ones too.
     ...answer(api.resume.showsFact, ({ id }) => {
       const f = find(id);
@@ -1608,6 +1680,7 @@ export function recordAnswers(state: RecordState): Answers {
     scoreRole: 0.01,
     read: 0.05,
     readRevision: 0.03,
+    storyUpdate: 0.02,
     rewrite: 0.01,
     disagreements: 0.02,
     duplicates: 0.02,
@@ -1617,8 +1690,11 @@ export function recordAnswers(state: RecordState): Answers {
     repository: 0.03,
     resume: 0.04,
     directionResume: 0.04,
+    resumeRevise: 0.04,
     resumeLines: 0.01,
     resumeLine: 0.01,
+    resumeSummaryRewrite: null,
+    resumeBulletRewrite: null,
     voiceExample: 0.01,
     goals: 0.03,
     limitRule: 0.01,
@@ -1664,6 +1740,8 @@ export function recordAnswers(state: RecordState): Answers {
           rejectedBecause: x.rejectedBecause ?? null,
           words: x.body.trim() ? x.body.trim().split(/\s+/).length : 0,
           roleKey: x.roleKey ?? null,
+          // A note on a role sits under the story linked to that role.
+          under: x.kind === "note" && x.roleKey ? (state.narratives.find((s) => s.kind === "career" && s.roleKey === x.roleKey)?._id ?? null) : null,
         })),
     ),
     ...answer(api.narratives.get, ({ id }) => {
@@ -1681,12 +1759,47 @@ export function recordAnswers(state: RecordState): Answers {
         rejected: x.rejectedAt !== undefined,
         rejectedBecause: x.rejectedBecause ?? null,
         roleKey: x.roleKey ?? null,
+        foldedInto: x.foldedInto ?? null,
         versions: versions.map((v) => ({
           version: v.version,
           title: v.title,
           body: v.body,
           at: v.at,
         })),
+      };
+    }),
+    // Update my story (storyUpdate.forStory): the corrections a story doesn't hold yet (approved facts read from it,
+    // reworded by hand since it was last caught up), the changes waiting on it, and its last run.
+    ...answer(api.storyUpdate.forStory, ({ id }) => {
+      const x = state.narratives.find((y) => y._id === id);
+      if (!x || x.kind === "goals") return null;
+      const since = x.caughtUpAt ?? 0;
+      const corrected = state.items.filter(
+        (i) =>
+          i.kind === "fact" &&
+          i.status === "approved" &&
+          i.sources.some((s) => s.narrativeId === id) &&
+          (i.data.history ?? []).some(
+            (h) =>
+              (h.how === "edit" || h.how === "merged" || h.how === "rewrite") &&
+              h.at > since,
+          ),
+      );
+      const last = state.jobs.find(
+        (j) => j.kind === "storyUpdate" && j.args.narrativeId === id,
+      );
+      return {
+        corrections: x.update ? 0 : corrected.length,
+        changes: x.update
+          ? x.update.changes.map((c) => ({
+              find: c.find,
+              put: c.put,
+              why: c.why,
+              add: !!c.add,
+              fits: !!c.add || x.body.split(c.find).length === 2,
+            }))
+          : null,
+        last: last ? { status: last.status, error: last.error ?? null } : null,
       };
     }),
     ...answer(api.extract.runFor, ({ narrativeId }) => {
@@ -1898,6 +2011,8 @@ export function recordAnswers(state: RecordState): Answers {
                   ? roleName(state, f.roleKey).replace(", ", " · ")
                   : "",
             })),
+            // Found in the stories' words (with facts off): none in these stories.
+            quotes: [],
             // The record's stories have no resumes; a screen's stories count them.
             resumes: 0,
             merged: skills
@@ -1971,6 +2086,7 @@ export function recordAnswers(state: RecordState): Answers {
                 projectKey: f?.projectKey ?? null,
               };
             }),
+            quotes: [],
             usedIn: [],
           })),
       };
@@ -2185,6 +2301,11 @@ export function recordAnswers(state: RecordState): Answers {
           : i,
       ),
     ),
+    ...answer(api.extract.reworkMany, ({ ids, note }) => {
+      for (const id of ids) patch(state, id, (i) => i.kind === "fact" ? {
+        ...i, data: { ...i.data, suggestion: { pending: true, note, at: Date.now() } },
+      } : i);
+    }),
     ...answer(api.extract.acceptSuggestion, ({ id }) =>
       patch(state, id, (i) => {
         if (
@@ -2293,7 +2414,7 @@ export function recordAnswers(state: RecordState): Answers {
 }
 
 // The record and its answers, for one story.
-export function recordFixture(opts: { empty?: boolean } = {}) {
+export function recordFixture(opts: { empty?: boolean; facts?: boolean } = {}) {
   const state = recordState(opts);
   return { state, answers: recordAnswers(state) };
 }

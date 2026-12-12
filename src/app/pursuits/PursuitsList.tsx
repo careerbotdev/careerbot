@@ -20,6 +20,7 @@ import { StatusTag, type StatusTone } from "@/components/StatusTag";
 import { Tabs } from "@/components/Tabs";
 import { Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
+import { DecisionLine } from "./RoleDecision";
 import { ROLE_REASONS } from "./RoleItem";
 import { INTERESTED, NOT_FOR_ME, NOT_FOR_ME_NOTE, NOT_INTERESTED, OPEN_POSTING, postedWord, pursuitMeta, type PursuitRow, RESTORE_ROLE, type RoleRow } from "./words";
 
@@ -172,14 +173,15 @@ function RoleListRow({ roles, selected, onOpen, checked, onCheck, selecting, byP
   const r = roles[0];
   const many = roles.length > 1;
   const place = (x: RoleRow) => whereText(valuesOf(x.details), x.location);
+  const reasonInTag = !r.pursuit && !r.rating && r.decision.conflicts.length > 0;
   const tag = r.pursuit ? (
     <PursuitTag status={r.pursuit.status} reason={r.pursuit.closedReason} />
   ) : r.rating === "interested" ? (
     <StatusTag tone="neutral">Interested</StatusTag>
   ) : r.rating === "no" ? (
     <StatusTag tone="neutral">Not for me</StatusTag>
-  ) : r.problems.length ? (
-    <StatusTag tone="problem">{r.problems[0]}</StatusTag>
+  ) : reasonInTag ? (
+    <StatusTag tone="problem">{r.decision.conflicts[0]}</StatusTag>
   ) : null;
   const notForMe = (reason?: string) => {
     setWhy(false);
@@ -208,19 +210,25 @@ function RoleListRow({ roles, selected, onOpen, checked, onCheck, selecting, byP
         ]
       : []),
     ...(many ? [{ group: "Places" }, ...roles.map((x) => ({ label: place(x) ?? "Place not given", hint: postedWord(x), detail: "Opens the role as listed for this place.", note: "Free", onSelect: () => onOpen(x.id, x.direction?.id ?? null) })), "separator" as const] : []),
-    { label: "Open the posting", icon: "openElsewhere", ...OPEN_POSTING, onSelect: () => window.open(r.url, "_blank", "noreferrer") },
+    ...(r.url ? [{ label: "Open the posting", icon: "openElsewhere" as const, ...OPEN_POSTING, onSelect: () => window.open(r.url, "_blank", "noreferrer") }] : []),
   ];
   return (
     <ListRow
       title={r.title}
-      line={[r.company.name, many ? null : place(r)].filter(Boolean).join(" · ")}
+      wrap
+      line={
+        <>
+          <span className="block truncate">{[r.company.name, many ? null : place(r)].filter(Boolean).join(" · ")}</span>
+          <DecisionLine level={r.level} decision={r.decision} reasonInTag={reasonInTag} />
+        </>
+      }
       lead={<ScoreBadge score={r.score} level={r.level} />}
       tag={tag}
       meta={byPosted ? (r.postedAt ? postedWord(r) : "No posted date") : many ? `${roles.length} places` : postedWord(r)}
       selected={roles.some((x) => x.id === selected)}
       muted={r.rating === "no"}
       onOpen={() => onOpen(r.id, r.direction?.id ?? null)}
-      menu={menu}
+      menu={menu.length ? menu : undefined}
       checked={checked}
       onCheck={onCheck && !r.pursuit ? (on) => onCheck(r.id, on) : undefined}
       selecting={selecting}
@@ -232,7 +240,7 @@ function RoleListRow({ roles, selected, onOpen, checked, onCheck, selecting, byP
 // The roles set apart for being against a firm limit of theirs, folded, read a page at a time once opened.
 export function AgainstFold({ scope, count, selected, onOpen }: { scope: Scope; count: { count: number; more: boolean }; selected: string | null; onOpen: Open }) {
   return (
-    <ListFold label="Against your limits" count={count.count} note="Against a firm limit you set" noteInline defaultOpen={false}>
+    <ListFold label="Against your limits" count={count.count} note={`${count.more ? "Count capped · " : ""}Firm conflicts · only the direction filter applies`} defaultOpen={false}>
       <Paged query="against" scope={scope} selected={selected} onOpen={onOpen} />
     </ListFold>
   );

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { createFromSource } from "fumadocs-core/search/server";
 import { userEvent, within } from "storybook/test";
+import { inPane } from "../../../.storybook/storyPane";
 import { DocsArticle } from "./DocsArticle";
 import { DocsFrame } from "./DocsFrame";
 import { source } from "./source";
@@ -66,8 +67,10 @@ export const SearchOpen: Story = {
   play: async () => {
     const body = within(document.body);
     await userEvent.keyboard("{Meta>}k{/Meta}");
-    await userEvent.type(await body.findByRole("combobox"), "what does the AI read");
-    await body.findAllByRole("option");
+    // ⌘K opens search in every copy of the story: the last is on top, and each hides the others from the accessibility tree.
+    const field = (await body.findAllByRole("combobox", { hidden: true })).at(-1)!;
+    await userEvent.type(field, "what does the AI read");
+    await body.findAllByRole("option", { hidden: true });
   },
 };
 
@@ -76,9 +79,9 @@ export const NavOpen: Story = {
   parameters: at(GUIDE),
   globals: phone,
   render: () => <Docs url={GUIDE} />,
-  play: async () => {
+  play: async ({ canvasElement }) => {
     const body = within(document.body);
-    await userEvent.click(await body.findByRole("button", { name: /Best practices/ }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Best practices/ }));
     await body.findByRole("dialog");
   },
 };

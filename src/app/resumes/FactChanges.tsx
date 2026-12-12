@@ -4,6 +4,9 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionArgs } from "convex/server";
 import { ConvexError } from "convex/values";
 import { api } from "../../../convex/_generated/api";
+import { storyName } from "../../../convex/resumeDoc";
+import { BuiltOnPeek } from "@/components/BuiltOn";
+import { quotesOf } from "../storyQuotes";
 import { Button } from "@/components/Button";
 import { Checkbox } from "@/components/Checkbox";
 import { CostAction } from "@/components/CostEstimate";
@@ -12,19 +15,20 @@ import { aboutUsd } from "../costs";
 import { Banner } from "./History";
 import { plural } from "./words";
 
-// Lines resting on changed facts, where a resume, cover letter or set of answers is shown: an approved fact they
-// edited or rejected since leaves the lines citing it out of date. Update lines rewrites only those lines (paid, with
-// its estimate); the new lines wait beside the old ones to apply or discard. A line in their own words stays theirs
-// unless they tick Use the new line. Nothing shows once it's sent, or when no line rests on a changed fact.
+// Lines resting on a changed story, where a resume, cover letter or set of answers is shown: a story they edited (a
+// new version) or took out of their record since leaves the lines quoting it out of date. Update lines rewrites only
+// those lines from the story as it reads now (paid, with its estimate); the new lines wait beside the old ones, with
+// what they quote now, to apply or discard. A line in their own words stays theirs unless they tick Use the new line.
+// Nothing shows once it's sent, or when no line rests on a changed story.
 
 export type FactChangeTarget = FunctionArgs<typeof api.factChanges.forDocument>["target"];
 
 const failed = (e: unknown, fallback: string) => toast({ message: e instanceof ConvexError ? String(e.data) : fallback, icon: "failed" });
 const WHAT = { resume: "resume", letter: "cover letter", answers: "answers" } as const;
-const CHANGE = { edited: "Fact edited", rejected: "Fact rejected" } as const;
+const CHANGE = { edited: "Story changed", rejected: "Story rejected" } as const;
 
 export const UPDATE_LINES = {
-  detail: "Rewrites only the lines resting on facts you edited or rejected, from the facts as they read now. You see each new line before anything changes.",
+  detail: "Rewrites only the lines resting on stories you changed or took out, from each story as it reads now. You see each new line before anything changes.",
   apply: "Puts the new lines in place of the old ones. The rest stays as it is, and Google Drive follows.",
   discard: "Drops the new lines. The old ones stay, still marked.",
 } as const;
@@ -50,13 +54,20 @@ export function FactChanges({ target, primary = true }: { target: FactChangeTarg
     const lines = data.update.lines;
     const changing = lines.filter((l) => (l.theirs === null || l.use) && l.text !== l.before).length;
     return (
-      <Banner tone="steel" title={`${plural(lines.length, "new line")} for changed facts`} line="Only these lines change. A line in your own words stays yours unless you choose the new one.">
+      <Banner tone="steel" title={`${plural(lines.length, "new line")} for changed stories`} line="Only these lines change. A line in your own words stays yours unless you choose the new one.">
         <ul className="flex w-full flex-col gap-3">
           {lines.map((l, i) => (
             <li key={`${i}-${l.before}`} className="flex flex-col gap-1">
               <span className="text-label leading-label text-muted">{CHANGE[l.change]}</span>
               <del className="text-body-sm leading-body-sm text-muted decoration-1">{l.theirs ?? l.before}</del>
-              {l.text ? <ins className="text-body-sm leading-body-sm font-medium text-text no-underline">{l.text}</ins> : <span className="text-body-sm leading-body-sm text-text">The line goes: nothing it said still stands.</span>}
+              {l.text ? (
+                <span className="flex items-start gap-2">
+                  <ins className="min-w-0 flex-1 text-body-sm leading-body-sm font-medium text-text no-underline">{l.text}</ins>
+                  {l.sources.length > 0 && <BuiltOnPeek align="end" sources={quotesOf(l.sources, data.stories)} />}
+                </span>
+              ) : (
+                <span className="text-body-sm leading-body-sm text-text">The line goes: nothing it said still stands.</span>
+              )}
               {l.theirs !== null && (
                 <Checkbox
                   label="Use the new line"
@@ -89,12 +100,12 @@ export function FactChanges({ target, primary = true }: { target: FactChangeTarg
     );
   }
   if (!data.stale.length) return null;
-  if (writing) return <Banner tone="steel" title="Updating lines for changed facts" line={`Only the ${plural(data.stale.length, "line")} resting on them.`} />;
+  if (writing) return <Banner tone="steel" title="Updating lines for changed stories" line={`Only the ${plural(data.stale.length, "line")} resting on them.`} />;
   const amount = aboutUsd(costs?.lineUpdate) ?? "Uses your AI budget";
   return (
     <Banner
       tone="caution"
-      title={`${plural(data.stale.length, "line")} ${data.stale.length === 1 ? "rests" : "rest"} on changed facts`}
+      title={`${plural(data.stale.length, "line")} ${data.stale.length === 1 ? "rests" : "rest"} on a changed story`}
       line={data.run?.status === "failed" && data.run.error ? `The last update failed: ${data.run.error}` : `The rest of the ${what} stays as it is.`}
     >
       <ul className="flex w-full flex-col gap-2">
@@ -102,7 +113,7 @@ export function FactChanges({ target, primary = true }: { target: FactChangeTarg
           <li key={s.index} className="flex flex-col gap-0.5">
             <span className="text-body-sm leading-body-sm text-text">{s.theirs ?? s.text}</span>
             <span className="text-label leading-label text-muted">
-              {CHANGE[s.change]}
+              {CHANGE[s.change]}: {s.stories.filter((c) => c.now !== c.cited).map((c) => storyName(c)).join(", ")}
               {s.theirs !== null ? " · in your own words" : ""}
             </span>
           </li>
@@ -115,7 +126,7 @@ export function FactChanges({ target, primary = true }: { target: FactChangeTarg
         detail={UPDATE_LINES.detail}
         onClick={() =>
           void update({ target }).then(
-            (jobId) => toast(jobId ? { message: "Updating lines for changed facts", icon: "running" } : { message: "Its lines are being updated already.", icon: "failed" }),
+            (jobId) => toast(jobId ? { message: "Updating lines for changed stories", icon: "running" } : { message: "Its lines are being updated already.", icon: "failed" }),
             (e: unknown) => failed(e, "Couldn’t start."),
           )
         }

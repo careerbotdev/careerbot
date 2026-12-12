@@ -1,6 +1,6 @@
 ---
 title: Privacy and your data
-description: Where your data lives, what goes to OpenRouter, Apollo, Brave, Wikidata, Google and GitHub, and how to get a copy or have it deleted.
+description: Where your data lives, what goes to OpenRouter, Apollo, Brave, Wikidata, Google, GitHub, Stripe and Cloudflare, what careerbot.dev's operators see, how long things are kept, and how to get a copy or have it deleted.
 nav: Privacy and your data
 sources:
   - src/app/site/Privacy.tsx
@@ -8,11 +8,22 @@ sources:
   - src/app/site/Analytics.tsx
   - src/app/site/beacon.ts
   - convex/secretBox.ts
+  - convex/mcpAuth.ts
+  - convex/mcpContext.ts
+  - convex/mcpExtras.ts
   - convex/drive.ts
   - convex/repoReader.ts
   - convex/allowlist.ts
   - convex/accountDelete.ts
   - docs/BUILD.md
+  - convex/stripe.ts
+  - convex/email.ts
+  - convex/emailMessages.ts
+  - convex/waitlist.ts
+  - convex/notices.ts
+  - convex/adminPeople.ts
+  - convex/funnel.ts
+  - convex/plan.ts
 ---
 
 What you give CareerBot is used only for your own job search. It isn't sold, used for advertising, or shared with
@@ -28,18 +39,22 @@ CareerBot also keeps the cost of each paid step, so your budgets and <Screen id=
 
 ## Your own keys
 
-Every paid service runs on your own account: OpenRouter for AI, Apollo for company search, and Brave Search if you add
-it. Keys are stored encrypted and used only to make calls for you. A new key is checked with its service before it's
-saved. Removing a key in <Screen id="settings" />, under **Keys**, deletes it from your workspace.
+Every paid service can run on your own account: OpenRouter for AI, Apollo for company search, and Brave Search if you
+add it. On careerbot.dev, a plan that includes AI runs it on CareerBot's own OpenRouter account instead, within the
+plan's allowance. Keys are stored encrypted and used only to make calls for you. A new key is checked with its service
+before it's saved. Removing a key in <Screen id="settings" />, under **Keys**, deletes it from your workspace.
 
 ## What goes where
 
 <Terms>
-  <Term title="OpenRouter and the AI models">To read, rank and write for you, CareerBot sends the needed parts of your stories, record, goals and job postings to the models you choose, through OpenRouter. OpenRouter and the model provider handle it under their own terms.</Term>
+  <Term title="Claude and ChatGPT">A [chat you connect](/docs/using/settings#chats) can read your record, including contact details, stories, goals, direction summaries and active limits. Only if you select them can it also read approved positioning, companies and job postings with rankings, pursuit status and notes, or current resumes and cover letters. Sharing both jobs and pursuits includes the posting saved with a pursuit, even if you pasted it or the listing has closed. Your chat provider handles the data it receives under its own terms. Disconnecting stops new reads, not copies already in that service.</Term>
+  <Term title="OpenRouter and the AI models">To read, rank and write for you, CareerBot sends the needed parts of your stories, record, goals and job postings to the models you choose, through OpenRouter, on your key or, on a plan that includes AI, CareerBot's. OpenRouter and the model provider handle it under their own terms.</Term>
   <Term title="Apollo and Brave">Search terms only: company names and websites, industries, titles. Your stories and record aren't sent to them. An email address is revealed through Apollo only for a person you choose.</Term>
   <Term title="Wikidata">Only the company name you type when looking up a company you like, sent from CareerBot's server. Nothing about you or your account goes with it. It's free.</Term>
   <Term title="Google">Your name and email when you sign in with Google. If you connect Google Drive, CareerBot can see only the files it creates and the folder you pick for them, nothing else in your Drive. Disconnecting stops syncing; the files stay yours.</Term>
   <Term title="GitHub">Your name and email when you sign in with GitHub. If you connect GitHub, CareerBot reads only the repositories you choose, read-only. Files that look secret (environment files, keys and certificates) are never fetched, and keys, tokens and passwords found in what is read are replaced with [redacted] before anything goes to an AI model.</Term>
+  <Term title="Stripe (careerbot.dev)">When you choose a paid plan or buy more AI: your email, the plan and a reference to your workspace. You enter your card on Stripe's own page, so CareerBot never sees it. CareerBot keeps your Stripe customer and subscription references, your plan, whether it's paid up, when the period ends, and each payment's amount with Stripe's fee. careerbot.dev's plans have no free trial; if one ever does, it's kept as a scrambled one-way copy of your sign-in email and account id, never the email or id itself, so the same email or Google or GitHub account gets one trial; it stays after your account is deleted.</Term>
+  <Term title="Cloudflare Email (careerbot.dev)">CareerBot's emails go out through Cloudflare's Email Service, which gets your address and the message: an invitation; a welcome after your first sign-in; that this month's AI allowance is used up (at most once a month); a payment that didn't go through, and when it then did; your plan changed or cancelled; notice of a change to the Terms or your plan's price; and that your account was deleted, to the address it had. The waitlist sends one email, when the hosted version opens, with a link that takes you off the list. CareerBot keeps a log of each: to whom, what for, the subject and when.</Term>
   <Term title="Your browser">CareerBot keeps you signed in, and saves a story you haven't submitted yet and how you like the sidebar. Signing out clears unsent drafts. Talk uses your browser's own speech recognition, and CareerBot keeps no recordings.</Term>
 </Terms>
 
@@ -47,6 +62,16 @@ saved. Removing a key in <Screen id="settings" />, under **Keys**, deletes it fr
 
 On careerbot.dev, the app runs on Cloudflare and its data is stored with Convex, in the United States. The
 [privacy page](https://careerbot.dev/privacy) is the full statement.
+
+careerbot.dev's operators see, in its settings, each person's name and email, when they were last active, their plan
+and AI allowance, AI spent this month and what they've paid, which kinds of background work failed in the last week
+and when, and their own log of changes. Getting started (when each workspace first signed up, chose a plan and
+paid, and wrote a first story, fact, resume and pursuit) shows them only totals. Nothing you write is shown to them in
+the app; they can reach the database itself, to keep careerbot.dev running and fix problems.
+
+On careerbot.dev, an export file is deleted an hour after it's made, a waitlist entry is kept until you take yourself off
+with the link in its email, ask for it to go or delete your account. careerbot.dev backs up its database automatically and keeps backups for a limited time,
+after which what you delete is gone from them. For help, write to team@careerbot.dev ([Getting help](/docs/getting-help)).
 
 On a copy you run yourself, everything stays in your own accounts: your own Convex holds the data, and your keys are
 encrypted with a key that lives only in your deployment's settings. Whoever runs the copy decides what happens to its
@@ -74,10 +99,16 @@ Settings, [Your data](/docs/using/your-data) exports everything in your workspac
 keys, connections and password aren't in it.
 
 The same page deletes your account, under **Delete account**: you type your account's name to confirm, and CareerBot
-deletes your workspace and everything in it, including stored files and your keys, disconnects Google Drive and GitHub
-(Google revokes CareerBot's access; CareerBot's GitHub App is uninstalled from your account unless another workspace
-uses it), then deletes your sign-in and the account itself, and signs you out. It can't be undone, so export first if
-you want a copy. How it works: [Deleting your account](/docs/using/your-data#deleting-your-account).
+cancels a paid plan's subscription with Stripe at once (no refund for the rest of the period; if Stripe can't be
+reached, it keeps trying until Stripe confirms), deletes your workspace and everything in it, including stored files
+and your keys, disconnects Google Drive and GitHub (Google revokes CareerBot's access; CareerBot's GitHub App is
+uninstalled from your account unless another workspace uses it), then deletes your sign-in and the account itself, and
+signs you out. The log of emails sent to you, operators' log entries naming your email and, if you had a free trial, its scrambled
+copy of your sign-in email and account id stay; a paid plan's Stripe subscription and customer references stay until
+Stripe confirms the cancellation, then 30 days. A one-way code for each paid top-up stays to prevent double counting.
+If a top-up can't be applied, the operators' log keeps the Stripe checkout reference for review.
+Deletion can't be undone, so export first if you want a copy. How it works:
+[Deleting your account](/docs/using/your-data#deleting-your-account).
 
 If you can't sign in, email [privacy@careerbot.dev](mailto:privacy@careerbot.dev) to have your account deleted or for a
 copy of your data.
@@ -86,6 +117,5 @@ On your own copy, you hold the data: see [Updates, backups and export](/docs/sel
 
 Disconnecting Google Drive or GitHub, or removing a key, takes effect at once. Rejecting a story takes everything that
 came only from it out of your record. Deleting a story removes the story, its versions and notes, and,
-as you choose, what came only from it: what's waiting for review goes unless you untick it; approved facts stay, each
-marked for you to keep or reject, unless you tick them. What you rejected that came only from it is deleted too, with
-its reasons and notes, whatever you tick.
+as you choose, what came only from it: what's waiting for review goes unless you untick it. What you rejected that came
+only from it is deleted too, with its reasons and notes, whatever you tick.

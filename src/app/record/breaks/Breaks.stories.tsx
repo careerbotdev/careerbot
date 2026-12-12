@@ -6,6 +6,7 @@ import type { Doc } from "../../../../convex/_generated/dataModel";
 import { answer } from "../../storyConvex";
 import { itemId, recordFixture, ROLE } from "../fixtures";
 import { RecordStory } from "../RecordStory";
+import { inPane } from "../../../../.storybook/storyPane";
 import { Breaks } from "./Breaks";
 
 // The Breaks screen with the fixture record: the Jan – Jun 2015 break open (with its ⋯), adding a break, removing one
@@ -65,15 +66,15 @@ export const Break: Story = { render: () => <Fixture query={open} /> };
 export const BreakMenu: Story = {
   name: "Break ⋯",
   render: () => <Fixture query={open} />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "More for Career break" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Career break" }));
   },
 };
 
 export const AddABreak: Story = { name: "Add a break", render: () => <Fixture query="add=1" /> };
 
-const removeWithANote = async () => {
-  const more = await page().findAllByRole("button", { name: "More for Career break" });
+const removeWithANote = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+  const more = await inPane(canvasElement).findAllByRole("button", { name: "More for Career break" });
   await userEvent.click(more.at(-1)!);
   await userEvent.click(await page().findByRole("menuitem", { name: /^Remove with a note/ }));
 };
@@ -86,8 +87,8 @@ export const Remove: Story = {
 
 export const Removed: Story = {
   render: () => <Fixture query={open} />,
-  play: async () => {
-    await removeWithANote();
+  play: async (context) => {
+    await removeWithANote(context);
     await userEvent.click(await page().findByRole("button", { name: /^2 Dates are wrong|Dates are wrong/ }));
     await userEvent.keyboard("{Enter}");
   },

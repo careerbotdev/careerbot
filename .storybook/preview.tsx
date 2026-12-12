@@ -24,7 +24,7 @@ const preview: Preview = {
         document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
       }, [theme]);
       const pane = (mode: "light" | "dark") => (
-        <div data-theme={mode} className={`${screen ? "w-full min-w-0" : "min-w-fit grow basis-0"} bg-surface p-6 text-text`}>
+        <div data-story-pane data-theme={mode} className={`${screen ? "w-full min-w-0" : "min-w-fit grow basis-0"} bg-surface p-6 text-text`}>
           <Story />
         </div>
       );
@@ -36,7 +36,7 @@ const preview: Preview = {
               {pane("dark")}
             </div>
           ) : (
-            <div className="min-h-screen bg-surface p-6 text-text">
+            <div data-story-pane className="min-h-screen bg-surface p-6 text-text">
               <Story />
             </div>
           )}

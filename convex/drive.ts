@@ -6,14 +6,17 @@ import { action, mutation } from "./functions";
 import { stopIfCancelled } from "./cancel";
 import { docxOf } from "./docxFiles";
 import { cleanName, type DocContent, type DriveNode, isFrozen, pastedKey, planNodes, ROOT, ROOT_NAME, type Step, stepFor, type TailoredInput } from "./drivePaths";
-import { syncSoon } from "./driveSoon";
+import { lookSoon } from "./driveSoon";
 import { newToken, siteOf } from "./githubApp";
 import { letterOf, letterText } from "./pursuits";
-import { counted } from "./recordContext";
+import { answersOf, sentOf } from "./pursuitHistory";
+import { counted, sourceCheck } from "./recordContext";
 import { postingName, resumeShower } from "./resume";
 import type { ResumeDoc } from "./resumeDoc";
 import { open, seal } from "./secretBox";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
+import { jobsOfKind } from "./jobQueries";
+import { FANOUT_PAGE, NEXT_PAGE_MS } from "./scheduledPages";
 
 // Google Drive: a Google Doc of each resume, cover letter and set of answers, kept in the CareerBot folder of the
 // person's own Drive (drivePaths.ts has the layout). Connecting is its own Google consent, separate from signing in
@@ -25,8 +28,8 @@ import { getInWorkspace, requireWorkspace } from "./workspaces";
 // reach a client. Choosing a folder uses Google's Picker in the browser with its own short-lived token from Google
 // (GOOGLE_PICKER_KEY is the Picker's browser key); only the folder's id comes here.
 //
-// Syncing is background work (jobs, kind driveSync, no AI and no cost): after a change (driveSoon.syncSoon) and every
-// ten minutes, CareerBot works out what the folder should hold and syncs only when something differs. A Doc is updated
+// Syncing is background work (jobs, kind driveSync, no AI and no cost): after a change (driveSoon.syncSoon) and once
+// a day as a safety net, CareerBot works out what the folder should hold and syncs only when something differs. A Doc is updated
 // in place, so its link stays and Drive keeps earlier versions in its own history. Disconnecting revokes the tokens and
 // stops syncing; the files stay in Drive.
 
@@ -65,8 +68,7 @@ const filesOf = (ctx: QueryCtx, workspaceId: Id<"workspaces">) => ctx.db.query("
 const rowOf = (ctx: QueryCtx, workspaceId: Id<"workspaces">, key: string) => ctx.db.query("driveFiles").withIndex("by_workspace_key", (q) => q.eq("workspaceId", workspaceId).eq("key", key)).unique();
 
 async function lastSync(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
-  const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
-  return jobs.find((j) => j.kind === "driveSync") ?? null;
+  return jobsOfKind(ctx, workspaceId, "driveSync").first();
 }
 const busy = (job: Doc<"jobs"> | null) => job?.status === "queued" || job?.status === "running";
 
@@ -80,21 +82,36 @@ export const keyOfResume = (r: Doc<"resumes">) => (r.posting !== undefined ? `re
 // answers are the ones kept as sent (answers from before they were kept: the saved ones). An export's resumes and
 // letters are the same (yourData.ts).
 export async function planFor(ctx: QueryCtx, workspaceId: Id<"workspaces">, parentId: string | undefined): Promise<DriveNode[]> {
-  const shower = await resumeShower(ctx, workspaceId);
+  const check = await sourceCheck(ctx, workspaceId);
+  const shower = await resumeShower(ctx, workspaceId, check);
   const profile = await ctx.db.query("profiles").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
   const contact = profile?.name ? { name: profile.name, email: profile.email, phone: profile.phone, location: profile.location, links: profile.links } : null;
   const base = await shower.current(undefined);
   const directions = [];
-  for (const d of await counted(ctx, workspaceId, "direction")) {
+  for (const d of await counted(ctx, workspaceId, "direction", check)) {
     const resume = await shower.current(d._id);
     if (resume) directions.push({ id: String(d._id), name: d.data.name, resume: { id: String(resume.id), doc: resume.doc } });
   }
 
-  const resumes = (await ctx.db.query("resumes").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").collect()).filter((r) => r.posting !== undefined);
+  // Seek each distinct posting text, then its newest version: history grows without making every check read it.
   const newest = new Map<string, Doc<"resumes">>();
-  for (const r of resumes) {
-    const key = r.postingId ?? pastedKey(r.posting!);
-    if (!newest.has(key)) newest.set(key, r);
+  let after: string | undefined;
+  while (true) {
+    const next = await ctx.db.query("resumes").withIndex("by_posting_text", (q) => q.eq("workspaceId", workspaceId).gt("posting", after)).first();
+    if (!next) break;
+    after = next.posting!;
+    let postingId: Id<"postings"> | undefined;
+    while (true) {
+      const r = (await ctx.db.query("resumes").withIndex("by_posting_text", (q) => q.eq("workspaceId", workspaceId).eq("posting", after).eq("postingId", postingId)).order("desc").first());
+      if (r) {
+        const key = r.postingId ?? pastedKey(r.posting!);
+        const previous = newest.get(key);
+        if (!previous || r.at > previous.at || (r.at === previous.at && (r._creationTime > previous._creationTime || (r._creationTime === previous._creationTime && r._id > previous._id)))) newest.set(key, r);
+      }
+      const nextRole = await ctx.db.query("resumes").withIndex("by_posting_text", (q) => q.eq("workspaceId", workspaceId).eq("posting", after).gt("postingId", postingId)).first();
+      if (!nextRole) break;
+      postingId = nextRole.postingId;
+    }
   }
   // A pursuit with no open role has no tailored resume, letter or answers to sync.
   const pursuits = new Map((await ctx.db.query("pursuits").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect()).flatMap((p) => (p.postingId ? [[String(p.postingId), p] as const] : [])));
@@ -105,8 +122,9 @@ export async function planFor(ctx: QueryCtx, workspaceId: Id<"workspaces">, pare
     const chosen = p?.resumeId ? await getInWorkspace(ctx, workspaceId, p.resumeId) : null;
     const r = chosen ?? newest.get(roleKey) ?? null;
     const shown = r ? shower.shown(r) : null;
-    const sentResume = frozen && p?.sent?.resume ? { id: String(p.sent.resumeId ?? p._id), doc: p.sent.resume as ResumeDoc } : null;
-    const answers = (frozen && p?.sent?.answers) || p?.answers;
+    const sent = frozen && p ? await sentOf(ctx, p) : undefined;
+    const sentResume = sent?.resume ? { id: String(sent.resumeId ?? p!._id), doc: sent.resume as ResumeDoc } : null;
+    const answers = sent?.answers ?? (p ? await answersOf(ctx, p) : undefined);
     const letter = p ? await letterOf(ctx, p._id) : null;
     const posting = r?.postingId || p ? await getInWorkspace(ctx, workspaceId, p?.postingId ?? r!.postingId!) : null;
     const companyId = posting?.companyId ?? p?.companyId;
@@ -120,8 +138,8 @@ export async function planFor(ctx: QueryCtx, workspaceId: Id<"workspaces">, pare
       company: companyName,
       frozen,
       ...(sentResume ? { resume: sentResume } : r && shown ? { resume: { id: String(r._id), doc: shown } } : {}),
-      ...(frozen && p?.sent?.letter !== undefined
-        ? { letter: { id: String(p.sent.letterId ?? p._id), text: p.sent.letter } }
+      ...(sent?.letter !== undefined
+        ? { letter: { id: String(sent.letterId ?? p!._id), text: sent.letter } }
         : letter
           ? { letter: { id: String(letter._id), text: letterText(letter) } }
           : {}),
@@ -149,7 +167,7 @@ async function startSync(ctx: MutationCtx, workspaceId: Id<"workspaces">, origin
   return jobId;
 }
 
-// A look for changes (driveSoon.syncSoon, and every ten minutes): syncs only when the folder should hold something
+// A look for changes (driveSoon.syncSoon, and a daily safety net): syncs only when the folder should hold something
 // it doesn't.
 export const check = internalMutation({
   args: { workspaceId: v.id("workspaces") },
@@ -163,10 +181,16 @@ export const check = internalMutation({
   },
 });
 
+// Daily reconciliation (crons.ts): a page of connections a run, each looked at in its own write (check), each page
+// scheduling the next.
 export const checkAll = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    for (const conn of await ctx.db.query("driveConnections").collect()) if (!conn.broken) await syncSoon(ctx, conn.workspaceId, 0);
+  args: { cursor: v.optional(v.string()) },
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("driveConnections").paginate({ cursor: cursor ?? null, numItems: FANOUT_PAGE });
+    // A change already scheduled its own check. Don't bring it forward or schedule a second one.
+    for (const conn of page.page) if (conn.checkAt === undefined || conn.checkAt < Date.now()) await lookSoon(ctx, conn, 0);
+    if (!page.isDone) await ctx.scheduler.runAfter(NEXT_PAGE_MS, internal.drive.checkAll, { cursor: page.continueCursor });
+    return page.page.length;
   },
 });
 
@@ -265,11 +289,13 @@ export const link = internalQuery({
   },
 });
 
-export const dropLink = internalMutation({
+export const takeLink = internalMutation({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
     const row = await ctx.db.query("driveLinks").withIndex("by_token", (q) => q.eq("token", token)).unique();
-    if (row) await ctx.db.delete(row._id);
+    if (!row || row.expiresAt <= Date.now()) return null;
+    await ctx.db.delete(row._id);
+    return row;
   },
 });
 
@@ -399,10 +425,9 @@ export const callback = httpAction(async (ctx, req) => {
   const token = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
   const cookie = (req.headers.get("cookie") ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
-  const row = token ? await ctx.runQuery(internal.drive.link, { token }) : null;
   const client = googleClient();
-  if (!row?.userId || !client || cookie !== token) return redirect(back("failed", row?.from), clearCookie);
-  await ctx.runMutation(internal.drive.dropLink, { token });
+  const row = token && cookie === token && client ? await ctx.runMutation(internal.drive.takeLink, { token }) : null;
+  if (!row?.userId || !client) return redirect(back("failed"), clearCookie);
   if (url.searchParams.get("error") === "access_denied") return redirect(back("denied", row.from), clearCookie);
   if (!code) return redirect(back("failed", row.from), clearCookie);
   const res = await fetch(TOKEN_URL, {

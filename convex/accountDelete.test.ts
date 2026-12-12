@@ -16,7 +16,7 @@ const modules = import.meta.glob("./**/*.ts");
 // Renata Alvarez's frozen persona run: every kind of row a real search makes.
 const SNAPSHOT = JSON.parse(readFileSync("testdata/demo/renata-alvarez.json", "utf8")) as { workspace: { _id: string }; outside: Record<string, string>; tables: Record<string, Row[]> };
 
-let fetched: { url: string; method: string }[] = [];
+let fetched: { url: string; method: string; auth?: string }[] = [];
 beforeEach(() => {
   vi.useFakeTimers();
   process.env.MASTER_KEY_V1 = "99".repeat(32);
@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string | URL, init?: RequestInit) => {
-      fetched.push({ url: String(url), method: init?.method ?? "GET" });
+      fetched.push({ url: String(url), method: init?.method ?? "GET", auth: (init?.headers as Record<string, string> | undefined)?.Authorization });
       return new Response(null, { status: 204 });
     }),
   );
@@ -128,6 +128,28 @@ test("deleting an account takes everything of theirs, files, keys, connections a
   // An hour on, the deletion's own row goes too.
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await t.run((ctx) => ctx.db.query("accountDeletions").collect())).toEqual([]);
+});
+
+test("deleting an account with a paid plan cancels its Stripe subscription, and later webhooks for it change nothing", async () => {
+  const t = convexTest(schema, modules);
+  const { u, w } = await t.run(async (ctx) => {
+    await ctx.db.insert("platform", { signups: "open", stripe: { sealed: await seal("sk_test_careerbot"), last4: "tbot", live: false, accountId: "acct_1", setAt: 0 }, at: 0 });
+    const u = await ctx.db.insert("users", { name: "ana", email: "ana@example.com" });
+    const w = await ensureWorkspace(ctx, u);
+    await ctx.db.insert("subscriptions", { workspaceId: w, status: "active", stripe: { customerId: "cus_ana", subscriptionId: "sub_ana", periodEnd: Date.now() + 86_400_000 }, at: 0 });
+    return { u, w };
+  });
+  await t.withIdentity({ subject: `${u}|s` }).mutation(api.accountDelete.start, { confirm: "ana@example.com" });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  // Cancelled at once with CareerBot's Stripe key, before the workspace's rows went.
+  expect(fetched.filter((f) => f.url.startsWith("https://api.stripe.com/"))).toEqual([{ url: "https://api.stripe.com/v1/subscriptions/sub_ana", method: "DELETE", auth: "Bearer sk_test_careerbot" }]);
+  expect(await t.run((ctx) => ctx.db.query("subscriptions").collect())).toEqual([]);
+
+  // Stripe's own notices that follow (the cancellation, a late checkout naming the workspace) bring nothing back.
+  await t.mutation(internal.stripe.applySubscription, { customerId: "cus_ana", subscriptionId: "sub_ana", status: "canceled", ended: true });
+  await t.mutation(internal.stripe.applySubscription, { customerId: "cus_ana", subscriptionId: "sub_ana", status: "active", workspaceId: w });
+  expect(await t.mutation(internal.stripe.paymentFailed, { customerId: "cus_ana" })).toBeNull();
+  expect(await t.run((ctx) => ctx.db.query("subscriptions").collect())).toEqual([]);
 });
 
 test("the demo refuses it, and a self-hosted copy's owner can't while others can sign in", async () => {

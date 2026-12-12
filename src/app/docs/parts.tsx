@@ -177,25 +177,6 @@ export function Message({ text, where, children }: { text: string; where: string
   );
 }
 
-// A passage from a story and the fact CareerBot proposes from it, waiting for review.
-export function StoryToFact({ story, fact }: { story: string; fact: string }) {
-  return (
-    <figure className="flex flex-col rounded-sm border border-border">
-      <div className="flex flex-col gap-2 border-b border-border px-5 py-4.5">
-        <p className="text-site-group leading-site-group tracking-site-group font-semibold text-muted">In your story</p>
-        <blockquote className={`${body} border-l-2 border-border pl-3.5 text-text`}>{story}</blockquote>
-      </div>
-      <div className="flex flex-col gap-2.5 bg-subtle px-5 py-4.5">
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-site-group leading-site-group tracking-site-group font-semibold text-muted">The fact CareerBot proposes</p>
-          <span className="flex h-5.5 shrink-0 items-center rounded-sm bg-caution-subtle px-1.5 text-label leading-label font-medium text-caution-text">To review</span>
-        </div>
-        <p className={`${body} font-medium text-text`}>{fact}</p>
-      </div>
-    </figure>
-  );
-}
-
 // A screen of the app with the fictional persona's data, light or dark as the reader's theme is (the Logo's way: the
 // other one isn't shown, so it isn't loaded or read out). Shown at its own size, smaller where the column is narrower.
 // The pictures are static files in public/docs-shots, from `pnpm docs:shots` (scripts/docs-shots.ts), with their sizes

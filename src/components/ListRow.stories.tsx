@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
 import { Avatar } from "./Avatar";
 import { BulkBar } from "./BulkBar";
@@ -9,7 +9,9 @@ import { Menu, type MenuEntry } from "./Menu";
 import { PaneHeader } from "./Panes";
 import { ScoreBadge } from "./ScoreBadge";
 import { StatusTag } from "./StatusTag";
+import { inPane } from "../../.storybook/storyPane";
 import { selectEntries, useSelection } from "./useSelection";
+import { useWindowKey } from "./useWindowKey";
 
 const meta = { title: "Components/ListRow", component: ListRow } satisfies Meta<typeof ListRow>;
 export default meta;
@@ -205,13 +207,9 @@ export const Selecting: Story = {
   render: function Render() {
     const [open, setOpen] = useState<string>("loadstar");
     const sel = useSelection();
-    useEffect(() => {
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && !e.defaultPrevented) sel.done();
-      };
-      window.addEventListener("keydown", onKey);
-      return () => window.removeEventListener("keydown", onKey);
-    }, [sel]);
+    useWindowKey((e) => {
+      if (e.key === "Escape" && !e.defaultPrevented) sel.done();
+    });
     return (
       <div className="relative flex max-w-[566px] flex-col pb-16">
         <PaneHeader title="Roles" actions={<Menu label="More for Roles" items={selectEntries(sel, roles.map((r) => r.id), "roles")} />} />
@@ -254,7 +252,7 @@ export const Selecting: Story = {
   // Hovering moves nothing; Shift-click starts selecting; a click then checks; Esc leaves; ⋯ Select starts with none.
   // With both themes shown, it works in the first.
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement.querySelector<HTMLElement>("[data-theme]") ?? canvasElement);
+    const canvas = inPane(canvasElement);
     const row = (name: RegExp) => canvas.getByRole("button", { name });
     const left = (name: RegExp) => row(name).getBoundingClientRect().left;
     const boxes = () => canvas.queryAllByRole("checkbox");

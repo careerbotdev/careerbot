@@ -1,6 +1,6 @@
 ---
 title: Writing
-description: How CareerBot writes resumes, cover letters, answers and messages from your approved record, and keeps them in step when a fact changes.
+description: How CareerBot writes resumes, cover letters, answers and messages from your stories, and keeps them in step when a story changes.
 nav: Writing
 sources:
   - docs/architecture/model.c4
@@ -12,15 +12,19 @@ sources:
   - convex/lineCheck.ts
   - convex/factChanges.ts
   - convex/writingGuides.ts
+  - convex/recordContext.ts
   - src/app/resumes/ResumeItem.tsx
   - src/app/resumes/EditSheet.tsx
+  - src/app/resumes/PartRewrite.tsx
   - src/app/pursuits/People.tsx
   - src/app/pursuits/FollowUp.tsx
 ---
 
-Everything CareerBot writes under your name is written from your approved record, and nothing else. Each line cites the
-approved facts it rests on; a citation of anything else is dropped. CareerBot never sends anything: you send letters
-and messages yourself, from your own email.
+Everything CareerBot writes under your name is written from your stories, read whole, and your approved record (roles,
+projects, context, skills, insights and directions). Each line quotes the exact words of your stories
+it rests on; a quote that isn't in the story word for word is dropped. Every writer also reads your goals story in your
+own words, to shape what it leads with and aims at; it never quotes it as evidence. CareerBot never sends anything: you
+send letters and messages yourself, from your own email.
 
 ## The steps
 
@@ -36,78 +40,112 @@ and messages yourself, from your own email.
 - One tailored to a role: **Tailor a resume** on a role or a pursuit in <Screen id="pursuits" />. If the direction has
   no resume yet, it's written first, in the same run.
 
-Each has a summary, experience with bullets, and skills. Bullets cite approved facts; a line left with no approved fact
-behind it is marked **No approved basis**. Skills come only from the skills you approved. Approved career breaks get an
-entry of their own. A resume is written to the length you set.
+Each has a summary, experience with bullets, and skills. Bullets quote your stories; a line left with nothing behind it
+is marked **No approved basis**. Employer, title and dates come from your approved roles. Skills come only from the
+skills you approved. Approved career breaks get an entry of their own. A resume is written to the length you set: recent
+roles get the most lines, older ones two to four, and a role never shows one line alone (the oldest are shortened to
+their title line when there isn't room). With no story yet, there's nothing to write from: "Tell your story first; the
+resume is written from your stories and your approved record."
 
-Facts stay plain and complete; a resume has a voice of its own, confident and quick to read. Each line leads with what
-came of the work and how big it was, then how; opens with the strongest verb your facts support; names the scope they
-give (the team, the budget, the accounts); and stays to a line or two on the page, with the lines of a role told in
-different ways. The summary is a short pitch: who you are at your best, then your one or two strongest proofs. It never
-goes further than the facts each line cites: no claim, number, tool, title, scope or result they don't hold, numbers
-exactly as you gave them (an estimate stays an estimate), "led" only where a fact says you led, a result tied to your
-work only where a fact ties them, and nothing called a first or the best unless a fact says so. Before it replies, it
-checks each line against its facts for those mistakes.
+A resume is a sales document: the strongest true case for you. Its writer reads your stories whole, takes them as true,
+and writes from them, so it knows what each piece of work was for and writes the resume as one career. Each line leads
+with what came of the work and how big it was, then how; names the scope (the team, the budget, the accounts); and stays
+to a line or two on the page (a role's lead line may take a second sentence when the problem it answered is what makes
+the result matter), with the lines of a role told in different ways. The summary is a short pitch: who you are at your
+best, then your one or two strongest proofs.
 
-A tailored resume also maps the posting's requirements to your record, each graded strong, partial or thin. A
-requirement called strong with no approved fact behind it is at most partial. It may suggest, for a past role, a title
-your facts support in the posting's words; it's only a suggestion.
+One short rule covers resumes, cover letters and messages. The writer states what you told it without doubt (a figure
+you gave for your own work is written plainly, and only someone else's estimate keeps its mark), uses the strongest
+verb that is true of what you did, and puts the work in the reader's terms. And it stays inside what you told it: it
+doesn't make up a number, title, employer, credential, date or result, raise a number, tie a result to work it didn't
+come from, or give you a level you didn't hold. Each resume line quotes the words of your stories it rests on.
 
-Every version is kept. When your record changes after a resume was written, **Add what’s new** writes lines for what's
-new, and **Update all** writes new versions for you to keep or discard.
+Your stories are evidence, not finished copy. The resume writer composes the summary and lines together in the selected
+voice, each line written fresh from what your stories say. A whole rewrite is one writing call. The generated document
+is what the preview and exports use. Manual words remain on the previous version instead of being pasted over a fresh
+composition. Pins, hidden lines and ordering carry by the passages they quote, and so does which accomplishments it
+tells: the writer gets the passages the current version's shown lines rest on, by role or project, to keep unless a
+stronger passage or your note says otherwise. A project hidden on the resume reaches it not at all, its story included.
+After **Trash and start over**, nothing carries.
+
+The summary's **Rewrite** button and **Rewrite this line…** use the same resume-writing choice for one paid, reviewable
+wording draft. They read the current visible words and surrounding resume as context, the approved direction and posting
+when relevant, and your stories as evidence. An old number in the visible words is not authority when your story now
+says otherwise. Your optional guidance cannot add unsupported claims. **Keep** changes only this resume; **Discard**
+leaves it alone. Intervening edits, a newer version or a changed story prevent a stale draft from replacing the current
+wording. Proposals and decisions remain in **Wording history**. Sent application snapshots stay unchanged. Targeted
+rewriting uses the currently selected effective voice, not the old version's voice. It doesn't mark the whole resume as
+newly written in that voice. A pending wording draft blocks changes replacing that resume, not unrelated resumes.
+
+Tailoring takes the direction resume's current wording, hidden choices and line order while preserving each line's
+original role or project, and each line keeps the passages it quotes. Folding and placing projects inside roles remain
+display choices, so they never move evidence to a different employer.
+
+A tailored resume also maps the posting's requirements to your stories, each graded strong, partial or thin, with the
+words of your stories it rests on. A requirement called strong with nothing quoted behind it is at most partial. It may
+suggest, for a past role, a title your stories support in the posting's words; it's only a suggestion.
+
+Every version is kept. When your stories or record change after a resume was written, **Update all** writes new
+versions for you to keep or discard.
 
 ## Cover letters
 
 <AiStep id="letter" /> runs when you choose **Write a cover letter** in a pursuit. It writes in the first person, from
-your approved record, the resume tailored to the role (the one you sent, once sent) and the posting, and signs with
-your name from your profile. Paragraphs cite approved facts. It writes in the same confident voice as a resume, leading
-each point with what came of your work, and keeps to the same limits.
+your stories, your approved record, the resume tailored to the role (the one you sent, once sent) and the posting, and
+signs with your name from your profile. Each paragraph quotes the words of your stories it rests on. It writes in the
+same confident voice as a resume, leading each point with what came of your work, and keeps to the same limits.
 
 It won't write one before you've tailored a resume to the role: "Tailor your resume to this role first." Once the
 pursuit is sent, the letter stays as it was sent. Your own edit is kept as a new version; a paragraph you kept word for
-word keeps its facts.
+word keeps what it rests on.
 
 ## Ask about this role
 
 <AiStep id="ask" /> answers in a conversation kept with each pursuit. Paste an application question and you get an
 answer to paste back, in the first person; you can also ask about the role, the company, or how to present yourself.
-It rests on your approved record, the resume tailored to the role and the posting, and says when your record doesn't
-support something. One question at a time: "Wait for the answer to the last one."
+It rests on your stories, your approved record, the resume tailored to the role and the posting, quotes the words of
+your stories it uses, and says when your stories don't support something. One question at a time: "Wait for the answer
+to the last one."
 
-If your message tells it something new about you, it doesn't treat that as true. Your message becomes a note in your own
-words, read like a story, and what it holds arrives in <Screen id="review" /> as proposals. **Keep** saves an answer to
+If your message tells it something new about you, it doesn't treat that as a claim. Your message becomes a note in your
+own words, one of your stories, which every later step reads; change or reject it in Record. **Keep** saves an answer to
 the pursuit under the question it answered.
 
 ## Outreach and follow-ups
 
 <AiStep id="outreach" /> runs when you choose **Draft a message** for a contact at the pursuit's company. It writes a
-short outreach message, subject and text, from your approved record and the role, signed with your name: who you are,
-why this role, why you fit, and one small ask that suits the contact's group. It knows whether you applied and who else
-you already wrote to there, so a second contact gets a new message, never a copy.
+short outreach message, subject and text, from your stories, your approved record and the role, signed with your name:
+who you are, why this role, why you fit, and one small ask that suits the contact's group. It knows whether you applied
+and who else you already wrote to there, so a second contact gets a new message, never a copy.
 
 <AiStep id="followUpWriter" /> writes a short follow-up when an application goes quiet or after an interview: from a
 reminder in <Screen id="today" />, or **Write follow-up** in the pursuit. It goes to the person you last wrote to, else
 the likely hiring manager, and reads where your application stands: status, dates and what was already sent. A rewrite
 waits beside the draft until you keep it.
 
-Both need approved facts first: "Approve some facts first; messages are written only from your approved record." Neither
-sends anything. Choose **Copy and open Mail** to send it from your own email, then **Mark as sent**. A follow-up marked
-sent goes on the pursuit's timeline and the next reminder counts from that day.
+Both need a story first: "Tell your story first; what CareerBot writes about you comes from your stories." Neither sends
+anything. Choose **Copy and open Mail** to send it from your own email, then **Mark as sent**. A follow-up marked sent
+goes on the pursuit's timeline and the next reminder counts from that day.
 
 ## Checking your own words
 
 When you put a resume line or the summary in your own words, <AiStep id="lineCheck" /> runs only when you choose
-**Check against facts**, with its cost beside the button. It reads your words beside the approved facts the line rests
-on and answers **Supported**, or **Goes beyond** with the words that go further than the facts. It changes nothing.
+**Check against your stories**, with its cost beside the button. It reads your words beside the stories the line quotes
+and answers **Supported**, or **Goes beyond** with the words that go further than your stories. It changes nothing.
 Edit the words again and the answer is cleared.
 
-## When a fact changes
+## When a story changes
 
-When you edit or reject an approved fact after a document was written, the lines citing it are found on every document
-in use: the base resume, each direction's current resume, and a tailored resume, cover letter and answers of a pursuit
-not yet sent. **Update lines** shows its cost; <AiStep id="lineUpdate" /> then rewrites just those lines from the facts
-as they read now. A line left resting on no fact that counts is dropped.
+Each line keeps the version of the story it quotes. When you save a new version of that story, reject or delete it, or
+undo the approval of the project it belongs to, the line is marked on every document in use: the base resume, each
+direction's current resume, and a tailored resume, cover letter and answers of a pursuit not yet sent. A new version
+marks the line even when the words it quotes are still there, since what's around them can change what they mean.
+**Update lines** shows its cost; <AiStep id="lineUpdate" /> then rewrites just those lines from the whole story as it
+reads now, each quoting it afresh. A line left with nothing behind it is dropped.
 
 The new lines wait for you to **Apply** or **Discard**. A line you put in your own words stays yours unless you tick
-**Use the new line**. If a fact changed again since the new lines were written, Apply changes nothing: "A fact changed
+**Use the new line**. If a story changed again since the new lines were written, Apply changes nothing: "A story changed
 since these lines were written. Update them again." A document sent with a pursuit is never changed.
+
+**Update lines** changes bullets, not the summary. Use the summary's **Rewrite** button separately to compose it from
+your stories after a line update. There is no automatic summary-writing charge.

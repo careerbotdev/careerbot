@@ -26,22 +26,24 @@ export const toUpdate = (r: Row) => r.state === "changed" || r.state === "review
 
 // What an action does, where it shows in more than one place (the item's header, its ⋯ menu, the list, the bottom bar).
 export const EXPLAIN = {
-  write: (r: Pick<Row, "directionId" | "name">) => `Writes your ${r.directionId ? `${r.name} resume` : "base resume"} from your approved record.`,
-  writeAgain: "Writes a new version from your approved record. An optional note on what should change steers it; it never adds anything your record doesn’t hold. You see it beside this one, then keep or discard it.",
+  write: (r: Pick<Row, "directionId" | "name">) => `Writes your ${r.directionId ? `${r.name} resume` : "base resume"} from your stories and approved record.`,
+  startOver: "Trashes every version of this resume, so the next one is written from your stories and approved record alone, as if it were new: no lines, pins, hidden lines or order carry over. Its tailored resumes and your layout settings stay.",
+  writeAgain: "Composes a new summary and resume from your stories, in the chosen voice. An optional note steers the writing. You keep or discard the draft; this version and its manual words stay in History. Pins, hidden lines and order carry by the passages they rest on, not by copying old wording.",
   updateAll: "Writes a new version of each one, to keep or discard. The ones you have stay until you keep a new one.",
   addNew: "Writes lines only for what you added or reworded since, to add one by one. The rest stays as it is.",
-  tailorAgain: "Tailors a new resume to this posting from your approved record, with an optional note on what should change. This one stays as it was written.",
+  tailorAgain: "Tailors a new resume to this posting from your stories and approved record, with an optional note on what should change. This one stays as it was written.",
   keep: "Makes the new version this resume. The one before stays in History.",
   discard: "Leaves the resume as it is. The new version goes.",
   closeCompare: "Shows this resume on its own again.",
-  layout: "Length, voice, titles, folds, and the projects and skills on it.",
-  tailoredLayout: "Titles, folds, and the projects and skills on it.",
+  layout: "Length, voice, Highlights, titles, folds, and the projects, education and skills on it.",
+  tailoredLayout: "Highlights, titles, folds, and the projects, education and skills on it.",
   history: "Every version, what changed in each, and Restore.",
+  revise: "Revise the whole resume through a conversation; every draft waits for you to compare, keep or discard.",
   posting: "The posting and how your record meets it.",
   inGoals: "Opens this direction in Goals.",
   open: "Opens this resume.",
   useAgain: "Puts this note back in Write again.",
-  voiceExample: "Writes one of your facts at every voice, beside the fact, to compare them.",
+  voiceExample: "Writes one passage of your stories at every voice, beside the passage, to compare them.",
 };
 export const FREE_UNDO = "Free · Undo with U";
 
@@ -49,8 +51,8 @@ export const FREE_UNDO = "Free · Undo with U";
 export const WRITE_AGAIN = {
   resume: ["Lead with results", "Stronger verbs", "Shorter summary"],
   tailored: ["Use the posting’s words", "Shorter", "Lead with results"],
-  line: "Written only from your approved record. You keep or discard the new version.",
-  tailoredLine: "Written only from your approved record and this posting. This one stays as it is.",
+  line: "Written from your stories and approved record. You keep or discard the new version.",
+  tailoredLine: "Written from your stories, your approved record and this posting. This one stays as it is.",
 };
 
 // Voice (Layout): how strongly resumes, cover letters and outreach frame their facts. The facts stay as written.
@@ -60,7 +62,7 @@ export const VOICES = {
 } as const satisfies Record<Voice, { label: string; line: string }>;
 export const VOICE_ORDER: Voice[] = ["plain", "confident"];
 export const VOICE_ABOUT = "Voice changes how your facts are framed on resumes, cover letters and outreach. Your facts stay as written.";
-export const VOICE_HONESTY = "Every level keeps to your record: no claim, number, tool, title or scope it doesn’t hold, numbers exactly as given, and “led” only where your record says you led.";
+export const VOICE_HONESTY = "Check the claims against your stories at either level. Watch for changes to numbers, estimates, titles and who led the work.";
 
 const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // "Sep 28"; with `year`, "Sep 28, 2026".

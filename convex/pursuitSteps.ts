@@ -170,6 +170,8 @@ export function timelineWords(e: TimelineEntry, day: (ms: number) => string): st
       return `${e.text} replied`;
     case "added":
       return `Added ${e.text} as a contact`;
+    case "posting":
+      return `Saved posting: ${e.text}`;
     default:
       return e.event;
   }

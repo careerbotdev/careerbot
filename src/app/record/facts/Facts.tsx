@@ -7,6 +7,8 @@ import { aboutUsd } from "../../costs";
 import { useFreshLook } from "../freshLook";
 import { BuiltOnPeek } from "@/components/BuiltOn";
 import { Button } from "@/components/Button";
+import { Checkbox } from "@/components/Checkbox";
+import { toast } from "@/components/Toast";
 import { Icons } from "@/components/icons";
 import { ContextMenu, Menu } from "@/components/Menu";
 import { ReasonField } from "@/components/ReasonField";
@@ -14,8 +16,9 @@ import { Skeleton } from "@/components/Skeleton";
 import { StatusTag } from "@/components/StatusTag";
 import { Tooltip } from "@/components/Tooltip";
 import { EXPLAIN, factMenu, useFactActions } from "./actions";
+import { CombinePicker } from "./CombinePicker";
 import { FactCards } from "./Cards";
-import { act, ADD_FACT, connectedOf, type Fact, FREE_UNDO, isOwnedBy, live, type Owner, PICKS, type RecordData, sourcesOf, useRecord } from "./shared";
+import { act, ADD_FACT, connectedOf, type Fact, failed, FREE_UNDO, isOwnedBy, live, type Owner, PICKS, type RecordData, sourcesOf, useRecord } from "./shared";
 import { WordsField } from "./WordsField";
 
 export { FactCards } from "./Cards";
@@ -39,6 +42,10 @@ export function Facts({ owner, open, onOpen, cards = true }: { owner: Owner; ope
   const removeAdded = useMutation(api.extract.removeAddedFact);
   const [adding, setAdding] = useState(false);
   const [all, setAll] = useState(false);
+  const reworkMany = useMutation(api.extract.reworkMany);
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [queueing, setQueueing] = useState(false);
 
   useEffect(() => {
     const start = () => setAdding(true);
@@ -74,6 +81,17 @@ export function Facts({ owner, open, onOpen, cards = true }: { owner: Owner; ope
   const attention = (f: Fact) => f.id === open || f.data.suggestion?.pending || f.data.noLongerSaid || f.data.sourceDeleted;
   const shown = all ? facts : facts.filter((f, i) => i < SHOWN || attention(f));
   const hidden = facts.length - shown.length + (all ? 0 : rejected.length);
+  const eligible = facts.filter((f) => f.status === "approved" && f.counts && !f.data.suggestion);
+  const chosen = eligible.filter((f) => picked.has(f.id));
+  const stopSelecting = () => { setSelecting(false); setPicked(new Set()); };
+  const rewriteChosen = (note: string) => {
+    if (queueing || !chosen.length) return;
+    setQueueing(true);
+    void reworkMany({ ids: chosen.map((f) => f.id), note }).then(() => {
+      toast({ message: `Writing ${chosen.length} fact rewrites`, icon: "running" });
+      stopSelecting();
+    }, failed).finally(() => setQueueing(false));
+  };
 
   const add = (text: string) => {
     setAdding(false);
@@ -94,11 +112,22 @@ export function Facts({ owner, open, onOpen, cards = true }: { owner: Owner; ope
         <h3 className="flex items-center gap-2 pb-2">
           <span className="text-label leading-label font-medium text-text">Facts</span>
           <span className="text-label leading-label text-muted tabular-nums">{facts.length}</span>
+          <span className="flex-1" />
+          <Button data-tour="record.facts" variant="ghost" size="sm" detail="Selects up to 20 approved facts for suggested wording. Current facts stay until you accept each rewrite; no new facts or resume edits." note="Selecting is free. Each rewrite uses your AI budget; suggestions can be rejected." onClick={() => selecting ? stopSelecting() : setSelecting(true)}>
+            {selecting ? "Cancel selection" : "Select facts"}
+          </Button>
         </h3>
+        {selecting && (
+          <div className="flex flex-col gap-3 border-t px-2 py-3">
+            <p className="text-body-sm leading-body-sm text-muted">{chosen.length} of 20 selected · Approved facts without a waiting rewrite</p>
+            {chosen.length > 0 && !queueing && <WordsField label="Rewrite guidance" placeholder="Optional: lead with the result, use plainer language…" save={`Rewrite ${chosen.length} ${chosen.length === 1 ? "fact" : "facts"}`} detail="Suggests wording for each selected fact, not new information. Review each beside its current wording in Review → Rewrites. Reject suggestions or undo acceptance in history; spent usage cannot be undone." cost={aboutUsd(costs?.rewrite == null ? undefined : costs.rewrite * chosen.length) ?? `${chosen.length} rewrites · uses your AI budget`} optional onSave={rewriteChosen} onCancel={stopSelecting} />}
+            {queueing && <p role="status" className="text-body-sm leading-body-sm text-muted">Queueing rewrites…</p>}
+          </div>
+        )}
         {facts.length === 0 && !adding && <p className="border-t px-2 py-2.5 text-body-md leading-body-md text-muted">No facts on this {what} yet.</p>}
         <ul className="flex flex-col">
           {shown.map((f) => (
-            <FactRow key={f.id} r={r} f={f} selected={f.id === open} onOpen={onOpen} cost={cost} />
+            <FactRow key={f.id} r={r} f={f} selected={f.id === open} onOpen={onOpen} cost={cost} check={selecting ? { checked: picked.has(f.id), disabled: queueing || !eligible.includes(f) || (!picked.has(f.id) && chosen.length >= 20), onChange: (on) => setPicked((before) => { const next = new Set(before); if (on) next.add(f.id); else next.delete(f.id); return next; }) } : undefined} />
           ))}
           {all && rejected.length > 0 && (
             <>
@@ -151,15 +180,17 @@ type Mode = null | "edit" | "context" | "why";
 
 // One fact: its words (a click or Enter opens it), what needs saying under them, and at the right its tag at rest,
 // with Built on, Edit and ⋯ on hover or focus. The same menu on right-click or a long press.
-function FactRow({ r, f, selected, onOpen, cost }: { r: RecordData; f: Fact; selected: boolean; onOpen: (id: string) => void; cost: string }) {
+function FactRow({ r, f, selected, onOpen, cost, check }: { r: RecordData; f: Fact; selected: boolean; onOpen: (id: string) => void; cost: string; check?: { checked: boolean; disabled: boolean; onChange: (on: boolean) => void } }) {
   const [mode, setMode] = useState<Mode>(null);
+  const [combining, setCombining] = useState(false);
+  const costs = useQuery(api.estimates.costs, {});
   const a = useFactActions(r, f);
   const rejected = f.status === "rejected";
   const sources = sourcesOf(r, f);
   const connected = connectedOf(r).get(f.id);
   const orphan = !rejected && (f.data.noLongerSaid || f.data.sourceDeleted);
   const pending = f.data.suggestion?.pending;
-  const fields = { edit: () => setMode("edit"), context: () => setMode("context"), why: () => setMode("why"), open: () => onOpen(f.id) };
+  const fields = { edit: () => setMode("edit"), context: () => setMode("context"), why: () => setMode("why"), open: () => onOpen(f.id), combine: { open: () => setCombining(true), cost: aboutUsd(costs?.duplicates) ?? "Uses your AI budget" } };
   const look = useFreshLook();
   const approvedNote = look.approveNote([f]);
   const menu = factMenu(r, f, a, fields, cost, { approve: approvedNote, reject: look.rejectNote([f]) });
@@ -195,6 +226,7 @@ function FactRow({ r, f, selected, onOpen, cost }: { r: RecordData; f: Fact; sel
     <li data-fact-row="" onKeyDown={onKeyDown} className="group/fact border-t">
       <ContextMenu items={menu} title="Fact" description={f.data.text}>
         <div className={`relative flex items-start gap-3 border-l-2 py-2.5 pr-2 pl-1.5 transition-colors duration-100 ${selected ? "border-steel bg-steel-subtle" : "border-transparent bg-surface md:hover:bg-subtle"}`}>
+          {check && <span className="shrink-0 px-2 pt-3 md:pt-0.5"><Checkbox hideLabel label={`Select fact: ${f.data.text}`} {...check} /></span>}
           {mode === "edit" ? (
             <WordsField label="Edit fact" initial={f.data.text} save="Save and approve" detail={EXPLAIN.edit.detail} note={approvedNote} onSave={(text) => (done(), a.edit(text))} onCancel={done} />
           ) : (
@@ -274,6 +306,7 @@ function FactRow({ r, f, selected, onOpen, cost }: { r: RecordData; f: Fact; sel
           )}
         </div>
       </ContextMenu>
+      {combining && <CombinePicker r={r} f={f} open onOpenChange={setCombining} />}
     </li>
   );
 }

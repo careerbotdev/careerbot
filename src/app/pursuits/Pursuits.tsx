@@ -17,6 +17,7 @@ import { PaneHeader, PaneLayout, type ThirdPane, useScreenSize } from "@/compone
 import { ReasonField } from "@/components/ReasonField";
 import { toast } from "@/components/Toast";
 import { selectEntries, useSelection } from "@/components/useSelection";
+import { useWindowKey } from "@/components/useWindowKey";
 import { useBar, useCommands } from "../shell/ShellContext";
 import { useTour } from "../shell/useTour";
 import { useNow } from "../clock";
@@ -24,6 +25,8 @@ import { PURSUITS_TOUR } from "../tours/pursuits";
 import { Ask } from "./Ask";
 import { ByDirection } from "./ByDirection";
 import { Item } from "./Item";
+import { PostingDialog } from "./PostingDialog";
+import { MissingItem } from "./PursuitLink";
 import { roleFilters, toFilters, useRoleForm } from "./filters";
 import { Message } from "./People";
 import { AgainstFold, Empty, More, OtherFold, PursuitRows, PursuitsList, type RoleGroup, RoleRows, StaleBanner, type Tab } from "./PursuitsList";
@@ -54,7 +57,7 @@ const REMINDER_DETAIL: Record<ReminderRule, string> = {
 };
 const SORT_WORDS = {
   sortBy: { detail: "The order of All roles and Interested. Change it back any time.", note: "Free" },
-  best: { hint: "Highest score first", detail: "Highest fit score first; roles against a preference after the rest; newest first within a score.", note: "Free" },
+  best: { hint: "Preferences, then fit", detail: "Roles with a known preference gap come after the rest. Within each group, highest work fit first, then newest. Firm conflicts are listed separately.", note: "Free" },
   posted: {
     hint: "Newest first",
     detail: "The most recently posted roles first, across every role that passes your filters; roles that don’t say when they were posted go last. Changes only the order, nothing is ranked again; Best fit or the chip’s × puts it back.",
@@ -63,7 +66,7 @@ const SORT_WORDS = {
 };
 const failed = (e: unknown, fallback: string) => toast({ message: e instanceof ConvexError ? String(e.data) : fallback, icon: "failed" });
 const busyElsewhere = (e: KeyboardEvent) =>
-  !!(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable='true'], [role=menu], [role=listbox], [role=dialog], [role=alertdialog], [role=list]"));
+  !!(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable='true'], [role=menu], [role=listbox], [role=dialog], [role=alertdialog]"));
 
 export function Pursuits() {
   const params = useSearchParams();
@@ -71,16 +74,21 @@ export function Pursuits() {
   const small = useScreenSize() === "small";
   const data = useQuery(api.pursuits.list);
   const now = useNow(true);
-  // What's open: a role (its posting), or a pursuit with no open role.
-  const noRole = params.get("pursuit");
-  const role = params.get("role") ?? noRole;
-  const company = params.get("company");
+  // A link to a pursuit follows it when a posting is attached or corrected.
+  const requestedRole = params.get("role");
+  const requestedPursuit = params.get("pursuit");
+  const found = useQuery(api.roles.find, requestedRole !== null ? { id: requestedRole } : "skip");
+  const pursuit = useQuery(api.pursuits.find, requestedRole === null && requestedPursuit !== null ? { id: requestedPursuit } : "skip");
+  const postingId = requestedRole !== null ? found : pursuit?.postingId ?? undefined;
+  const role = requestedRole ?? pursuit?.postingId ?? requestedPursuit;
+  const askedCompany = params.get("company");
   const [picked, setPicked] = useState<Id<"items"> | undefined>();
   const overview = useQuery(api.roles.overview, picked ? { directionId: picked } : {});
-  const places = useQuery(api.roles.places) ?? [];
-  const { form, setForm, filters, start } = useRoleForm(overview, company);
+  const company = askedCompany && overview?.companies.some((c) => c.id === askedCompany) ? (askedCompany as Id<"companies">) : null;
+  const { form, setForm, filters, start } = useRoleForm(company);
   const [third, setThird] = useState<{ role: string | null; pane: Third } | null>(null);
   const [byDirection, setByDirection] = useState(false);
+  const [adding, setAdding] = useState(false);
   const sel = useSelection();
   const [want, setWant] = useState(PAGE);
   const rate = useMutation(api.roles.rate);
@@ -100,24 +108,35 @@ export function Pursuits() {
   );
   const underWay = rows.filter(({ p }) => p.status !== "closed");
   const closed = rows.filter(({ p }) => p.status === "closed");
-  const asked = params.get("status") ?? VIEWS[params.get("view") ?? ""] ?? (company ? "all" : null);
-  const tab: Tab = TABS.find((t) => t === asked) ?? (underWay.length ? "pursuing" : "all");
+  const asked = params.get("status") ?? VIEWS[params.get("view") ?? ""] ?? (askedCompany ? "all" : null);
+  const explicit = TABS.find((t) => t === asked);
+  const tab: Tab = explicit ?? (underWay.length ? "pursuing" : "all");
   const isRoles = tab === "all" || tab === "interested";
   const ready = !!overview?.directions.length && overview.ranked;
+  // An explicit role tab can fetch its first page alongside the overview. The default depends on pursuits.list,
+  // and ?company= waits for overview so an invalid URL company id never reaches strict v.id("companies") queries.
+  const loadRoles = isRoles && !!(explicit || data) && (!askedCompany || !!overview) && (!overview || ready);
+  const places = useQuery(api.roles.places, loadRoles ? {} : "skip") ?? [];
   const scope = picked ? { directionId: picked } : {};
   const listFilters = tab === "interested" ? { ...filters, rating: "interested" as const } : filters;
   const byPosted = params.get("sort") === "posted";
-  const roles = usePaginatedQuery(api.roles.list, isRoles && ready ? { ...scope, filters: listFilters, ...(byPosted ? { sort: "posted" as const } : {}) } : "skip", { initialNumItems: PAGE });
-  const count = useQuery(api.roles.count, tab === "all" && ready ? { ...scope, filters } : "skip");
+  const roles = usePaginatedQuery(api.roles.list, loadRoles ? { ...scope, filters: listFilters, ...(byPosted ? { sort: "posted" as const } : {}) } : "skip", { initialNumItems: PAGE });
   const total = useQuery(api.roles.count, ready ? { ...scope, filters: {} } : "skip");
+  const filtered = tab === "all" && Object.keys(filters).length > 0;
+  const matches = useQuery(api.roles.count, filtered && ready ? { ...scope, filters } : "skip");
+  const count = filtered ? matches : total;
 
-  // Roles with the same title at one company are one row; Interested leaves out those already started.
+  // Group places only when their advice agrees; Interested leaves out roles already started.
   const groups = useMemo(() => {
     const out = new Map<string, RoleGroup>();
     for (const r of roles.results) {
       if (tab === "interested" && r.pursuit) continue;
-      const key = `${r.company.id}|${r.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
-      out.set(key, [...(out.get(key) ?? []), r]);
+      const { preferences, unknowns, conflicts } = r.decision;
+      const evidence = preferences.length || unknowns.length || conflicts.length ? JSON.stringify(r.decision) : "";
+      const key = `${r.company.id}|${r.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}|${r.direction?.id}|${r.level}|${evidence}`;
+      const group = out.get(key);
+      if (group) group.push(r);
+      else out.set(key, [r]);
     }
     return [...out.values()];
   }, [roles.results, tab]);
@@ -147,28 +166,8 @@ export function Pursuits() {
     },
     [entries, at, open],
   );
-  const pane = third && third.role === role ? third.pane : null;
+  const pane = third && third.role === role && (postingId || pursuit) ? third.pane : null;
   const openThird = useCallback((t: Third | null) => setThird(t ? { role, pane: t } : null), [role]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || busyElsewhere(e)) return;
-      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (key === "j" || key === "k") {
-        e.preventDefault();
-        move(key === "j" ? 1 : -1);
-      } else if (key === "Escape") {
-        if (pane) setThird(null);
-        else if (sel.on) sel.done();
-        else if (role) close();
-        else if (byDirection) setByDirection(false);
-        else return;
-        e.preventDefault();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [move, pane, sel, role, close, byDirection]);
 
   const setSort = useCallback((posted: boolean) => router.replace(pursuitsHref(params, { sort: posted ? "posted" : null }), { scroll: false }), [router, params]);
   const setTab = useCallback((t: Tab) => {
@@ -187,6 +186,7 @@ export function Pursuits() {
   };
   const tour = useTour(PURSUITS_TOUR, !!data && !!overview);
   const menu: MenuEntry[] = [
+    { label: "Add a role", icon: "add", detail: "Choose a company and paste a posting or link to start a pursuit.", note: "Free · review before saving", onSelect: () => setAdding(true) },
     { label: "By direction", icon: "directions", detail: "Shows how your pursuits went for each direction, and where roles come from.", note: "Free", onSelect: showBy },
     ...(isRoles
       ? [
@@ -252,6 +252,7 @@ export function Pursuits() {
     (): Command[] => [
       ...TABS.map((t): Command => ({ id: `pursuits-${t}`, group: "Pursuits", label: TAB_LABELS[t], icon: "pursuits", onSelect: () => setTab(t) })),
       { id: "pursuits-by-direction", group: "Pursuits", label: "By direction", icon: "directions", onSelect: showBy },
+      { id: "pursuits-add-role", group: "Pursuits", label: "Add a role", icon: "add", onSelect: () => setAdding(true) },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [setTab, small, close],
@@ -270,7 +271,16 @@ export function Pursuits() {
         toast({
           message: `${value === "no" ? "Not for me" : "Interested"}: ${chosen.length} ${chosen.length === 1 ? "role" : "roles"}`,
           icon: value === "no" ? "reject" : "approve",
-          action: { label: "Undo", key: "U", run: () => void Promise.all(chosen.map((r) => rate({ id: r.id, value: r.rating }))) },
+          action: {
+            label: "Undo",
+            key: "U",
+            // The toast consumes both the button and U on first use. Each role is a separate write.
+            run: async () => {
+              const results = await Promise.allSettled(chosen.map((r) => rate({ id: r.id, value: r.rating, reason: r.ratingReason ?? undefined })));
+              const missed = results.filter((r) => r.status === "rejected").length;
+              if (missed) toast({ message: `Couldn’t undo the rating for ${missed === 1 ? "1 role" : `${missed} roles`}.`, icon: "failed" });
+            },
+          },
         }),
       (e: unknown) => failed(e, "Couldn’t save that."),
     );
@@ -279,7 +289,7 @@ export function Pursuits() {
   const none = sel.checked.size ? undefined : "None selected";
   const bulkMore: MenuEntry[] = [{ label: "Not for me with a note", icon: "reject", ...NOT_FOR_ME_ALL_NOTE, onSelect: () => setBulkWhy(true) }];
   useBar(
-    small && sel.on && !role
+    small && sel.on && role === null
       ? bulkWhy
         ? { kind: "reason", decision: `Not for me: ${sel.checked.size} ${sel.checked.size === 1 ? "role" : "roles"}`, picks: ROLE_REASONS.slice(0, 4), onDone: ({ reason }) => bulk("no", reason) }
         : {
@@ -300,18 +310,24 @@ export function Pursuits() {
           }
       : null,
   );
-  useEffect(() => {
-    if (!sel.checked.size) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || bulkWhy || busyElsewhere(e)) return;
-      const key = e.key.toLowerCase();
-      if (key === "i" || key === "r") {
-        e.preventDefault();
-        bulk(key === "i" ? "interested" : "no");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+  useWindowKey((e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || busyElsewhere(e)) return;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (key === "j" || key === "k") {
+      if (e.target instanceof Element && e.target.closest("[role=list]")) return;
+      e.preventDefault();
+      move(key === "j" ? 1 : -1);
+    } else if (key === "Escape") {
+      if (pane) setThird(null);
+      else if (sel.on) sel.done();
+      else if (role !== null) close();
+      else if (byDirection) setByDirection(false);
+      else return;
+      e.preventDefault();
+    } else if (sel.checked.size && !bulkWhy && !e.repeat && (key === "i" || key === "r")) {
+      e.preventDefault();
+      bulk(key === "i" ? "interested" : "no");
+    }
   });
 
   if (!data || !overview) return null;
@@ -362,6 +378,12 @@ export function Pursuits() {
   ];
   const onCheck = isRoles ? (id: string, on: boolean) => sel.check([id], on) : null;
 
+  const folds = tab === "all" && (overview.against.count > 0 || overview.sortedOut.count > 0) && (
+    <>
+      {overview.against.count > 0 && <AgainstFold key={`against:${picked ?? ""}`} scope={scope} count={overview.against} selected={role} onOpen={open} />}
+      {overview.sortedOut.count > 0 && <OtherFold key={`other:${picked ?? ""}`} scope={scope} count={overview.sortedOut} selected={role} onOpen={open} />}
+    </>
+  );
   let body;
   if (!isRoles) {
     body = (
@@ -385,17 +407,18 @@ export function Pursuits() {
       </Empty>
     );
   } else if (!groups.length && roles.status === "Exhausted") {
-    // Only Posted within set (beyond their limits): say so, rather than the general No roles match.
+    // Even if every role conflicts, keep those roles available for inspection.
     const { postedWithinDays: posted, ...others } = filters;
     const onlyPosted = posted && JSON.stringify(others) === JSON.stringify(toFilters(start));
     body =
       tab === "interested" ? (
-        <Empty title="No roles you’re interested in">Mark roles Interested to keep them here until you start them.</Empty>
+        <Empty title="No matching roles marked Interested">Check your filters or look under Against your limits in All roles.</Empty>
       ) : onlyPosted ? (
         <Empty title={`No roles posted in the last ${posted.value === 1 ? "day" : `${posted.value} days`}`}>Choose more days under Posted within, or clear it.</Empty>
       ) : (
-        <Empty title="No roles match">Change or clear the filters.</Empty>
+        <Empty title="No roles match">{folds && !Object.keys(filters).length ? "Open a group below to inspect roles outside your search." : "Change or clear the filters."}</Empty>
       );
+    if (folds) body = <>{body}<ul className="flex flex-col p-2">{folds}</ul></>;
   } else {
     body = (
       <RoleRows
@@ -408,8 +431,7 @@ export function Pursuits() {
         byPosted={byPosted}
         more={<More status={roles.status === "CanLoadMore" && groups.length < want ? "LoadingMore" : roles.status} onMore={() => setWant(want + PAGE)} />}
       >
-        {tab === "all" && overview.against.count > 0 && <AgainstFold key={`against:${picked ?? ""}`} scope={scope} count={overview.against} selected={role} onOpen={open} />}
-        {tab === "all" && overview.sortedOut.count > 0 && <OtherFold key={`other:${picked ?? ""}`} scope={scope} count={overview.sortedOut} selected={role} onOpen={open} />}
+        {folds}
       </RoleRows>
     );
   }
@@ -457,9 +479,14 @@ export function Pursuits() {
     </div>
   );
 
+  // Only after the address resolves. The live workspace list already includes every started role, including
+  // closed ones, so its pursuit and posting details can load in parallel, even immediately after Start.
+  const pursuitId = (postingId ? data.pursuits.find((p) => p.postingId === postingId)?.id : undefined) ?? pursuit?.id;
   const back = { label: TAB_LABELS[tab], onBack: close };
-  const item = role ? (
-    <Item key={role} {...(noRole ? { pursuitId: noRole as Id<"pursuits"> } : { postingId: role as Id<"postings"> })} direction={params.get("direction")} small={small} nav={{ at: at + 1, of: entries.length, onMove: move, back }} />
+  const item = postingId === null || pursuit === null ? (
+    <MissingItem kind={postingId === null ? "Role" : "Pursuit"} onBack={close} />
+  ) : role !== null ? (
+    <Item key={role} postingId={postingId} pursuitId={pursuitId} direction={params.get("direction")} small={small} nav={{ at: at + 1, of: entries.length, onMove: move, back, selecting: sel.on }} />
   ) : small && byDirection ? (
     <div className="flex min-h-0 flex-1 flex-col">
       <PaneHeader back={{ label: TAB_LABELS[tab], onBack: () => setByDirection(false) }} />
@@ -468,13 +495,13 @@ export function Pursuits() {
   ) : undefined;
 
   const thirdPane: ThirdPane | undefined =
-    role && pane
+    pane
       ? {
           title: pane.kind === "resume" ? "Tailored resume" : pane.kind === "ask" ? "Ask about this role" : `Outreach message to ${pane.name.split(" ")[0]}`,
-          actions: pane.kind === "resume" && !noRole ? <ThirdTag postingId={role as Id<"postings">} /> : undefined,
+          actions: pane.kind === "resume" && postingId ? <ThirdTag pursuitId={pursuitId} /> : undefined,
           open: true,
           onOpenChange: (o) => !o && setThird(null),
-          children: <ThirdBody postingId={noRole ? null : (role as Id<"postings">)} pursuitId={noRole as Id<"pursuits"> | null} pane={pane} />,
+          children: <ThirdBody postingId={postingId ?? null} pursuitId={pursuitId} pane={pane} />,
         }
       : undefined;
 
@@ -482,6 +509,7 @@ export function Pursuits() {
     <ThirdContext.Provider value={{ third: pane, open: role ? openThird : null }}>
       <div className="flex h-full min-h-0 flex-col">
         <PaneLayout list={list} item={item} empty={<ByDirection menu={menu} />} third={thirdPane} />
+        {adding && <PostingDialog small={small} close={() => setAdding(false)} />}
       </div>
     </ThirdContext.Provider>
   );
@@ -489,19 +517,16 @@ export function Pursuits() {
 
 // What the third pane shows for the item open: a role or its pursuit (postingId), or a pursuit with no open role
 // (pursuitId), which has Ask and messages but no tailored resume.
-function ThirdBody({ postingId, pursuitId, pane }: { postingId: Id<"postings"> | null; pursuitId: Id<"pursuits"> | null; pane: Third }) {
-  const role = useQuery(api.roles.get, postingId ? { id: postingId } : "skip");
-  const started = useQuery(api.pursuits.forPosting, postingId ? { postingId } : "skip");
-  const p = useQuery(api.pursuits.get, pursuitId ? { id: pursuitId } : started ? { id: started.id } : "skip");
-  if (postingId && (!role || started === undefined || (started && !p))) return null;
-  if (pane.kind === "resume") return role ? <ResumePane postingId={role.id} company={role.company.name} title={role.title} p={p ?? null} /> : null;
-  if (!p) return null;
-  if (pane.kind === "ask") return <Ask pursuitId={p.id} />;
-  return <Message pursuitId={p.id} contactId={pane.contactId} />;
+function ThirdBody({ postingId, pursuitId, pane }: { postingId: Id<"postings"> | null; pursuitId?: Id<"pursuits">; pane: Third }) {
+  const role = useQuery(api.roles.get, pane.kind === "resume" && postingId ? { id: postingId } : "skip");
+  const p = useQuery(api.pursuits.get, pane.kind !== "message" && pursuitId ? { id: pursuitId } : "skip");
+  if (pane.kind === "resume") return role && (!pursuitId || p) ? <ResumePane postingId={role.id} company={role.company.name} title={role.title} p={p ?? null} /> : null;
+  if (!pursuitId) return null;
+  if (pane.kind === "ask") return p ? <Ask key={p.id} pursuitId={p.id} saved={p.savedPosting} /> : null;
+  return <Message pursuitId={pursuitId} contactId={pane.contactId} />;
 }
 
-function ThirdTag({ postingId }: { postingId: Id<"postings"> }) {
-  const started = useQuery(api.pursuits.forPosting, { postingId });
-  const p = useQuery(api.pursuits.get, started ? { id: started.id } : "skip");
+function ThirdTag({ pursuitId }: { pursuitId?: Id<"pursuits"> }) {
+  const p = useQuery(api.pursuits.get, pursuitId ? { id: pursuitId } : "skip");
   return <ResumePaneTag p={p ?? null} />;
 }

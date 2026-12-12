@@ -16,7 +16,7 @@ export const ThirdContext = createContext<{ third: Third | null; open: ((t: Thir
 export const useThird = () => useContext(ThirdContext);
 
 // Where the open item stands in the list, and the way back to it on a phone.
-export type ItemNav = { at: number; of: number; onMove: (by: number) => void; back: { label: string; onBack: () => void } };
+export type ItemNav = { at: number; of: number; onMove: (by: number) => void; back: { label: string; onBack: () => void }; selecting?: boolean };
 
 // An item's 52px top on Pursuits: on a phone the way back; beside the list, where it is with J and K. Then its actions
 // (the third pane's toggle) and its ⋯ menu.

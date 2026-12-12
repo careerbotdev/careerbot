@@ -1,7 +1,10 @@
-import { convexTest } from "convex-test";
+import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { seedModelPrices } from "./modelPrices.testing";
+import { HELD_BY_PLATFORM, resumePlatformHeld } from "./plan";
+import { JOBS_WAITING } from "./rateLimits";
 import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
@@ -29,6 +32,112 @@ test("a run cut off mid-way is started again, and one interrupted three times fa
   expect((await get(fresh))!.status).toBe("running");
   expect(await get(tired)).toMatchObject({ status: "failed", error: "This kept getting interrupted. Try again." });
   vi.useRealTimers();
+});
+
+// Drive syncs with no Drive connected finish at once without calling anything, so these show only who was picked up.
+const statuses = (t: TestConvex<typeof schema>, ids: Id<"jobs">[]) => t.run(async (ctx) => [...new Set(await Promise.all(ids.map(async (id) => (await ctx.db.get(id))!.status)))]);
+
+test("interrupted work is picked up however much there is, a page at a time; work still running in time is left", async () => {
+  vi.useFakeTimers();
+  const t = convexTest(schema, modules);
+  const w = await t.run(async (ctx) => ensureWorkspace(ctx, await ctx.db.insert("users", { email: "a@example.com" })));
+  const job = (fields: { startedAt?: number; attempts?: number }) => t.run((ctx) => ctx.db.insert("jobs", { workspaceId: w, kind: "driveSync", args: {}, status: "running", ...fields }));
+  // From before startedAt was kept: its age is from when it was made.
+  const legacy = await job({});
+  vi.advanceTimersByTime(20 * 60_000);
+  const stuck = await Promise.all(Array.from({ length: 250 }, () => job({ startedAt: Date.now() - 20 * 60_000, attempts: 1 })));
+  const fresh = await job({ startedAt: Date.now() - 60_000, attempts: 1 });
+  await t.mutation(internal.jobs.recoverStuck, {});
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await statuses(t, [legacy, ...stuck])).toEqual(["done"]);
+  expect(await statuses(t, [fresh])).toEqual(["running"]);
+});
+
+test("paused work starts again a page at a time: one workspace's when its budget is raised, everyone's on the 1st", async () => {
+  vi.useFakeTimers();
+  const t = convexTest(schema, modules);
+  const { mine, theirs } = await t.run(async (ctx) => {
+    const paused = async (email: string, n: number) => {
+      const w = await ensureWorkspace(ctx, await ctx.db.insert("users", { email }));
+      const ids = [];
+      for (let i = 0; i < n; i++) ids.push(await ctx.db.insert("jobs", { workspaceId: w, kind: "driveSync", args: {}, status: "paused", pausedFor: "openrouter" }));
+      return { w, ids };
+    };
+    return { mine: await paused("a@example.com", 450), theirs: await paused("b@example.com", 3) };
+  });
+  await t.mutation(internal.jobs.resumePaused, { workspaceId: mine.w });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await statuses(t, mine.ids)).toEqual(["done"]);
+  expect(await statuses(t, theirs.ids)).toEqual(["paused"]);
+  await t.mutation(internal.jobs.resumePaused, {});
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await statuses(t, theirs.ids)).toEqual(["done"]);
+});
+
+test("monthly wake-ups are spread out; cancellation on either side of the cursor and a minute's wait still win", async () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+  const t = convexTest(schema, modules);
+  const { u, ids, waiting } = await t.run(async (ctx) => {
+    const u = await ctx.db.insert("users", { email: "a@example.com" });
+    const mine = await ensureWorkspace(ctx, u);
+    const ids = [];
+    for (let i = 0; i < 45; i++) {
+      const workspaceId = i === 0 || i === 44 ? mine : await ctx.db.insert("workspaces", { name: `W${i}` });
+      ids.push(await ctx.db.insert("jobs", { workspaceId, kind: "driveSync", args: {}, status: "paused", pausedFor: "openrouter" }));
+    }
+    const waiting = await ctx.db.insert("jobs", { workspaceId: mine, kind: "driveSync", args: {}, status: "paused", error: JOBS_WAITING });
+    return { u, ids, waiting };
+  });
+  const as = t.withIdentity({ subject: `${u}|s` });
+  await t.mutation(internal.jobs.resumePaused, {});
+  for (const jobId of [ids[0], ids[44]]) await as.mutation(api.jobs.cancel, { jobId });
+  // Let the jobs due at each tick actually start before moving the clock to the next page.
+  while (vi.getTimerCount()) {
+    vi.advanceTimersToNextTimer();
+    await t.finishInProgressScheduledFunctions();
+  }
+  const rows = await t.run((ctx) => ctx.db.query("jobs").collect());
+  expect(rows.filter((j) => j.status === "cancelled").map((j) => j._id)).toEqual([ids[0], ids[44]]);
+  expect(rows.filter((j) => j.status === "paused").map((j) => j._id)).toEqual([waiting]);
+  const finished = rows.filter((j) => j.status === "done");
+  expect(finished.map((j) => j._id)).toEqual(ids.slice(1, -1));
+  const starts = new Map<number, number>();
+  for (const job of finished) {
+    expect(job.attempts).toBe(1);
+    const second = Math.floor(job.startedAt! / 1000);
+    starts.set(second, (starts.get(second) ?? 0) + 1);
+  }
+  expect(Math.max(...starts.values())).toBeLessThanOrEqual(20);
+});
+
+test("work waiting on CareerBot's AI starts again however much is waiting, one look at a time; work paused for a budget stays", async () => {
+  vi.useFakeTimers();
+  const t = convexTest(schema, modules);
+  const { held, budget } = await t.run(async (ctx) => {
+    const held = [];
+    const budget = [];
+    // Spread over workspaces, as it is: CareerBot's AI is shared by everyone on careerbot.dev.
+    for (let w = 0; w < 5; w++) {
+      const workspaceId = await ensureWorkspace(ctx, await ctx.db.insert("users", { email: `${w}@example.com` }));
+      for (let i = 0; i < 90; i++) held.push(await ctx.db.insert("jobs", { workspaceId, kind: "driveSync", args: {}, status: "paused", pausedFor: "openrouter", error: HELD_BY_PLATFORM }));
+      budget.push(await ctx.db.insert("jobs", { workspaceId, kind: "driveSync", args: {}, status: "paused", pausedFor: "openrouter", error: "This month's AI budget is used up." }));
+    }
+    return { held, budget };
+  });
+  // Looks started from the beginning (not a next page).
+  const looks = () =>
+    t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((f) => f.name.includes("resumePlatformHeldPage") && !f.args[0].cursor).length);
+  // Thirty calls settling in a row start one look; the ones after it ask for one more.
+  for (let i = 0; i < 30; i++) await t.run((ctx) => resumePlatformHeld(ctx));
+  expect(await looks()).toBe(1);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await looks()).toBe(2);
+  expect(await statuses(t, held)).toEqual(["done"]);
+  expect(await statuses(t, budget)).toEqual(["paused"]);
+  // A look cut off long ago doesn't stop the next one.
+  await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("platformResume").first())!._id, { scanningSince: Date.now() - 10 * 60_000 }));
+  await t.run((ctx) => resumePlatformHeld(ctx));
+  expect(await looks()).toBe(3);
 });
 
 // A workspace with an Apollo key and one direction whose criteria are approved, so finding companies makes its paid
@@ -139,6 +248,24 @@ test("work paused for a budget can be cancelled, and doesn't start again when th
   expect((await t.run((ctx) => ctx.db.get(done)))!.status).toBe("done");
   const theirs = await t.run(async (ctx) => ctx.db.insert("jobs", { workspaceId: await ensureWorkspace(ctx, await ctx.db.insert("users", { email: "b@example.com" })), kind: "insights", args: {}, status: "queued" }));
   await expect(as.mutation(api.jobs.cancel, { jobId: theirs })).rejects.toThrow("Not found");
+});
+
+test("a second wake-up can't claim work already started, paused for budget or failed", async () => {
+  vi.useFakeTimers();
+  const t = convexTest(schema, modules);
+  const jobId = await t.run(async (ctx) => {
+    const workspaceId = await ensureWorkspace(ctx, await ctx.db.insert("users", { email: "a@example.com" }));
+    return ctx.db.insert("jobs", { workspaceId, kind: "driveSync", args: {}, status: "queued" });
+  });
+  await t.mutation(internal.jobs.markStarted, { jobId });
+  expect(await t.mutation(internal.jobs.markStarted, { jobId })).toBe(false);
+  await t.mutation(internal.jobs.setState, { jobId, status: "paused", pausedFor: "openrouter" });
+  expect(await t.mutation(internal.jobs.markStarted, { jobId })).toBe(false);
+  await t.mutation(internal.jobs.resumePaused, {});
+  await t.mutation(internal.jobs.markStarted, { jobId });
+  await t.mutation(internal.jobs.setState, { jobId, status: "failed", error: "Interrupted" });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await t.run((ctx) => ctx.db.get(jobId))).toMatchObject({ status: "failed", attempts: 2 });
 });
 
 test("a run that ends after it was cancelled stays cancelled", async () => {

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { factsOn } from "../../../../convex/factsSwitch";
 import { resumeTitle } from "../../../../convex/resumeDoc";
 import { FactCards, Facts, openAddFact, useFactsHaveCards } from "@/app/record/facts/Facts";
 import { Button, type ButtonSize } from "@/components/Button";
@@ -27,15 +28,17 @@ import { useFreshLook } from "../freshLook";
 import { type ItemNav, ItemTop, onItemKey } from "../../pursuits/third";
 import { useBar } from "../../shell/ShellContext";
 import { Body, Head, Section } from "./parts";
-import { APPROVES, commits, EDITS, type Fact, OPENS_REPO, type Project, READS_AGAIN, REJECTS, REJECTS_NOTED, RESTORES, type Role, roleName, SENDS_FILES, span, when } from "./words";
+import { commits, EDITS, type Fact, OPENS_REPO, type Project, projectWords, type Role, roleName, SENDS_FILES, span, when } from "./words";
 
 // A project from GitHub: its name, repository, dates and commits, with Read again (its cost) and Open on GitHub; then
 // Facts (the same-work card in place, Summary, Stack, its facts, Notes), Sources (the repository and its last read) and
-// History; its details beside (repository, dates, commits, the role it was part of, whether resumes show it, the skills
-// and tools it gave, when it was read). A proposed project is approved (A) or rejected (R); an approved one can be
-// linked to a role, left out of resumes, searched for the same work in its role, edited (E: saving approves it), have
-// its approval undone (U) or be rejected (R). Rejecting sets its unreviewed facts aside at once with Undo; Reject with a
-// note, in ⋯, asks why first; Restore brings them back. Everything reversible happens at once with Undo.
+// History; its details beside (repository, dates, commits, its story, the role it was part of, whether resumes show it,
+// the skills and tools it gave, when it was read). A proposed project is approved (A) or rejected (R); an approved one
+// can be linked to a role, left out of resumes, searched for the same work in its role, edited (E: saving approves it),
+// have its approval undone (U) or be rejected (R). Rejecting sets its unreviewed facts aside at once with Undo; Reject
+// with a note, in ⋯, asks why first; Restore brings them back. Everything reversible happens at once with Undo. With
+// facts off the first tab is Overview (Summary, Stack, Notes) and nothing about facts shows: the project's story,
+// linked from its details, holds what it says.
 
 export const PROJECT_REASONS = ["Still building it", "Not my work", "Too small to show", "Just an experiment"];
 const failed = (e: unknown, fallback: string) => toast({ message: e instanceof ConvexError ? String(e.data) : fallback, icon: "failed" });
@@ -89,6 +92,8 @@ export function ProjectItem({
   const sources = useQuery(api.sources.list);
   const sameWork = useQuery(api.sameWork.last);
   const costs = useQuery(api.estimates.costs, {});
+  const facts = factsOn();
+  const { APPROVES, REJECTS, REJECTS_NOTED, RESTORES, READS_AGAIN } = projectWords(facts);
   // Approving a project with none of its facts left to review gathers skills: the note says so.
   const approvedNote = useFreshLook().approveNote([project]);
   const [editing, setEditing] = useState(intent === "edit");
@@ -98,7 +103,7 @@ export function ProjectItem({
   const d = project.data;
   const key = project.projectKey ?? "";
   const owner = { projectKey: key };
-  const hasCards = useFactsHaveCards(owner);
+  const hasCards = useFactsHaveCards(owner) && facts;
   const approved = project.status === "approved";
   const rejected = project.status === "rejected";
   const role = jobs.find((r) => r.roleKey === project.roleKey);
@@ -178,18 +183,21 @@ export function ProjectItem({
           onSelect: () => setShown(!leftOut),
           ...(approved ? {} : { disabled: true, reason: "Approve it first" }),
         },
-        "separator",
-        {
-          label: "Find same work",
-          icon: "search",
-          hint: findCost,
-          detail: "Looks for this project’s facts that describe the same work as its role’s, for you to connect or keep separate.",
-          note: findCost ?? "Uses your AI budget",
-          onSelect: find,
-          ...(finding ? { disabled: true, reason: "Looking now" } : !approved ? { disabled: true, reason: "Approve it first" } : !role ? { disabled: true, reason: "Link it to a role first" } : {}),
-        },
+        ...(facts
+          ? [
+              {
+                label: "Find same work",
+                icon: "search" as const,
+                hint: findCost,
+                detail: "Looks for this project’s facts that describe the same work as its role’s, for you to connect or keep separate.",
+                note: findCost ?? "Uses your AI budget",
+                onSelect: find,
+                ...(finding ? { disabled: true, reason: "Looking now" } : sameWork?.[key]?.status === "paused" ? { disabled: true, reason: "Paused. See Activity." } : !approved ? { disabled: true, reason: "Approve it first" } : !role ? { disabled: true, reason: "Link it to a role first" } : {}),
+              },
+            ]
+          : []),
         { label: "Read again", icon: "tryAgain", hint: readCost, detail: READS_AGAIN, note: readCost ?? "Uses your AI budget", onSelect: () => again(false), ...(reading ? { disabled: true, reason: "Reading now" } : {}) },
-        ...(hasRejectedFacts
+        ...(facts && hasRejectedFacts
           ? [
               {
                 label: "Read again with rejected facts",
@@ -203,7 +211,7 @@ export function ProjectItem({
             ]
           : []),
         { label: "Open on GitHub", icon: "openElsewhere", detail: OPENS_REPO, note: "Free", onSelect: openGitHub },
-        { label: "Add a fact", icon: "add", keys: "F", detail: "Adds a fact about this project to your record.", note: "Free", onSelect: () => openAddFact() },
+        ...(facts ? [{ label: "Add a fact", icon: "add" as const, keys: "F", detail: "Adds a fact about this project to your record.", note: "Free", onSelect: () => openAddFact() }] : []),
         "separator",
         approved
           ? { label: "Undo approval", icon: "undo", keys: "U", detail: "Takes the project out of your record and back to review.", note: "Free · Undo with U", onSelect: undoApproval }
@@ -329,7 +337,7 @@ export function ProjectItem({
               <Text measure>{d.summary}</Text>
             </Section>
           )}
-          <SetAside id={project.id} />
+          {facts && <SetAside id={project.id} />}
           <Stack stack={d.stack} />
         </Body>
       </div>
@@ -338,14 +346,14 @@ export function ProjectItem({
   const factsTab = (
     <>
       {!large && !small && details}
-      <FactCards owner={owner} open={fact} onOpen={onFact} />
+      {facts && <FactCards owner={owner} open={fact} onOpen={onFact} />}
       {!editing && d.summary && (
         <Section title="Summary">
           <Text measure>{d.summary}</Text>
         </Section>
       )}
       <Stack stack={d.stack} />
-      <Facts owner={owner} open={fact} onOpen={onFact} cards={false} />
+      {facts && <Facts owner={owner} open={fact} onOpen={onFact} cards={false} />}
       {small && details}
       {notes}
     </>
@@ -365,7 +373,7 @@ export function ProjectItem({
           value={tab}
           onValueChange={setTab}
           tabs={[
-            { value: "facts", label: "Facts", count: mine.filter((f) => f.status !== "rejected").length },
+            facts ? { value: "facts", label: "Facts", count: mine.filter((f) => f.status !== "rejected").length } : { value: "facts", label: "Overview" },
             { value: "sources", label: "Sources", count: 1 },
             { value: "history", label: "History" },
           ]}
@@ -375,7 +383,7 @@ export function ProjectItem({
           </TabPanel>
           <TabPanel value="sources">
             <Body details={large ? details : undefined}>
-              <Repository project={project} run={run} reading={reading} cost={readCost} onRead={() => again(false)} facts={mine.length} />
+              <Repository project={project} run={run} reading={reading} cost={readCost} readsAgain={READS_AGAIN} onRead={() => again(false)} facts={facts ? mine.length : null} />
             </Body>
           </TabPanel>
           <TabPanel value="history">
@@ -477,6 +485,15 @@ function Details({
   const from = (skills?.items ?? []).filter((s) => s.status !== "rejected" && s.sources.some((x) => x.kind === "project" && x.key === project.projectKey));
   const nSkills = from.filter((s) => s.kind === "skill").length;
   const nTools = from.filter((s) => s.kind === "tool").length;
+  // Its story (written from the repository when it was read), opened in Record > Story.
+  const story = useQuery(api.narratives.list)?.find((n) => n.projectKey && n.projectKey === project.projectKey);
+  const storyLink = story && (
+    <Property label="Story">
+      <Link href={`/record/story?story=${story.id}`} className="self-start underline decoration-border underline-offset-3 hover:decoration-text">
+        {`${story.title} · version ${story.version}`}
+      </Link>
+    </Property>
+  );
   const roleSelect = (
     <Select
       label="Role"
@@ -514,6 +531,7 @@ function Details({
           </>
         )}
         <Property label="Repository">{repo}</Property>
+        {storyLink}
       </dl>
     );
   return (
@@ -521,6 +539,7 @@ function Details({
       <Property label="Repository">{repo}</Property>
       {span(d.start, d.end) && <Property label="Dates">{span(d.start, d.end)}</Property>}
       {d.commits !== undefined && <Property label="Commits">{[d.commits.toLocaleString("en-US"), d.private && "private repository"].filter(Boolean).join(" · ")}</Property>}
+      {storyLink}
       {!rejected && (
         <>
           <Property label="Role">
@@ -549,8 +568,24 @@ function Details({
   );
 }
 
-// Sources: the repository it was read from, when, how many facts came of it, and Read again.
-function Repository({ project, run, reading, cost, onRead, facts }: { project: Project; run: { status: string; error: string | null } | null; reading: boolean; cost?: string; onRead: () => void; facts: number }) {
+// Sources: the repository it was read from, when, how many facts came of it (with facts on), and Read again.
+function Repository({
+  project,
+  run,
+  reading,
+  cost,
+  readsAgain,
+  onRead,
+  facts,
+}: {
+  project: Project;
+  run: { status: string; error: string | null } | null;
+  reading: boolean;
+  cost?: string;
+  readsAgain: string;
+  onRead: () => void;
+  facts: number | null;
+}) {
   const d = project.data;
   return (
     <Section title="Sources" count={1}>
@@ -558,7 +593,7 @@ function Repository({ project, run, reading, cost, onRead, facts }: { project: P
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <PropertyLink href={d.url}>{d.repo}</PropertyLink>
           <Text size="sm" muted>
-            {[d.readAt ? `Read ${when(d.readAt)}` : "GitHub", `${facts} ${facts === 1 ? "fact" : "facts"} from it`].join(" · ")}
+            {[d.readAt ? `Read ${when(d.readAt)}` : "GitHub", facts !== null && `${facts} ${facts === 1 ? "fact" : "facts"} from it`].filter(Boolean).join(" · ")}
           </Text>
           <RunLine run={run} />
         </div>
@@ -569,7 +604,7 @@ function Repository({ project, run, reading, cost, onRead, facts }: { project: P
           </span>
         ) : (
           <>
-            <Button size="sm" icon="tryAgain" detail={READS_AGAIN} note={cost ?? "Uses your AI budget"} onClick={onRead}>
+            <Button size="sm" icon="tryAgain" detail={readsAgain} note={cost ?? "Uses your AI budget"} onClick={onRead}>
               Read again
             </Button>
             {cost && <CostEstimate amount={cost} />}

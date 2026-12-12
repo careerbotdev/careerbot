@@ -1,15 +1,20 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalMutation, internalQuery, type MutationCtx, type QueryCtx, query } from "./_generated/server";
 import { mutation } from "./functions";
 import { modelFor } from "./aiSettings";
 import { type ItemOf, itemsOf, STATUSES } from "./itemShapes";
-import { counted } from "./recordContext";
+import { counted, FACTS_OFF } from "./recordContext";
+import { factsOn } from "./factsSwitch";
 import { chatJson } from "./metering";
-import { replyOf, strings } from "./replyJson";
+import { boolean, replyOf, string, strings } from "./replyJson";
+import { COMBINE_RULE, runCombine, suggest } from "./combine";
+import { rebindFact } from "./factRebind";
 import { tallyApproval } from "./tallies";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
+import { jobsOfKind } from "./jobQueries";
+import { syncSoon } from "./driveSoon";
 
 // Finds facts within one role that say the same thing (often once from each of two narratives) and flags them, on request
 // only. Nothing changes until the person merges them (keeping one wording, with both facts' sources, history and notes)
@@ -19,13 +24,15 @@ const SYSTEM = `You read someone's career record role by role and find facts wit
 
 Facts about different work, or about different results of the same work, are not duplicates. A fact that adds a new result or number to another is not a duplicate of it. When unsure, leave them out. Never group facts from different roles, and never group a pair they said is different.
 
-Each group lists the "ids" of facts, all from one role, that say the same thing.
+Also find facts within the same role that tell one story in parts: one continues another (often pointing back at it, as in "turned that fix into..."), or one is what came of the other. Those aren't duplicates; they belong in one fact. For them, set "story" true and write "combined", one fact for the group. ${COMBINE_RULE} For duplicates, "story" is false and "combined" is "".
 
-Reply with JSON only: {"groups":[{"ids":["..."]}]}.`;
+Each group lists the "ids" of facts, all from one role, that say the same thing or tell one story.
+
+Reply with JSON only: {"groups":[{"ids":["..."],"story":false,"combined":""}]}.`;
 
 type Fact = ItemOf<"fact">;
-type Out = { groups?: { ids?: unknown }[] };
-export const DUPLICATES_SCHEMA = replyOf("duplicates", "groups", { ids: strings });
+type Out = { groups?: { ids?: unknown; story?: unknown; combined?: unknown }[] };
+export const DUPLICATES_SCHEMA = replyOf("duplicates", "groups", { ids: strings, story: boolean, combined: string });
 
 const apart = (a: Fact, b: Fact) => !!a.data.keptApart?.includes(b._id) || !!b.data.keptApart?.includes(a._id);
 function withoutFlag(data: Fact["data"]) {
@@ -47,9 +54,11 @@ export const start = mutation({
   args: {},
   handler: async (ctx) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    // One at a time: a run already waiting or going will see the record as it is.
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
-    if (jobs.some((j) => j.kind === "duplicates" && (j.status === "queued" || j.status === "running"))) return null;
+    if (!factsOn()) throw new ConvexError(FACTS_OFF);
+    // One at a time: a run already waiting or going will see the record as it is. A Combine (combine.ts, the same kind
+    // of job) is its own work and doesn't hold it up.
+    const active = await jobsOfKind(ctx, workspaceId, "duplicates").filter((q) => q.and(q.eq(q.field("args.combine"), undefined), q.or(q.eq(q.field("status"), "queued"), q.eq(q.field("status"), "running"), q.eq(q.field("status"), "paused")))).first();
+    if (active) return null;
     const jobId = await ctx.db.insert("jobs", { workspaceId, kind: "duplicates", args: {}, status: "queued", origin: "you" });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
     return jobId;
@@ -78,11 +87,23 @@ export const save = internalMutation({
   args: { workspaceId: v.id("workspaces"), out: v.any() },
   handler: async (ctx, { workspaceId, out }) => {
     const facts = await activeFacts(ctx, workspaceId);
+    // Facts a combine is waiting on (one they asked for with Combine, or an earlier run's) stay as they are: this run
+    // neither flags them nor suggests another combine over them.
+    const waiting = new Set(facts.flatMap((f) => (f.data.combine ? [String(f._id), ...f.data.combine.ids.map(String)] : [])));
     const flags = new Map<Id<"items">, Id<"items">>();
+    const stories: { ids: Id<"items">[]; text: string }[] = [];
     for (const group of (out as Out).groups ?? []) {
       const ids = new Set(Array.isArray(group?.ids) ? group.ids.map(String) : []);
       // Only facts in this workspace, still approved or awaiting review, in order.
-      const found = facts.filter((f) => ids.has(f._id));
+      const all = facts.filter((f) => ids.has(f._id));
+      const found = all.filter((f) => !waiting.has(String(f._id)));
+      // One story: suggested as a combine, unless they kept any two of its facts apart, it spans roles or projects (a
+      // linked project's fact is the project's), or a combine is waiting on any of them (its wording speaks for all).
+      if (group?.story === true && typeof group.combined === "string" && group.combined.trim()) {
+        const apartAny = found.some((a, i) => found.slice(i + 1).some((b) => apart(a, b)));
+        if (found.length === all.length && found.length > 1 && !apartAny && new Set(found.map((f) => (f.projectKey ? `p:${f.projectKey}` : `r:${f.roleKey}`))).size === 1) stories.push({ ids: found.map((f) => f._id), text: group.combined });
+        continue;
+      }
       for (const [i, f] of found.entries()) {
         if (flags.has(f._id)) continue;
         // An earlier fact in the same role that they haven't kept apart from this one.
@@ -92,14 +113,17 @@ export const save = internalMutation({
     }
     for (const f of facts) {
       const next = flags.get(f._id);
-      if (f.data.duplicateOf === next) continue;
+      if (f.data.duplicateOf === next || waiting.has(String(f._id))) continue;
       await ctx.db.patch(f._id, { data: next ? { ...f.data, duplicateOf: next } : withoutFlag(f.data) });
     }
-    return { duplicates: flags.size };
+    for (const s of stories) await suggest(ctx, workspaceId, s.ids, s.text);
+    return { duplicates: flags.size, stories: stories.length };
   },
 });
 
 export async function runDuplicates(ctx: ActionCtx, job: Doc<"jobs">) {
+  // Combine: one wording for facts they picked (combine.ts).
+  if (job.args?.combine) return runCombine(ctx, job, job.args.combine as Id<"items">[]);
   const roles = await ctx.runQuery(internal.duplicates.inputs, { workspaceId: job.workspaceId });
   // Nothing to compare: clear any flags left from facts that have since been rejected or moved.
   if (!roles.length) return ctx.runMutation(internal.duplicates.save, { workspaceId: job.workspaceId, out: { groups: [] } });
@@ -127,8 +151,7 @@ export const last = query({
   args: {},
   handler: async (ctx) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(50);
-    const j = jobs.find((x) => x.kind === "duplicates");
+    const j = await jobsOfKind(ctx, workspaceId, "duplicates").filter((q) => q.eq(q.field("args.combine"), undefined)).first();
     return j ? { status: j.status, error: j.error } : null;
   },
 });
@@ -171,6 +194,7 @@ export const merge = mutation({
       const stays = f._id !== kept._id && !apart(f, kept);
       await ctx.db.patch(f._id, { data: stays ? { ...f.data, duplicateOf: kept._id } : withoutFlag(f.data) });
     }
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -225,36 +249,6 @@ export const unmerge = mutation({
     await ctx.db.patch(removed._id, { status: u.status, data: { ...data, ...(u.flagged === "removed" ? { duplicateOf: kept._id } : {}) } });
     await tallyApproval(ctx, kept, u.keptStatus);
     await tallyApproval(ctx, removed, u.status);
+    await syncSoon(ctx, workspaceId);
   },
 });
-
-// Everything that cited the merged-away fact now cites the kept one: insights, follow-ups, direction stories and
-// evidence, and saved resume bullets and requirements. Nothing is left pointing at a retired fact.
-async function rebindFact(ctx: MutationCtx, workspaceId: Id<"workspaces">, from: string, to: string) {
-  const swap = (ids: string[]) => [...new Set(ids.map((x) => (x === from ? to : x)))];
-  const has = (ids?: string[]) => !!ids?.includes(from);
-  for (const status of ["proposed", "approved", "rejected"] as const) {
-    for (const i of await itemsOf(ctx, workspaceId, "insight", status))
-      if (has(i.data.factIds)) await ctx.db.patch(i._id, { data: { ...i.data, factIds: swap(i.data.factIds) } });
-    for (const q of await itemsOf(ctx, workspaceId, "followup", status))
-      if (q.data.factId === from) await ctx.db.patch(q._id, { data: { ...q.data, factId: to as Id<"items"> } });
-    for (const d of await itemsOf(ctx, workspaceId, "direction", status)) {
-      const t = d.data.detail;
-      const touched = has(d.data.evidence) || !!t?.carriesOver.some((x) => has(x.factIds)) || !!t?.reframe.some((x) => has(x.factIds));
-      if (!touched) continue;
-      const st = (xs: { text: string; factIds: string[]; how?: string }[]) => xs.map((x) => ({ ...x, factIds: swap(x.factIds) }));
-      await ctx.db.patch(d._id, {
-        data: { ...d.data, ...(d.data.evidence ? { evidence: swap(d.data.evidence) } : {}), ...(t ? { detail: { ...t, carriesOver: st(t.carriesOver), reframe: st(t.reframe) } } : {}) },
-      });
-    }
-  }
-  for (const r of await ctx.db.query("resumes").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect()) {
-    const inDoc = !!r.doc?.experience.some((e) => e.bullets.some((b) => has(b.factIds)));
-    const inReq = !!r.requirements?.some((x) => has(x.factIds));
-    if (!inDoc && !inReq) continue;
-    await ctx.db.patch(r._id, {
-      ...(r.doc && inDoc ? { doc: { ...r.doc, experience: r.doc.experience.map((e) => ({ ...e, bullets: e.bullets.map((b) => ({ ...b, factIds: swap(b.factIds) })) })) } } : {}),
-      ...(r.requirements && inReq ? { requirements: r.requirements.map((x) => ({ ...x, factIds: swap(x.factIds) })) } : {}),
-    });
-  }
-}

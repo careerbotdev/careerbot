@@ -34,8 +34,11 @@ test("careerbot.dev is open to search engines and lists its public pages", () =>
     "https://careerbot.dev/",
     "https://careerbot.dev/how-it-works",
     "https://careerbot.dev/open-source",
+    "https://careerbot.dev/pricing",
     "https://careerbot.dev/questions",
     "https://careerbot.dev/privacy",
+    "https://careerbot.dev/terms",
+    "https://careerbot.dev/status",
     "https://careerbot.dev/changelog",
   ]);
 });

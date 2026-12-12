@@ -38,6 +38,12 @@ export type LayoutInput = {
   length: { own: ResumeLength | null; record: ResumeLength } | null;
   // The voice the next version is written in, the same way, with the example of each voice from their record.
   voice: (ResumeData["voice"] & ResumeData["voiceExample"]) | null;
+  // Every approved skill, tool and certification in their record, to add beyond the ones the resume was written with.
+  skills: ResumeData["skills"];
+  // Every approved project in their record.
+  projects: ResumeData["projects"];
+  // Every approved education entry in their record.
+  education?: ResumeData["education"];
 };
 
 const failed = (e: unknown) => toast({ message: e instanceof ConvexError ? String(e.data) : "Couldn’t save that choice.", icon: "failed" });
@@ -62,8 +68,10 @@ export function LayoutPane(input: LayoutInput) {
       </Group>
       {input.length && <Length directionId={input.directionId} length={input.length} every={every} />}
       {input.voice && <Voice directionId={input.directionId} voice={input.voice} every={every} />}
+      <Highlights {...input} every={every} />
       <Roles {...input} every={every} />
       <Projects {...input} every={every} />
+      <EducationSection {...input} every={every} />
       <Skills {...input} every={every} />
     </div>
   );
@@ -118,8 +126,8 @@ function Length({ directionId, length, every }: { directionId: Id<"items"> | nul
   );
 }
 
-// Voice: Plain or Confident, what it does, and one of their facts written at every level beside the fact as
-// written (the level chosen marked). On a phone, only the fact and the level chosen.
+// Voice: Plain or Confident, what it does, and one passage of their stories written at every level beside the passage
+// as they wrote it (the level chosen marked). On a phone, only the passage and the level chosen.
 function Voice({ directionId, voice, every }: { directionId: Id<"items"> | null; voice: NonNullable<LayoutInput["voice"]>; every: boolean }) {
   const setVoice = useMutation(api.resume.setVoice);
   const setRecordVoice = useMutation(api.resume.setRecordVoice);
@@ -164,15 +172,16 @@ function Voice({ directionId, voice, every }: { directionId: Id<"items"> | null;
         <h4 className="text-label leading-label font-medium text-text">Example from your record</h4>
         <span className="flex-1" />
         {example && <span className="text-label leading-label text-muted">Written {day(example.at)} ·</span>}
-        <Button variant="ghost" size="sm" loading={writing} loadingLabel="Writing" detail={EXPLAIN.voiceExample} note={`${amount}. From your AI budget`} onClick={write}>
+        <Button variant="ghost" size="sm" loading={writing} loadingLabel="Writing" reason={voice.last?.status === "paused" ? "An example is paused. See Activity." : undefined} detail={EXPLAIN.voiceExample} note={`${amount}. From your AI budget`} onClick={write}>
           {example ? "Write another" : "Write one"}
         </Button>
       </div>
+      {voice.last?.status === "paused" && <p className="text-body-sm leading-body-sm text-muted">Example paused. {voice.last.error}</p>}
       {voice.last?.status === "failed" && <p className="text-body-sm leading-body-sm text-muted">The last try failed: {voice.last.error}</p>}
       {example && (
         <div className="flex flex-col overflow-hidden rounded-sm border">
           <div className="flex flex-col gap-0.5 bg-subtle px-3 py-2">
-            <span className="text-label leading-label text-muted">Your fact, as written</span>
+            <span className="text-label leading-label text-muted">{example.narrativeId ? "From your story" : "Your fact, as written"}</span>
             <span className="text-body-sm leading-body-sm text-text">{example.fact}</span>
           </div>
           {levels.map((x) => (
@@ -325,63 +334,181 @@ function Roles({ id, doc, settings, layout, titles, level, every }: LayoutInput 
   );
 }
 
-function Projects({ id, doc, settings, layout, every }: LayoutInput & { every: boolean }) {
+function Projects({ id, doc, settings, layout, every, projects: record }: LayoutInput & { every: boolean }) {
   const setProject = useMutation(api.resume.setProject);
   const setDefault = useMutation(api.resume.setProjectPresentation);
-  const projects = doc.projects ?? [];
+  // The ones written on this version, then any other approved project (it shows once the resume is written again).
+  const projects: { projectKey: string; name: string }[] = [...(doc.projects ?? []), ...record.filter((p) => !doc.projects?.some((q) => q.projectKey === p.projectKey))];
+  const unwritten = (key: string) => !doc.projects?.some((p) => p.projectKey === key);
   if (!projects.length) return null;
-  const outOf = (l: ResumeLayout | null) => new Set((l?.projects ?? []).filter((p) => p.hidden).map((p) => p.projectKey));
-  const out = every ? outOf(settings) : outOf(mergeLayout(settings, layout));
-  const own = !every && (layout?.projects ?? []).some((p) => p.hidden !== undefined && p.hidden !== outOf(settings).has(p.projectKey));
+  const merged = every ? settings : mergeLayout(settings, layout);
+  const out = new Set((merged.projects ?? []).filter((p) => p.hidden).map((p) => p.projectKey));
+  const short = new Set((mergeLayout(settings, layout).projects ?? []).filter((p) => p.condensed).map((p) => p.projectKey));
+  const outOnRecord = new Set((settings.projects ?? []).filter((p) => p.hidden).map((p) => p.projectKey));
+  const own = !every && (layout?.projects ?? []).some((p) => p.hidden !== undefined && p.hidden !== outOnRecord.has(p.projectKey));
   const set = (projectKey: string, hidden: boolean | null) => void (every ? setDefault({ projectKey, hidden: !!hidden }) : setProject({ id, projectKey, hidden })).catch(failed);
+  const shorten = (projectKey: string, condensed: boolean) => void setProject({ id, projectKey, hidden: out.has(projectKey) === outOnRecord.has(projectKey) ? null : out.has(projectKey), condensed }).catch(failed);
   const shown = projects.filter((p) => !out.has(p.projectKey));
+  // A checklist that stays open: each project on or off, and on this resume, full or one line.
   return (
     <Group label="Projects">
       <div className="flex items-center gap-2">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-body-sm leading-body-sm text-text">{shown.length ? shown.map((p) => p.name).join(", ") : "None on this resume"}</span>
+          <span className="text-body-sm leading-body-sm text-text">{shown.length ? shown.filter((p) => !unwritten(p.projectKey)).map((p) => (short.has(p.projectKey) ? `${p.name} (one line)` : p.name)).join(", ") : "None on this resume"}</span>
           {own && <Inherit own onReset={() => projects.forEach((p) => set(p.projectKey, null))} />}
         </span>
-        <Menu
-          label="Choose projects"
-          items={projects.map((p) => ({ label: p.name, checked: !out.has(p.projectKey), onSelect: () => set(p.projectKey, !out.has(p.projectKey)) }))}
-          trigger={<Button variant="outline" size="sm">Choose</Button>}
-        />
+        <Popover title="Choose projects" showTitle align="end" width={320} trigger={<Button variant="outline" size="sm">Choose</Button>}>
+          <ul className="flex max-h-96 flex-col gap-2 overflow-y-auto">
+            {projects.map((p) => (
+              <li key={p.projectKey} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1">
+                  <Checkbox label={p.name} checked={!out.has(p.projectKey)} onChange={(on) => set(p.projectKey, !on)} />
+                  {unwritten(p.projectKey) && !out.has(p.projectKey) && <span className="block pl-6 text-label leading-label text-muted">Shows when you write again</span>}
+                </span>
+                {!every && !out.has(p.projectKey) && !unwritten(p.projectKey) && (
+                  <SegmentedControl
+                    label={`How ${p.name} shows`}
+                    hideLabel
+                    value={short.has(p.projectKey) ? "line" : "full"}
+                    onChange={(v) => shorten(p.projectKey, v === "line")}
+                    options={[
+                      { value: "full", label: "Full" },
+                      { value: "line", label: "One line" },
+                    ]}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="pt-2 text-label leading-label text-muted">A project left off still adds its skills: choose them under Skills.</p>
+        </Popover>
       </div>
     </Group>
   );
 }
 
-function Skills({ id, doc, settings, layout, every }: LayoutInput & { every: boolean }) {
+function Highlights({ id, doc, settings, layout, every }: LayoutInput & { every: boolean }) {
+  const setHighlights = useMutation(api.resume.setHighlights);
+  const setDefault = useMutation(api.resume.setHighlightsPresentation);
+  const recordHidden = !!settings.hideHighlights;
+  const hidden = every ? recordHidden : !!(layout?.hideHighlights ?? recordHidden);
+  const own = !every && layout?.hideHighlights !== undefined && layout.hideHighlights !== recordHidden;
+  const toggle = (show: boolean) => void (every ? setDefault({ hidden: !show }) : setHighlights({ id, hidden: !show })).catch(failed);
+  return (
+    <Group label="Highlights" aside={own && <Inherit own onReset={() => void setHighlights({ id, hidden: null }).catch(failed)} />}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-body-sm leading-body-sm text-text">Show Highlights under Summary</span>
+        <Switch label="Show Highlights" hideLabel checked={!hidden} onChange={toggle} />
+      </div>
+      {!hidden && !doc.highlights?.length && (
+        <span className="text-label leading-label text-muted">Shows on the next version written.</span>
+      )}
+    </Group>
+  );
+}
+
+function EducationSection({ id, doc, settings, layout, every, education: record = [] }: LayoutInput & { every: boolean }) {
+  const setEducation = useMutation(api.resume.setEducation);
+  const setDefault = useMutation(api.resume.setEducationPresentation);
+  const entries = [
+    ...(doc.education ?? []).map((e) => ({ educationKey: e.educationKey, school: e.school })),
+    ...record.filter((e) => !doc.education?.some((x) => x.educationKey === e.educationKey)),
+  ];
+  if (!entries.length) return null;
+  const recordHidden = !!settings.hideEducation;
+  const sectionHidden = every ? recordHidden : !!(layout?.hideEducation ?? recordHidden);
+  const merged = every ? settings : mergeLayout(settings, layout);
+  const out = new Set((merged.education ?? []).filter((e) => e.hidden).map((e) => e.educationKey));
+  const outOnRecord = new Set((settings.education ?? []).filter((e) => e.hidden).map((e) => e.educationKey));
+  const ownSection = !every && layout?.hideEducation !== undefined && layout.hideEducation !== recordHidden;
+  const ownEntry = !every && (layout?.education ?? []).some((e) => e.hidden !== undefined && e.hidden !== outOnRecord.has(e.educationKey));
+  const setEntry = (educationKey: string, hidden: boolean | null) =>
+    void (every ? setDefault({ educationKey: educationKey as Id<"items">, hidden: !!hidden }) : setEducation({ id, educationKey, hidden })).catch(failed);
+  const setSection = (hidden: boolean | null) =>
+    void (every ? setDefault({ hidden: !!hidden }) : setEducation({ id, hidden })).catch(failed);
+  const shown = sectionHidden ? [] : entries.filter((e) => !out.has(e.educationKey));
+  return (
+    <Group
+      label="Education"
+      aside={
+        (ownSection || ownEntry) && (
+          <Inherit
+            own
+            onReset={() => {
+              if (ownSection) setSection(null);
+              entries.forEach((e) => setEntry(e.educationKey, null));
+            }}
+          />
+        )
+      }
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-body-sm leading-body-sm text-text">Show Education section</span>
+        <Switch label="Show Education section" hideLabel checked={!sectionHidden} onChange={(show) => setSection(!show)} />
+      </div>
+      {!sectionHidden && entries.length > 1 && (
+        <div className="flex items-center gap-2 pt-1">
+          <span className="min-w-0 flex-1 text-body-sm leading-body-sm text-muted">
+            {shown.length ? shown.map((e) => e.school).join(", ") : "None on this resume"}
+          </span>
+          <Popover title="Choose education" showTitle align="end" width={320} trigger={<Button variant="outline" size="sm" detail="Choose which education entries appear on this resume." note="Free">Choose</Button>}>
+            <ul className="flex max-h-96 flex-col gap-2 overflow-y-auto">
+              {entries.map((e) => (
+                <li key={e.educationKey}>
+                  <Checkbox label={e.school} checked={!out.has(e.educationKey)} onChange={(on) => setEntry(e.educationKey, !on)} />
+                </li>
+              ))}
+            </ul>
+          </Popover>
+        </div>
+      )}
+    </Group>
+  );
+}
+
+function Skills({ id, doc, settings, layout, every, skills: record }: LayoutInput & { every: boolean }) {
   const setSkill = useMutation(api.resume.setSkill);
   const setDefault = useMutation(api.resume.setSkillPresentation);
-  const groups = doc.skills.filter((g) => g.keys?.length);
-  if (!groups.length) return null;
+  const [find, setFind] = useState("");
+  const written = new Set(doc.skills.flatMap((g) => g.keys ?? []));
   const outOf = (l: ResumeLayout | null) => new Set((l?.skills ?? []).filter((k) => k.hidden).map((k) => k.key));
-  const out = every ? outOf(settings) : outOf(mergeLayout(settings, layout));
-  const keys = groups.flatMap((g) => g.keys ?? []);
-  const own = !every && (layout?.skills ?? []).some((k) => k.hidden !== undefined && k.hidden !== outOf(settings).has(k.key));
+  const merged = mergeLayout(settings, layout);
+  const out = every ? outOf(settings) : outOf(merged);
+  // Added from the record to this resume (not among the ones it was written with).
+  const added = new Set((merged.skills ?? []).filter((k) => k.hidden === false && !written.has(k.key)).map((k) => k.key));
+  const on = (key: string) => (written.has(key) ? !out.has(key) : added.has(key));
+  const own = !every && (layout?.skills ?? []).some((k) => k.hidden !== undefined && (written.has(k.key) ? k.hidden !== outOf(settings).has(k.key) : true));
   const set = (key: string, hidden: boolean | null) => void (every ? setDefault({ key: key as Id<"items">, hidden: !!hidden }) : setSkill({ id, key, hidden })).catch(failed);
+  // Every approved one, by its group, those on the resume first; in Default for every resume, only the ones written.
+  const list = (every ? record.filter((s) => written.has(s.id)) : record).filter((s) => !find.trim() || s.name.toLowerCase().includes(find.trim().toLowerCase()));
+  const groups = [...new Set(list.map((s) => s.group ?? "Skills"))];
+  const count = record.filter((s) => on(s.id)).length;
+  if (!record.length) return null;
   return (
     <Group label="Skills">
       <div className="flex items-center gap-2">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-body-sm leading-body-sm text-text">
-            {keys.filter((k) => !out.has(k)).length} of {keys.length} {every ? "on every resume" : "on this resume"}
+            {count} of {record.length} in your record {every ? "on every resume" : "on this resume"}
           </span>
-          {own && <Inherit own onReset={() => keys.forEach((k) => set(k, null))} />}
+          {own && <Inherit own onReset={() => [...(layout?.skills ?? [])].forEach((k) => set(k.key, null))} />}
         </span>
-        <Popover title="Choose skills" showTitle align="end" width={320} trigger={<Button variant="outline" size="sm">Choose skills</Button>}>
-          <div className="flex max-h-96 flex-col gap-3 overflow-y-auto">
-            {groups.map((g) => (
-              <div key={g.group} className="flex flex-col gap-1">
-                <span className="text-label leading-label font-medium text-muted">{g.group}</span>
-                {g.items.map((item, i) => {
-                  const key = g.keys![i];
-                  return <Checkbox key={key} label={item} checked={!out.has(key)} onChange={(on) => set(key, !on)} />;
-                })}
-              </div>
-            ))}
+        <Popover title="Choose skills" showTitle align="end" width={340} trigger={<Button variant="outline" size="sm">Choose skills</Button>}>
+          <div className="flex flex-col gap-2">
+            <Input aria-label="Find a skill" placeholder="Find a skill" value={find} onChange={(e) => setFind(e.target.value)} />
+            <div className="flex max-h-96 flex-col gap-3 overflow-y-auto">
+              {groups.map((g) => (
+                <div key={g} className="flex flex-col gap-1">
+                  <span className="text-label leading-label font-medium text-muted">{g}</span>
+                  {list
+                    .filter((s) => (s.group ?? "Skills") === g)
+                    .sort((a, b) => Number(on(b.id)) - Number(on(a.id)))
+                    .map((s) => (
+                      <Checkbox key={s.id} label={s.name} checked={on(s.id)} onChange={(yes) => set(s.id, written.has(s.id) ? !yes : yes ? false : null)} />
+                    ))}
+                </div>
+              ))}
+            </div>
           </div>
         </Popover>
       </div>

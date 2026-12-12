@@ -1,7 +1,7 @@
 import { type Infer, v } from "convex/values";
 
 // A resume is structured, not a text blob: a summary block, experience entries and projects with bullets that each carry
-// the approved facts they rest on, and skill groups. Pages render it; plain text, Markdown, HTML, RTF, PDF and Word are
+// the passages of their stories they rest on, and skill groups. Pages render it; plain text, Markdown, HTML, RTF, PDF and Word are
 // generated from it. How it shows is a separate layer the person chooses. Folds, career breaks and which projects show
 // are set on the record, for every resume; titles are set on the base resume, for every resume below it. All live in the
 // workspace's resume settings, and each resume (base included for folds, breaks and projects) can override them in its
@@ -9,9 +9,52 @@ import { type Infer, v } from "convex/values";
 // project linked to a role (its roleKey) shows inside that role's entry, as a "Project: Name" line with its bullets.
 // Pure module, shared with the browser.
 
-// edited: their own words in place of CareerBot's (`original`), on this resume only; it still rests on the same facts.
-// added: put on this resume from the record by Add a line (as the fact reads, or written for it), not by a whole run.
-const bullet = v.object({ text: v.string(), factIds: v.array(v.string()), unsourced: v.optional(v.boolean()), edited: v.optional(v.boolean()), original: v.optional(v.string()), added: v.optional(v.boolean()) });
+// Where a line comes from in their stories: the story, the version it was written against, and the exact words it
+// rests on (recordContext.citedIn checks them). The same shape as an item's `sources`.
+export const storySource = v.object({ narrativeId: v.id("narratives"), version: v.number(), quotes: v.array(v.string()) });
+export type StorySource = Infer<typeof storySource>;
+// A story as a source line names it: "Brightwater Provisions story · version 2", "Note · One more thing about Ironbridge".
+export const storyName = (s: { title: string; kind: string }, version?: number) => {
+  const name = s.kind === "note" ? `Note · ${s.title}` : `${s.title} story`;
+  return version ? `${name} · version ${version}` : name;
+};
+
+// A story as a line holds it: the story and the version it read when the line was written or last brought up to date.
+// Once a cited story has a newer version, the line is flagged for an update (factChanges.ts), even when every quote is
+// still there: the words around them may have changed what they mean.
+export const storyMark = v.object({ narrativeId: v.id("narratives"), version: v.number() });
+export const storyMarks = v.array(storyMark);
+export type StoryMarks = Infer<typeof storyMarks>;
+// The versions a line's sources cite, one per story.
+export const marksOfSources = (sources: StorySource[] | undefined): StoryMarks => (sources ?? []).map((s) => ({ narrativeId: s.narrativeId, version: s.version }));
+// How each of their stories stands now, by id: its version, whether they rejected it, and for a note folded into a
+// job's story (storyAdditions.ts) that story's id. A story missing is deleted.
+export type StoriesNow = Map<string, { version: number; rejected: boolean; foldedInto?: string }>;
+// How a line's cited stories stand now: rejected (or deleted) wins, then edited (a newer version than the one it holds:
+// `held`, else the version its sources cite, or a note folded into a job's story: its words are that story's now),
+// else ok. A line citing no story is ok.
+export function citeStatus(sources: StorySource[] | undefined, now: StoriesNow, held?: StoryMarks): "ok" | "edited" | "rejected" {
+  const hold = new Map((held ?? []).map((m) => [String(m.narrativeId), m.version]));
+  let edited = false;
+  for (const s of sources ?? []) {
+    const n = now.get(String(s.narrativeId));
+    if (!n || n.rejected) return "rejected";
+    if (n.foldedInto || (hold.get(String(s.narrativeId)) ?? s.version) !== n.version) edited = true;
+  }
+  return edited ? "edited" : "ok";
+}
+// Whether two lines rest on the same passages: how many quotes they share.
+export const sharedQuotes = (a: StorySource[] | undefined, b: StorySource[] | undefined) => {
+  const of = (x: StorySource[] | undefined) => new Set((x ?? []).flatMap((s) => s.quotes.map((q) => `${s.narrativeId}\n${q}`)));
+  const bs = of(b);
+  return [...of(a)].filter((q) => bs.has(q)).length;
+};
+
+// sources: the passages of their stories the line rests on (each story at the version it was written from). factIds:
+// the approved facts it rested on, on lines written before stories were the record (new lines have none).
+// edited: manual words or an accepted rewrite in place of the original, on this resume only.
+// added: put on this resume from the record by Add a line, not by a whole run.
+export const bullet = v.object({ text: v.string(), factIds: v.array(v.string()), sources: v.optional(v.array(storySource)), unsourced: v.optional(v.boolean()), edited: v.optional(v.boolean()), original: v.optional(v.string()), added: v.optional(v.boolean()) });
 const entry = v.object({
   employer: v.string(),
   title: v.string(),
@@ -25,13 +68,28 @@ const entry = v.object({
   bullets: v.array(bullet),
 });
 const project = v.object({ projectKey: v.string(), name: v.string(), url: v.optional(v.string()), start: v.optional(v.string()), end: v.optional(v.string()), roleKey: v.optional(v.string()), bullets: v.array(bullet) });
+const educationEntry = v.object({
+  educationKey: v.string(),
+  school: v.string(),
+  degree: v.optional(v.string()),
+  field: v.optional(v.string()),
+  location: v.optional(v.string()),
+  start: v.optional(v.string()),
+  end: v.optional(v.string()),
+  honors: v.optional(v.string()),
+});
 export const resumeDoc = v.object({
   summary: v.string(),
+  summarySources: v.optional(v.array(storySource)),
+  // Highlights: 3-4 strongest cross-role lines under Summary, citing their stories and not repeated under Experience or Projects.
+  highlights: v.optional(v.array(bullet)),
   experience: v.array(entry),
-  // Projects from the record (their repositories): name, link and dates from the approved project, bullets citing
-  // that project's approved facts, and the role it's linked to (roleKey, set again from the record as it's shown).
+  // Projects from the record (their repositories): name, link and dates from the approved project, bullets quoting
+  // their stories (the project's own story, when it has one), and the role it's linked to (roleKey, set again from the record as it's shown).
   // Resumes from before projects have none.
   projects: v.optional(v.array(project)),
+  // Education from the approved record: school, degree, field, dates and honors. Resumes from before education have none.
+  education: v.optional(v.array(educationEntry)),
   // Skill groups: names as the approved skill, tool and certification items give them, and their item ids (`keys`, in
   // the same order) so each can be shown or left out. Resumes from before skills were reviewed have names only.
   skills: v.array(v.object({ group: v.string(), items: v.array(v.string()), keys: v.optional(v.array(v.string())) })),
@@ -39,7 +97,7 @@ export const resumeDoc = v.object({
 // A resume as shown (`present`): its entries carry the projects linked to them. What a pursuit keeps as sent.
 export const shownDoc = v.object({ ...resumeDoc.fields, experience: v.array(v.object({ ...entry.fields, projects: v.optional(v.array(project)) })) });
 
-export type Bullet = { text: string; factIds: string[]; unsourced?: boolean; edited?: boolean; original?: string; added?: boolean };
+export type Bullet = { text: string; factIds: string[]; sources?: StorySource[]; unsourced?: boolean; edited?: boolean; original?: string; added?: boolean };
 export type Entry = {
   employer: string;
   title: string;
@@ -54,8 +112,9 @@ export type Entry = {
   projects?: ProjectEntry[];
 };
 export type ProjectEntry = { projectKey: string; name: string; url?: string; start?: string; end?: string; roleKey?: string; bullets: Bullet[] };
+export type EducationEntry = { educationKey: string; school: string; degree?: string; field?: string; location?: string; start?: string; end?: string; honors?: string };
 export type SkillGroup = { group: string; items: string[]; keys?: string[] };
-export type ResumeDoc = { summary: string; experience: Entry[]; projects?: ProjectEntry[]; skills: SkillGroup[] };
+export type ResumeDoc = { summary: string; summarySources?: StorySource[]; highlights?: Bullet[]; experience: Entry[]; projects?: ProjectEntry[]; education?: EducationEntry[]; skills: SkillGroup[] };
 
 // How one entry shows, chosen by the person. The written resume never changes.
 // title: official (default), translated, or both ("Translated (official: Official)"); source: where the translated
@@ -74,53 +133,65 @@ export const layoutRole = v.object({
   showReason: v.optional(v.boolean()),
 });
 // A project is shown or left out: set on the record for every resume (resumeSettings), overridden per resume (layout).
-export const layoutProject = v.object({ projectKey: v.string(), hidden: v.optional(v.boolean()) });
+// condensed: shown as one line (what the project is), without its bullets.
+export const layoutProject = v.object({ projectKey: v.string(), hidden: v.optional(v.boolean()), condensed: v.optional(v.boolean()) });
+// An education entry is shown or left out the same way.
+export const layoutEducation = v.object({ educationKey: v.string(), hidden: v.optional(v.boolean()) });
 // A skill (an approved skill, tool or certification, by its item id) is shown or left out the same way.
-export const layoutSkill = v.object({ key: v.string(), hidden: v.optional(v.boolean()) });
-// A bullet, by its words within its role (roleKey) or project (projectKey), pinned (always shown, even when its role
-// folds and leaves its bullets out) or hidden (never shown), with the facts it rests on (`factIds`), so a new version
-// keeps the choice on its line written from the same facts in the same entry (resume.ts, carryOver). One from before
-// entries were kept goes by its words anywhere. `kept`: carried over from the version before. Only one resume's choice.
+// A skill added from their record (hidden false, not written on this version) carries its name and group to show.
+export const layoutSkill = v.object({ key: v.string(), hidden: v.optional(v.boolean()), name: v.optional(v.string()), group: v.optional(v.string()) });
+// A bullet, by its words within its role (roleKey), project (projectKey) or Highlights (highlights: true), pinned
+// (always shown, even when its role folds and leaves its bullets out) or hidden (never shown), with the passages it
+// rests on (`sources`; `factIds` on choices from before stories were the record), so a new version keeps the choice on
+// its line written from the same passages in the same entry (resume.ts, carryOver). One from before entries were kept
+// goes by its words anywhere. `kept`: carried over from the version before. Only one resume's choice.
 export const layoutBullet = v.object({
   text: v.string(),
   state: v.union(v.literal("pinned"), v.literal("hidden")),
   roleKey: v.optional(v.string()),
   projectKey: v.optional(v.string()),
+  highlights: v.optional(v.literal(true)),
   factIds: v.optional(v.array(v.string())),
+  sources: v.optional(v.array(storySource)),
   kept: v.optional(v.literal(true)),
 });
-// The order they set for one entry's lines (a role by roleKey, a project by projectKey): its lines by their words, with
-// the facts each rests on, so the order carries into new versions like a pin. Lines not in it follow, as written.
+// The order they set for one entry's lines (a role by roleKey, a project by projectKey, or Highlights): its lines by
+// their words, with the passages each rests on, so the order carries into new versions like a pin. Lines not in it follow, as written.
 export const layoutOrder = v.object({
   roleKey: v.optional(v.string()),
   projectKey: v.optional(v.string()),
-  lines: v.array(v.object({ text: v.string(), factIds: v.array(v.string()) })),
+  highlights: v.optional(v.literal(true)),
+  lines: v.array(v.object({ text: v.string(), factIds: v.array(v.string()), sources: v.optional(v.array(storySource)) })),
   kept: v.optional(v.literal(true)),
 });
-// Check against facts, on a line or summary in their own words (lineCheck.ts): whether it says only what its facts
-// support, and its words that go beyond them, with the facts it was checked against as they read then (facts, each a
-// fact id and a mark of its words). Kept with the words it checked; editing them again clears it. It shows only while
-// those facts all still count and read the same (resume.ts, currentChecks); a check kept before facts were held never
-// shows.
-export const lineCheck = v.object({ supported: v.boolean(), beyond: v.array(v.string()), facts: v.optional(v.array(v.object({ id: v.string(), mark: v.string() }))), at: v.number() });
+// Check against your stories, on a line or summary in their own words (lineCheck.ts): whether it says only what the
+// stories it rests on support, and its words that go beyond them, with the story versions it was checked against
+// (`stories`). Kept with the words it checked; editing them again clears it. It shows only while those stories all
+// still count and have the same version (resume.ts, currentChecks); a check from before (against facts) never shows.
+export const lineCheck = v.object({ supported: v.boolean(), beyond: v.array(v.string()), facts: v.optional(v.array(v.object({ id: v.string(), mark: v.string() }))), stories: v.optional(storyMarks), at: v.number() });
 export type LineCheck = Infer<typeof lineCheck>;
 // A line in their own words: CareerBot's words (`text`, what pins and hides go by) and theirs (`to`), with its check
-// against facts once they ask for one, and the facts it rests on as they read when they wrote the words (marks, each a
-// fact id and a mark of its words: factChanges.ts flags the line once a fact changes since). Only ever one resume's
-// choice, like the summary in their words.
-export const layoutWords = v.object({ text: v.string(), to: v.string(), check: v.optional(lineCheck), marks: v.optional(v.array(v.object({ id: v.string(), mark: v.string() }))) });
+// once they ask for one, and the story versions it rests on as they read when they wrote the words (`stories`:
+// factChanges.ts flags the line once a story has a newer version; `marks`: fact marks, from before). Only ever one
+// resume's choice, like the summary in their words.
+export const layoutWords = v.object({ text: v.string(), to: v.string(), roleKey: v.optional(v.string()), projectKey: v.optional(v.string()), highlights: v.optional(v.literal(true)), check: v.optional(lineCheck), marks: v.optional(v.array(v.object({ id: v.string(), mark: v.string() }))), stories: v.optional(storyMarks), sources: v.optional(v.array(storySource)) });
 export const resumeLayout = v.object({
   roles: v.array(layoutRole),
   projects: v.optional(v.array(layoutProject)),
+  education: v.optional(v.array(layoutEducation)),
+  hideEducation: v.optional(v.boolean()),
+  hideHighlights: v.optional(v.boolean()),
   skills: v.optional(v.array(layoutSkill)),
   bullets: v.optional(v.array(layoutBullet)),
   order: v.optional(v.array(layoutOrder)),
   words: v.optional(v.array(layoutWords)),
   summary: v.optional(v.string()),
   summaryCheck: v.optional(lineCheck),
+  summarySources: v.optional(v.array(storySource)),
 });
 export type LayoutRole = Infer<typeof layoutRole>;
 export type LayoutProject = Infer<typeof layoutProject>;
+export type LayoutEducation = Infer<typeof layoutEducation>;
 export type LayoutSkill = Infer<typeof layoutSkill>;
 export type LayoutBullet = Infer<typeof layoutBullet>;
 export type LayoutOrder = Infer<typeof layoutOrder>;
@@ -137,9 +208,11 @@ export const resumeLength = v.union(v.literal("one"), v.literal("two"), v.litera
 // resume's lines are counted against. One page fits about 15 lines and two pages about 25; Full has no limit.
 export const LENGTH_LINES: Record<ResumeLength, { least: number; most: number } | null> = { one: { least: 12, most: 15 }, two: { least: 20, most: 25 }, full: null };
 
-// The lines a resume shows (after hides, folds and projects left out): its bullets and its projects'.
+// The lines a resume shows (after hides, folds and projects left out): Highlights, roles and projects.
 export const shownLines = (doc: ResumeDoc) =>
-  doc.experience.reduce((n, e) => n + e.bullets.length + (e.projects ?? []).reduce((m, p) => m + p.bullets.length, 0), 0) + (doc.projects ?? []).reduce((n, p) => n + p.bullets.length, 0);
+  (doc.highlights ?? []).length +
+  doc.experience.reduce((n, e) => n + e.bullets.length + (e.projects ?? []).reduce((m, p) => m + p.bullets.length, 0), 0) +
+  (doc.projects ?? []).reduce((n, p) => n + p.bullets.length, 0);
 
 // About how many pages a number of lines fills, up to the next quarter page and at least one: the first page holds
 // about 15 lines and each page after it about 10 (so two pages hold about 25, as LENGTH_LINES says).
@@ -180,26 +253,63 @@ export function keptOf(layout: ResumeLayout | null | undefined) {
   return pins || kept.length || order ? { pins, hidden: kept.length - pins, order } : null;
 }
 
-// An entry's key among a resume's roles and projects: "role:<roleKey>" or "project:<projectKey>".
-export const entryKey = (at: { roleKey?: string; projectKey?: string }) => (at.projectKey ? `project:${at.projectKey}` : `role:${at.roleKey ?? ""}`);
+export type BulletScope = { roleKey?: string; projectKey?: string; highlights?: true };
+export const isScoped = (at: BulletScope) => !!(at.roleKey || at.projectKey || at.highlights);
+// An entry's key among a resume's roles, projects and highlights: "role:<roleKey>", "project:<projectKey>" or "highlights".
+export const entryKey = (at: BulletScope) => (at.highlights ? "highlights" : at.projectKey ? `project:${at.projectKey}` : `role:${at.roleKey ?? ""}`);
 // A line's place: its entry and its words.
-export const bulletKey = (at: { roleKey?: string; projectKey?: string }, text: string) => `${entryKey(at)}\n${text}`;
+export const bulletKey = (at: BulletScope, text: string) => `${entryKey(at)}\n${text}`;
+// Resolve wording by its original entry, preferring an explicit scope over an older unscoped edit.
+// Callers without an entry can only resolve a sentence that has one wording choice.
+export function wordsFor(words: ResumeLayout["words"], text: string, at: BulletScope = {}) {
+  let fallback: NonNullable<ResumeLayout["words"]>[number] | undefined;
+  const scoped = isScoped(at);
+  for (const w of words ?? []) {
+    if (w.text !== text) continue;
+    if (scoped && isScoped(w) && entryKey(w) === entryKey(at)) return w;
+    if (!scoped || !isScoped(w)) {
+      if (fallback) return undefined;
+      fallback = w;
+    }
+  }
+  return fallback;
+}
+
+// Expand older sentence-wide choices before changing one entry, so identical words elsewhere keep theirs.
+export function scopedWords(doc: ResumeDoc, words: ResumeLayout["words"]) {
+  const entries: { at: BulletScope; bullets: Bullet[] }[] = [
+    ...(doc.highlights?.length ? [{ at: { highlights: true as const }, bullets: doc.highlights }] : []),
+    ...doc.experience.map((e) => ({ at: { roleKey: e.roleKey }, bullets: e.bullets })),
+    ...(doc.projects ?? []).map((p) => ({ at: { projectKey: p.projectKey }, bullets: p.bullets })),
+  ];
+  const out = new Map<string, NonNullable<ResumeLayout["words"]>[number]>();
+  for (const w of words ?? []) {
+    if (isScoped(w)) continue;
+    for (const e of entries) if (e.bullets.some((b) => b.text === w.text)) out.set(bulletKey(e.at, w.text), { ...w, ...e.at });
+  }
+  for (const w of words ?? []) if (isScoped(w)) out.set(bulletKey(w, w.text), w);
+  return [...out.values()];
+}
 // Whether a line in an entry is pinned or hidden: its own entry's choice, else one from before entries were kept.
 export function bulletStates(bullets: LayoutBullet[] | undefined) {
   const own = new Map<string, LayoutBullet["state"]>();
   const anywhere = new Map<string, LayoutBullet["state"]>();
   for (const b of bullets ?? []) {
-    if (b.roleKey || b.projectKey) own.set(bulletKey(b, b.text), b.state);
+    if (isScoped(b)) own.set(bulletKey(b, b.text), b.state);
     else anywhere.set(b.text, b.state);
   }
-  return (at: { roleKey?: string; projectKey?: string }, text: string) => own.get(bulletKey(at, text)) ?? anywhere.get(text);
+  return (at: BulletScope, text: string) => own.get(bulletKey(at, text)) ?? anywhere.get(text);
 }
 
 // How many of their approved facts (each on a role or project) a resume uses, and the ones it doesn't, by entry
 // (entryKey). A fact is used when a line shown on the resume rests on it; a hidden line's facts aren't.
 export function factUse(doc: ResumeDoc, layout: ResumeLayout, places: Record<string, { roleKey?: string; projectKey?: string }>) {
   const stateOf = bulletStates(layout.bullets);
-  const lines = [...doc.experience.flatMap((e) => e.bullets.map((b) => ({ b, at: { roleKey: e.roleKey } }))), ...(doc.projects ?? []).flatMap((p) => p.bullets.map((b) => ({ b, at: { projectKey: p.projectKey } })))];
+  const lines = [
+    ...(doc.highlights ?? []).map((b) => ({ b, at: { highlights: true as const } as BulletScope })),
+    ...doc.experience.flatMap((e) => e.bullets.map((b) => ({ b, at: { roleKey: e.roleKey } as BulletScope }))),
+    ...(doc.projects ?? []).flatMap((p) => p.bullets.map((b) => ({ b, at: { projectKey: p.projectKey } as BulletScope }))),
+  ];
   const cited = new Set(lines.filter(({ b, at }) => stateOf(at, b.text) !== "hidden").flatMap(({ b }) => b.factIds));
   const all = Object.keys(places).filter((id) => places[id].roleKey || places[id].projectKey);
   const unused: Record<string, string[]> = {};
@@ -247,37 +357,56 @@ export function recordDoc(roles: { roleKey?: string; employer?: string | null; t
 export function mergeLayout(...layers: Layer[]): ResumeLayout {
   const by = new Map<string, LayoutRole>();
   const projects = new Map<string, LayoutProject>();
+  const education = new Map<string, LayoutEducation>();
   const skills = new Map<string, LayoutSkill>();
   const bullets = new Map<string, LayoutBullet>();
-  const words = new Map<string, string>();
+  const words = new Map<string, NonNullable<ResumeLayout["words"]>[number]>();
+  let hideEducation: boolean | undefined;
+  let hideHighlights: boolean | undefined;
   let summary: string | undefined;
+  let summarySources: StorySource[] | undefined;
   let order: LayoutOrder[] | undefined;
   for (const layer of layers) {
     for (const r of layer?.roles ?? []) {
       const set = Object.fromEntries(Object.entries(r).filter(([, x]) => x !== undefined));
       by.set(r.roleKey, { ...by.get(r.roleKey), ...set, roleKey: r.roleKey });
     }
-    for (const p of layer?.projects ?? []) if (p.hidden !== undefined) projects.set(p.projectKey, { projectKey: p.projectKey, hidden: p.hidden });
-    for (const k of layer?.skills ?? []) if (k.hidden !== undefined) skills.set(k.key, { key: k.key, hidden: k.hidden });
-    for (const b of layer?.bullets ?? []) bullets.set(b.roleKey || b.projectKey ? bulletKey(b, b.text) : b.text, b);
-    for (const w of layer?.words ?? []) words.set(w.text, w.to);
-    if (layer?.summary !== undefined) summary = layer.summary;
+    for (const p of layer?.projects ?? []) {
+      const set = Object.fromEntries(Object.entries({ hidden: p.hidden, condensed: p.condensed }).filter(([, x]) => x !== undefined));
+      if (Object.keys(set).length) projects.set(p.projectKey, { ...projects.get(p.projectKey), ...set, projectKey: p.projectKey });
+    }
+    for (const e of layer?.education ?? []) {
+      if (e.hidden !== undefined) education.set(e.educationKey, { educationKey: e.educationKey, hidden: e.hidden });
+    }
+    if (layer?.hideEducation !== undefined) hideEducation = layer.hideEducation;
+    if (layer?.hideHighlights !== undefined) hideHighlights = layer.hideHighlights;
+    for (const k of layer?.skills ?? []) if (k.hidden !== undefined) skills.set(k.key, { key: k.key, hidden: k.hidden, ...(k.name ? { name: k.name } : {}), ...(k.group ? { group: k.group } : {}) });
+    for (const b of layer?.bullets ?? []) bullets.set(isScoped(b) ? bulletKey(b, b.text) : b.text, b);
+    for (const w of layer?.words ?? []) words.set(isScoped(w) ? bulletKey(w, w.text) : w.text, w);
+    if (layer?.summary !== undefined) {
+      summary = layer.summary;
+      summarySources = layer.summarySources;
+    }
     if (layer?.order) order = layer.order;
   }
   return {
     roles: [...by.values()],
     ...(projects.size ? { projects: [...projects.values()] } : {}),
+    ...(education.size ? { education: [...education.values()] } : {}),
+    ...(hideEducation !== undefined ? { hideEducation } : {}),
+    ...(hideHighlights !== undefined ? { hideHighlights } : {}),
     ...(skills.size ? { skills: [...skills.values()] } : {}),
     ...(bullets.size ? { bullets: [...bullets.values()] } : {}),
-    ...(words.size ? { words: [...words].map(([text, to]) => ({ text, to })) } : {}),
+    ...(words.size ? { words: [...words.values()] } : {}),
     ...(summary !== undefined ? { summary } : {}),
+    ...(summarySources ? { summarySources } : {}),
     ...(order?.length ? { order } : {}),
   };
 }
 
 const sameIds = (a: string[], b: string[]) => a.length > 0 && a.length === b.length && a.every((x) => b.includes(x));
-// An entry's lines in the order they set (each by its words, else by resting on the same facts, so a line brought up to
-// date still has its place); lines not in it follow, as written.
+// An entry's lines in the order they set (each by its words, else by resting on the same facts or passages, so a line
+// brought up to date still has its place); lines not in it follow, as written.
 export function inOrder<B extends Bullet>(bullets: B[], lines: LayoutOrder["lines"] | undefined): B[] {
   if (!lines?.length) return bullets;
   const rest = [...bullets];
@@ -285,17 +414,21 @@ export function inOrder<B extends Bullet>(bullets: B[], lines: LayoutOrder["line
   for (const l of lines) {
     let i = rest.findIndex((b) => b.text === l.text);
     if (i < 0) i = rest.findIndex((b) => sameIds(b.factIds, l.factIds));
+    if (i < 0) i = rest.findIndex((b) => sharedQuotes(b.sources, l.sources) > 0);
     if (i >= 0) out.push(...rest.splice(i, 1));
   }
   return [...out, ...rest];
 }
-// The order set for a role's lines (by roleKey) or a project's (by projectKey).
-export const orderFor = (order: LayoutOrder[] | undefined, at: { roleKey?: string; projectKey?: string }) =>
-  order?.find((o) => (at.projectKey ? o.projectKey === at.projectKey : !o.projectKey && !!at.roleKey && o.roleKey === at.roleKey));
+// The order set for a role's lines (by roleKey), a project's (by projectKey), or Highlights.
+export const orderFor = (order: LayoutOrder[] | undefined, at: BulletScope) =>
+  order?.find((o) =>
+    at.highlights ? !!o.highlights : at.projectKey ? !o.highlights && o.projectKey === at.projectKey : !o.highlights && !o.projectKey && !!at.roleKey && o.roleKey === at.roleKey,
+  );
 function ordered(doc: ResumeDoc, order: LayoutOrder[] | undefined): ResumeDoc {
   if (!order?.length) return doc;
   return {
     ...doc,
+    ...(doc.highlights ? { highlights: inOrder(doc.highlights, orderFor(order, { highlights: true })?.lines) } : {}),
     experience: doc.experience.map((e) => ({ ...e, bullets: inOrder(e.bullets, orderFor(order, { roleKey: e.roleKey })?.lines) })),
     ...(doc.projects ? { projects: doc.projects.map((p) => ({ ...p, bullets: inOrder(p.bullets, orderFor(order, { projectKey: p.projectKey })?.lines) })) } : {}),
   };
@@ -320,10 +453,15 @@ export function arrange(written: ResumeDoc, ...layers: Layer[]) {
   const merged = mergeLayout(...layers);
   const doc = ordered(written, merged.order);
   const stateOf = bulletStates(merged.bullets);
-  const theirs = new Map((merged.words ?? []).map((w) => [w.text, w.to]));
-  // Hidden goes by CareerBot's words; a line they reworded shows in theirs, with CareerBot's kept as `original`.
-  const visible = (bullets: Bullet[], at: { roleKey?: string; projectKey?: string }) =>
-    bullets.filter((b) => stateOf(at, b.text) !== "hidden").map((b) => (theirs.has(b.text) ? { ...b, text: theirs.get(b.text)!, edited: true, original: b.text } : b));
+  const words = merged.words;
+  // Entry-scoped words win; older unscoped edits still read as before.
+  const visible = (bullets: Bullet[], at: BulletScope) =>
+    bullets.filter((b) => stateOf(at, b.text) !== "hidden").map((b) => {
+      const word = wordsFor(words, b.text, at);
+      if (!word) return b;
+      const basis = word.sources ? { sources: word.sources, factIds: [], unsourced: !word.sources.length } : {};
+      return { ...b, ...basis, text: word.to, edited: true, original: b.text };
+    });
   const skillsOut = new Set((merged.skills ?? []).filter((k) => k.hidden).map((k) => k.key));
   const skills = doc.skills
     .map((g) => {
@@ -331,8 +469,19 @@ export function arrange(written: ResumeDoc, ...layers: Layer[]) {
       return { ...g, items: g.items.filter((_, i) => keep[i]), ...(g.keys ? { keys: g.keys.filter((_, i) => keep[i]) } : {}) };
     })
     .filter((g) => g.items.length);
+  // Skills they added from their record, into their group (or Skills).
+  for (const k of merged.skills ?? []) {
+    if (k.hidden !== false || !k.name || skills.some((g) => g.keys?.includes(k.key))) continue;
+    const group = k.group ?? "Skills";
+    const g = skills.find((x) => x.group === group);
+    if (g) skills[skills.indexOf(g)] = { ...g, items: [...g.items, k.name], keys: [...(g.keys ?? []), k.key] };
+    else skills.push({ group, items: [k.name], keys: [k.key] });
+  }
   const by = new Map(merged.roles.map((r) => [r.roleKey, r]));
   const out = new Set((merged.projects ?? []).filter((p) => p.hidden).map((p) => p.projectKey));
+  // A project shown as one line: its first shown line, as written and with its own facts.
+  const condensed = new Set((merged.projects ?? []).filter((p) => p.condensed).map((p) => p.projectKey));
+  const oneLine = (p: ProjectEntry): ProjectEntry => (condensed.has(p.projectKey) ? { ...p, bullets: p.bullets.slice(0, 1) } : p);
   const of = (e: Entry) => (e.roleKey ? by.get(e.roleKey) : undefined);
   const shown = doc.experience.filter((e) => !of(e)?.hidden);
   const list: Entry[] = shown.map(({ reason, ...e }) => {
@@ -353,7 +502,7 @@ export function arrange(written: ResumeDoc, ...layers: Layer[]) {
     const i = p.roleKey ? list.findIndex((e) => !e.break && e.roleKey === p.roleKey) : -1;
     if (i < 0) continue;
     inside.set(p.projectKey, i);
-    if (!out.has(p.projectKey)) list[i].projects = [...(list[i].projects ?? []), { ...p, bullets: visible(p.bullets, { projectKey: p.projectKey }) }];
+    if (!out.has(p.projectKey)) list[i].projects = [...(list[i].projects ?? []), oneLine({ ...p, bullets: visible(p.bullets, { projectKey: p.projectKey }) })];
   }
   const pinned = (at: { roleKey?: string; projectKey?: string }) => (b: Bullet) => stateOf(at, b.original ?? b.text) === "pinned";
   const folds: { roleKey: string; into: Entry }[] = [];
@@ -375,9 +524,24 @@ export function arrange(written: ResumeDoc, ...layers: Layer[]) {
   const placed: Record<string, string> = {};
   for (const [key, i] of inside) placed[key] = list[folded.has(i) ? target(i) : i].roleKey!;
   const experience = list.filter((_, i) => !folded.has(i));
-  const projects = doc.projects?.filter((p) => !out.has(p.projectKey) && !inside.has(p.projectKey)).map((p) => ({ ...p, bullets: visible(p.bullets, { projectKey: p.projectKey }) }));
+  const projects = doc.projects?.filter((p) => !out.has(p.projectKey) && !inside.has(p.projectKey)).map((p) => oneLine({ ...p, bullets: visible(p.bullets, { projectKey: p.projectKey }) }));
+  const highlights = merged.hideHighlights ? undefined : doc.highlights ? visible(doc.highlights, { highlights: true }) : undefined;
+  const eduOut = new Set((merged.education ?? []).filter((e) => e.hidden).map((e) => e.educationKey));
+  const education = merged.hideEducation ? undefined : doc.education?.filter((e) => !eduOut.has(e.educationKey));
+  const rest = { ...doc };
+  delete rest.highlights;
+  delete rest.projects;
+  delete rest.education;
   return {
-    doc: { ...doc, ...(merged.summary !== undefined ? { summary: merged.summary } : {}), experience, ...(projects ? { projects } : {}), skills },
+    doc: {
+      ...rest,
+      ...(merged.summary !== undefined ? { summary: merged.summary, summarySources: merged.summarySources } : {}),
+      ...(highlights?.length ? { highlights } : {}),
+      experience,
+      ...(projects ? { projects } : {}),
+      ...(education?.length ? { education } : {}),
+      skills,
+    },
     summaryEdited: merged.summary !== undefined,
     folds,
     refused: refused.map((i) => list[i].roleKey!),
@@ -456,45 +620,60 @@ export function yearsWorked(roles: { start?: string | null; end?: string | null;
   return Math.round((months / 12) * 10) / 10;
 }
 
+// How a line names what it rests on: passages of their stories, each by the story's id and copied word for word.
+export const QUOTES_SHAPE = `"quotes": [{"story": "the id of the story", "quote": "their exact words this rests on"}]`;
 export const DOC_SPEC = `Reply with JSON only, in this shape:
-{"summary": "two or three sentences",
- "experience": [{"employer": "...", "title": "...", "location": "...", "start": "YYYY-MM", "end": "YYYY-MM or empty if current", "roleKey": "the record's role key", "bullets": [{"text": "one line", "factIds": ["the approved fact ids this line rests on"]}]}],
- "projects": [{"projectKey": "the record's project key", "bullets": [{"text": "one line", "factIds": ["that project's approved fact ids"]}]}],
+{"summary": "two or three sentences", "summaryQuotes": [{"story": "id", "quote": "exact passage for a claim in the summary"}],
+ "highlights": [{"text": "one line", ${QUOTES_SHAPE}}],
+ "experience": [{"employer": "...", "title": "...", "location": "...", "start": "YYYY-MM", "end": "YYYY-MM or empty if current", "roleKey": "the record's role key", "bullets": [{"text": "one line", ${QUOTES_SHAPE}}]}],
+ "projects": [{"projectKey": "the record's project key", "bullets": [{"text": "one line", ${QUOTES_SHAPE}}]}],
  "skills": [{"group": "e.g. Tools", "items": ["approved skill ids"]}]}
-Experience is most recent first; one entry per role (a promotion at the same employer is its own entry). Every bullet cites the approved facts it rests on.
-A career break in the record (a role with "break": true) is an entry of its own, with its roleKey, placed by its dates; its bullets come only from its own approved facts, and it has none when it has none.
-Projects in the record (their own repositories) go under "projects", most recent first, one entry per project, with bullets citing only that project's approved facts (a project's facts never go under a role). A project with a roleKey was part of that role and shows inside it on the resume, so its bullets and the role's read together: never tell the same work in both. Leave "projects" empty when the record has none.
-A fact with "sameWork" is one piece of work the record tells twice, once in a project and once in its role: write one line for it, from that fact, citing it, with "sameWork" as context only.
+Highlights: 3 to 4 of the strongest cross-role results that earn a place right under Summary, each quoting the exact passages it rests on. Do not repeat a Highlights line under Experience or Projects — move a result into Highlights rather than saying it twice. Leave "highlights" empty if the prompt says Highlights are hidden.
+Experience is most recent first; one entry per role (a promotion at the same employer is its own entry). Quote the passages for every claim in the summary, Highlights and every bullet, including who did the work and any uncertainty. A line no story tells has no place.
+A career break in the record (a role with "break": true) is an entry of its own, with its roleKey, placed by its dates; its bullets come only from what their stories tell about that time, and it has none when they tell nothing.
+Projects in the record (their own repositories) go under "projects", most recent first, one entry per project, with bullets from what their stories tell about that project (its own story, when it has one). Where their stories say so, a project's lead line says where it fits in their career: the problem from their work it answers, or the work it shows they can do next. A project with a roleKey was part of that role and shows inside it on the resume, so its bullets and the role's read together: never tell the same work in both. Leave "projects" empty when the record has none.
 Skills come only from the record's approved skills, tools and certifications ("skills" in the record, each with an id, kind, name and group): the strongest 12 to 20 for this resume, by id, strongest and most relevant first, under plain group names (Skills, Tools, Certifications, or the record's own groups when they read better); their names are printed as the record has them.
 Applicant tracking systems read it before people do: use the standard wording postings use (spelled-out terms alongside acronyms once) and no symbols, emoji or decorative characters.`;
 
 const str = (x: unknown) => (typeof x === "string" ? x.trim() : "");
-// The most skills a resume lists: its strongest, the writer aims for 12 to 20.
+// The most skills the writer lists: its strongest, aiming for 12 to 20. They can add any other approved one (layout).
 export const SKILL_CAP = 20;
 // A skill's name as a key, so a resume and gathering (skills.ts) match names alike: case, spacing and punctuation other
 // than + # . don't matter ("salesforce crm" and "Salesforce  CRM").
 export const skillKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9+#.]+/g, " ").replace(/\.$/, "").trim();
 
-// A reply reduced to the resume shape. Bullets keep only approved fact ids; a bullet with none is kept and flagged.
+// A reply reduced to the resume shape. Each bullet keeps only the quotes found in their stories (`cite`, which checks a
+// line's quotes against the stories as they read now: recordContext.citedIn); a bullet with none left is dropped, since
+// a line nothing they told backs is never theirs.
 // Roles come from the approved record: an entry's employer, title and dates are taken from its role, never from the
 // reply; its title is the one resumes use (resumeTitle), so a role whose official title they never gave still shows.
-// A bullet counts a fact only if it's an approved fact of that same role; one with none left is flagged.
+// Every approved role has its entry, bullets or not, so a role told in a line still shows, and a fold always has the
+// role it folds (arrange): whether and how a role shows is the person's choice on the resume, not the model's.
 // A career break needs no employer or bullets, and every approved break is kept: whether it shows is the person's
 // choice on the resume (its layout), not the model's. Projects likewise: name, link, dates and the role it's linked
-// to from the approved project, bullets counting only that project's approved facts (projectFacts: fact id to its
-// project); a role with a linked project written is kept for it, bullets or not. Skills are only approved skills, tools
-// and certifications (skills: item id to name), each once, printed with the record's name, and only the strongest
-// SKILL_CAP (the reply lists them strongest first); one named instead of cited is matched by its name, and anything
-// else is dropped.
+// to from the approved project; a role with a linked project written is kept for it, bullets or not. Skills are only
+// approved skills, tools and certifications (skills: item id to name), each once, printed with the record's name, and
+// only the strongest SKILL_CAP (the reply lists them strongest first); one named instead of cited is matched by its
+// name, and anything else is dropped.
 export type ApprovedRole = { roleKey?: string; employer?: string; title?: string; alternateTitles?: string[]; start?: string | null; end?: string | null; location?: string | null; break?: boolean; reason?: string };
 export type ApprovedProject = { projectKey: string; name: string; url?: string; start?: string | null; end?: string | null; roleKey?: string };
+export type ApprovedEducation = { educationKey: string; school: string; degree?: string; field?: string; location?: string | null; start?: string | null; end?: string | null; honors?: string };
+export function educationEntries(items: ApprovedEducation[]): EducationEntry[] {
+  return items
+    .filter((e) => e.school.trim())
+    .map((e): EducationEntry => {
+      const opt = (k: "degree" | "field" | "location" | "start" | "end" | "honors", v: string | null | undefined) => (v?.trim() ? { [k]: v.trim() } : {});
+      return { educationKey: e.educationKey, school: e.school.trim(), ...opt("degree", e.degree), ...opt("field", e.field), ...opt("location", e.location), ...opt("start", e.start), ...opt("end", e.end), ...opt("honors", e.honors) };
+    })
+    .sort((a, b) => (b.end ?? b.start ?? "").localeCompare(a.end ?? a.start ?? ""));
+}
 export function cleanDoc(
   raw: unknown,
-  approvedFacts: Map<string, string | undefined>,
+  cite: (quotes: unknown, at: BulletScope, text: string) => StorySource[],
   roles: ApprovedRole[],
   projects: ApprovedProject[] = [],
-  projectFacts = new Map<string, string>(),
   approvedSkills = new Map<string, string>(),
+  approvedEducation: ApprovedEducation[] = [],
 ): ResumeDoc | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -505,27 +684,25 @@ export function cleanDoc(
     if (!role.employer || !title) return null;
     return { employer: role.employer, title, roleKey: role.roleKey, ...opt("location", role.location), ...opt("start", role.start), ...opt("end", role.end), bullets };
   };
-  const bulletsOf = (x: Record<string, unknown>, owns: (id: string) => boolean): Bullet[] =>
-    (Array.isArray(x?.bullets) ? x.bullets : [])
-      .map((b: Record<string, unknown>) => {
-        const text = str(typeof b === "string" ? b : b?.text);
-        const factIds = (Array.isArray(b?.factIds) ? b.factIds : []).map(String).filter(owns);
-        return { text, factIds, ...(factIds.length ? {} : { unsourced: true }) };
-      })
-      .filter((b) => b.text);
+  const bulletsOf = (x: Record<string, unknown>, at: BulletScope): Bullet[] =>
+    (Array.isArray(x?.bullets) ? x.bullets : []).flatMap((b: Record<string, unknown>) => {
+      const text = str(b?.text);
+      const sources = cite(b?.quotes, at, text);
+      return text && sources.length ? [{ text, factIds: [], sources }] : [];
+    });
+  const highlights = bulletsOf({ bullets: r.highlights }, { highlights: true });
   const shownProjects = (Array.isArray(r.projects) ? r.projects : []).flatMap((x: Record<string, unknown>, i: number, all: Record<string, unknown>[]): ProjectEntry[] => {
     const p = projects.find((q) => q.projectKey === str(x?.projectKey));
     if (!p || all.findIndex((y) => str(y?.projectKey) === p.projectKey) !== i) return [];
-    const bullets = bulletsOf(x, (id) => projectFacts.get(id) === p.projectKey);
+    const bullets = bulletsOf(x, { projectKey: p.projectKey });
     const opt = (k: "url" | "start" | "end" | "roleKey", v: string | null | undefined) => (v ? { [k]: v } : {});
     return bullets.length ? [{ projectKey: p.projectKey, name: p.name, ...opt("url", p.url), ...opt("start", p.start), ...opt("end", p.end), ...opt("roleKey", p.roleKey), bullets }] : [];
   });
   const linked = new Set(shownProjects.flatMap((p) => (p.roleKey ? [p.roleKey] : [])));
   const experience = (Array.isArray(r.experience) ? r.experience : [])
     .map((e: Record<string, unknown>) => {
-      const bullets = bulletsOf(e, (id) => approvedFacts.has(id) && approvedFacts.get(id) === str(e?.roleKey));
       const role = roles.find((r) => r.roleKey && r.roleKey === str(e?.roleKey));
-      return role ? entry(role, bullets) : null;
+      return role ? entry(role, bulletsOf(e, { roleKey: role.roleKey })) : null;
     })
     .filter((e): e is Entry => !!e && (e.bullets.length > 0 || !!e.break || linked.has(e.roleKey ?? "")));
   const byName = new Map([...approvedSkills].map(([id, name]) => [skillKey(name), id]));
@@ -543,14 +720,22 @@ export function cleanDoc(
     .filter((g) => g.group && g.items.length);
   const summary = str(r.summary);
   if (!summary && !experience.length) return null;
-  // Every approved break, and every role a written project is linked to, has its entry, placed by its dates.
-  for (const b of roles.filter((x) => x.roleKey && (x.break || linked.has(x.roleKey)) && !experience.some((e) => e.roleKey === x.roleKey))) {
+  // Every approved role and break has its entry, placed by its dates.
+  for (const b of roles.filter((x) => x.roleKey && !experience.some((e) => e.roleKey === x.roleKey))) {
     const e = entry(b, []);
     if (!e) continue;
     const at = experience.findIndex((x) => (x.start ?? "") < (b.start ?? ""));
     experience.splice(at < 0 ? experience.length : at, 0, e);
   }
-  return { summary, experience, ...(shownProjects.length ? { projects: shownProjects } : {}), skills };
+  const education = educationEntries(approvedEducation);
+  return {
+    summary,
+    ...(highlights.length ? { highlights } : {}),
+    experience,
+    ...(shownProjects.length ? { projects: shownProjects } : {}),
+    ...(education.length ? { education } : {}),
+    skills,
+  };
 }
 
 // The person's name and contact line from their profile, at the top of every format.
@@ -570,21 +755,39 @@ export const shortUrl = (url?: string) => url?.replace(/^https?:\/\//, "").repla
 // A project inside its role reads "Project: Name · link", then its bullets.
 export const projectLine = (p: ProjectEntry) => [`Project: ${p.name}`, shortUrl(p.url)].filter(Boolean).join(" · ");
 const projectsOf = (doc: ResumeDoc) => doc.projects ?? [];
+const highlightsOf = (doc: ResumeDoc) => doc.highlights ?? [];
+const educationOf = (doc: ResumeDoc) => doc.education ?? [];
+export const educationDegree = (e: Pick<EducationEntry, "degree" | "field" | "honors">) => {
+  const main = e.degree && e.field ? `${e.degree} in ${e.field}` : (e.degree ?? e.field ?? "");
+  return [main, e.honors].filter(Boolean).join(" · ");
+};
+export const educationDates = (e: { start?: string; end?: string }) =>
+  e.start && e.end && e.start === e.end ? dateLabel(e.end) : dates(e);
 
 export function toPlain(doc: ResumeDoc, contact?: Contact | null) {
-  const out = [...(contact ? [contact.name, contactLine(contact), ""].filter((x, i) => x || i === 2) : []), "SUMMARY", doc.summary, "", "EXPERIENCE"];
+  const out = [...(contact ? [contact.name, contactLine(contact), ""].filter((x, i) => x || i === 2) : []), "SUMMARY", doc.summary];
+  if (highlightsOf(doc).length) out.push("", "HIGHLIGHTS", ...highlightsOf(doc).map((b) => `- ${b.text}`));
+  out.push("", "EXPERIENCE");
   for (const e of doc.experience) {
     out.push("", ...(e.break ? [breakLine(e)] : [`${e.title}, ${e.employer}${e.location ? ` · ${e.location}` : ""}`, dates(e)]), ...e.bullets.map((b) => `- ${b.text}`));
     for (const p of e.projects ?? []) out.push(projectLine(p), ...p.bullets.map((b) => `- ${b.text}`));
   }
   if (projectsOf(doc).length) out.push("", "PROJECTS");
   for (const p of projectsOf(doc)) out.push("", [p.name, shortUrl(p.url)].filter(Boolean).join(" · "), dates(p), ...p.bullets.map((b) => `- ${b.text}`));
+  if (educationOf(doc).length) out.push("", "EDUCATION");
+  for (const ed of educationOf(doc)) {
+    const deg = educationDegree(ed);
+    const when = educationDates(ed);
+    out.push("", [ed.school, ed.location].filter(Boolean).join(" · "), ...([deg, when].filter(Boolean).length ? [[deg, when].filter(Boolean).join(" · ")] : []));
+  }
   if (doc.skills.length) out.push("", "SKILLS", ...doc.skills.map((g) => `${g.group}: ${g.items.join(", ")}`));
   return out.join("\n");
 }
 
 export function toMarkdown(doc: ResumeDoc, contact?: Contact | null) {
-  const out = [...(contact ? [`# ${contact.name}`, "", ...(contactLine(contact) ? [contactLine(contact), ""] : [])] : []), "## Summary", "", doc.summary, "", "## Experience"];
+  const out = [...(contact ? [`# ${contact.name}`, "", ...(contactLine(contact) ? [contactLine(contact), ""] : [])] : []), "## Summary", "", doc.summary];
+  if (highlightsOf(doc).length) out.push("", "## Highlights", "", ...highlightsOf(doc).map((b) => `- ${b.text}`));
+  out.push("", "## Experience");
   for (const e of doc.experience) {
     if (e.break) out.push("", `### ${breakLine(e)}`, ...(e.bullets.length ? ["", ...e.bullets.map((b) => `- ${b.text}`)] : []));
     else out.push("", `### ${e.title}, ${e.employer}`, `*${[dates(e), e.location].filter(Boolean).join(" · ")}*`, "", ...e.bullets.map((b) => `- ${b.text}`));
@@ -593,6 +796,12 @@ export function toMarkdown(doc: ResumeDoc, contact?: Contact | null) {
   }
   if (projectsOf(doc).length) out.push("", "## Projects");
   for (const p of projectsOf(doc)) out.push("", `### ${p.name}`, `*${[dates(p), p.url ? `[${shortUrl(p.url)}](${p.url})` : ""].filter(Boolean).join(" · ")}*`, "", ...p.bullets.map((b) => `- ${b.text}`));
+  if (educationOf(doc).length) out.push("", "## Education");
+  for (const ed of educationOf(doc)) {
+    const deg = educationDegree(ed);
+    const meta = [educationDates(ed), ed.location].filter(Boolean).join(" · ");
+    out.push("", `### ${ed.school}`, ...(deg ? [deg] : []), ...(meta ? [`*${meta}*`] : []));
+  }
   if (doc.skills.length) out.push("", "## Skills", "", ...doc.skills.map((g) => `- **${g.group}:** ${g.items.join(", ")}`));
   return out.join("\n");
 }
@@ -624,6 +833,7 @@ export function toHtml(doc: ResumeDoc, contact?: Contact | null) {
     `<div style="${S.body}">`,
     ...(contact ? [`<h1 style="${S.name}">${esc(contact.name)}</h1>`, ...(contactLine(contact) ? [`<p style="${S.contact}">${esc(contactLine(contact))}</p>`] : [])] : []),
     ...(doc.summary ? [heading("Summary"), `<p style="${S.p}">${esc(doc.summary)}</p>`] : []),
+    ...(highlightsOf(doc).length ? [heading("Highlights"), ...ul(highlightsOf(doc))] : []),
     heading("Experience"),
   ];
   let prev = "";
@@ -643,6 +853,14 @@ export function toHtml(doc: ResumeDoc, contact?: Contact | null) {
       ...ul(p.bullets),
     ),
   );
+  if (educationOf(doc).length) out.push(heading("Education"));
+  educationOf(doc).forEach((ed, i) => {
+    const deg = educationDegree(ed);
+    out.push(
+      titled(ed.school, educationDates(ed), i > 0 ? `margin:9pt 0 ${deg ? 1.5 : 4.5}pt;font-weight:700` : `margin:0 0 ${deg ? 1.5 : 4.5}pt;font-weight:700`),
+      ...(deg ? [`<p style="margin:0 0 4.5pt">${esc(deg)}${ed.location ? ` · <span style="${S.link}">${esc(ed.location)}</span>` : ""}</p>`] : ed.location ? [`<p style="${S.contact}">${esc(ed.location)}</p>`] : []),
+    );
+  });
   if (doc.skills.length) out.push(heading("Skills"), ...doc.skills.map((g) => `<p style="${S.li}"><b>${esc(g.group)}:</b> ${esc(g.items.join(", "))}</p>`));
   out.push("</div>");
   return out.join("\n");
@@ -661,6 +879,7 @@ export function toRtf(doc: ResumeDoc, contact?: Contact | null) {
   const out = ["{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}}{\\colortbl;\\red94\\green97\\blue100;\\red140\\green142\\blue144;}\\paperw12240\\paperh15840\\margl1080\\margr1080\\margt1080\\margb1080\\f0\\fs20"];
   if (contact) out.push(p(contact.name, { b: true, fs: 42, sa: 90 }), ...(contactLine(contact) ? [p(contactLine(contact), { fs: 18, cf: 1 })] : []));
   if (doc.summary) out.push(heading("Summary"), p(doc.summary));
+  if (highlightsOf(doc).length) out.push(heading("Highlights"), ...highlightsOf(doc).map((b) => bullet(b.text)));
   out.push(heading("Experience"));
   let prev = "";
   doc.experience.forEach((e, i) => {
@@ -675,6 +894,13 @@ export function toRtf(doc: ResumeDoc, contact?: Contact | null) {
     out.push(titled(x.name, dates(x), i > 0 ? 240 : 0, x.url ? 0 : 90));
     if (x.url) out.push(p(shortUrl(x.url), { fs: 18, cf: 1, sa: 90 }));
     out.push(...x.bullets.map((b) => bullet(b.text)));
+  });
+  if (educationOf(doc).length) out.push(heading("Education"));
+  educationOf(doc).forEach((ed, i) => {
+    const deg = educationDegree(ed);
+    out.push(titled(ed.school, educationDates(ed), i > 0 ? 180 : 0, deg || ed.location ? 30 : 90));
+    const sub = [deg, ed.location].filter(Boolean).join(" · ");
+    if (sub) out.push(p(sub, { sa: 90 }));
   });
   if (doc.skills.length) out.push(heading("Skills"), ...doc.skills.map((g) => `{\\pard\\sa45\\fs20{\\b ${rtfEsc(`${g.group}:`)}} ${rtfEsc(g.items.join(", "))}\\par}`));
   out.push("}");

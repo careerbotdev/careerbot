@@ -7,6 +7,7 @@ import { DETAIL_SCHEMA, SUGGEST_SCHEMA } from "./directions";
 import { DUPLICATES_SCHEMA } from "./duplicates";
 import { companyFitSchema, KNOWN_SUMMARY_SCHEMA, SUMMARY_SCHEMA } from "./enrich";
 import { EXTRACT_SCHEMA, REVISION_SCHEMA, REWORK_SCHEMA } from "./extract";
+import { STORY_UPDATE_SCHEMA } from "./storyUpdate";
 import { LINE_UPDATE_SCHEMA } from "./factChanges";
 import { FOLLOW_UP_SCHEMA } from "./followUpEmails";
 import { FOLLOWUPS_SCHEMA } from "./followups";
@@ -16,9 +17,10 @@ import { LINE_CHECK_SCHEMA } from "./lineCheck";
 import { chatJson } from "./metering";
 import { TEST_PRICE } from "./modelPrices.testing";
 import { OUTREACH_SCHEMA } from "./people";
-import { PROJECT_FINAL_SCHEMA, PROJECT_SCHEMA } from "./projects";
+import { PROJECT_DETAILS_SCHEMA, PROJECT_FINAL_SCHEMA, PROJECT_SCHEMA, PROJECT_STORY_SCHEMA } from "./projects";
 import type { ReplySchema } from "./replyJson";
 import { LINES_SCHEMA } from "./resume";
+import { REVISE_SCHEMA } from "./reviseResume";
 import { sortSchema } from "./roleSort";
 import { roleFitSchema } from "./roles";
 import { SAME_WORK_SCHEMA } from "./sameWork";
@@ -53,7 +55,7 @@ const noRule = {
 const anyRule = (given: object) => ({ ...noRule, ...given });
 const limit = { kind: "pay", value: "You want at least $120,000 a year.", firm: true, appliesTo: [], when: { industryChange: false, functionChange: false }, rule: anyRule(payRule), note: "", quotes: ["at least 120k"] };
 const details = {
-  pay: { min: 95000, max: 120000, currency: "USD", period: "year" },
+  pay: { min: 95000, max: 120000, currency: "USD", period: "year", basis: "base" },
   setup: "hybrid",
   locations: ["Austin, TX"],
   seniority: "manager",
@@ -68,31 +70,34 @@ const skill = { id: "", kind: "tool", name: "Salesforce", group: "CRM", from: { 
 
 type Case = { step: string; schema: ReplySchema; reads: unknown; refuses: unknown };
 const cases: Case[] = [
-  { step: "extract", schema: EXTRACT_SCHEMA, reads: { roles: [role, careerBreak], facts: [fact], context: [{ ...fact, text: "You left to move to Texas." }] }, refuses: { roles: [{ ...role, team: "Customer Success" }], facts: [], context: [] } },
+  { step: "extract", schema: EXTRACT_SCHEMA, reads: { roles: [role, careerBreak], facts: [fact], context: [{ ...fact, text: "You left to move to Texas." }], education: [] }, refuses: { roles: [{ ...role, team: "Customer Success" }], facts: [], context: [], education: [] } },
   { step: "rework", schema: REWORK_SCHEMA, reads: { text: "Cut onboarding to 30 days.", quotes: [], keptAsContext: ["40 clinics"] }, refuses: { text: "Cut onboarding to 30 days.", quotes: [] } },
   { step: "revision", schema: REVISION_SCHEMA, reads: { facts: [fact], updates: [{ factId: "f1", text: "Cut onboarding to 25 days.", why: "New number." }], retired: [{ factId: "f2", why: "No longer said." }], context: [] }, refuses: { facts: [fact], updates: [{ factId: "f1", text: "x", why: "y", note: "z" }], retired: [], context: [] } },
+  { step: "story update", schema: STORY_UPDATE_SCHEMA, reads: { changes: [{ find: "I won it in 2023.", put: "I won it in 2024.", factId: "f1", why: "The year." }] }, refuses: { changes: [{ find: "I won it in 2023.", put: "I won it in 2024." }] } },
   { step: "insights", schema: INSIGHTS_SCHEMA, reads: { insights: [{ text: "You turn messy onboarding into a process.", factIds: ["f1", "f2"] }] }, refuses: { insights: [{ text: "x", factIds: "f1" }] } },
   { step: "project", schema: PROJECT_SCHEMA, reads: { summary: "A scheduling app for clinics.", stack: ["TypeScript"], facts: [{ text: "Built it alone.", files: ["README.md"] }] }, refuses: { summary: null, stack: [], facts: [] } },
   { step: "project final", schema: PROJECT_FINAL_SCHEMA, reads: { facts: [{ text: "Built it alone.", files: [] }] }, refuses: { facts: [{ text: "Built it alone." }] } },
+  { step: "project story", schema: PROJECT_STORY_SCHEMA, reads: { summary: "A scheduling app for clinics.", stack: ["TypeScript"], story: "I built it alone." }, refuses: { summary: "A scheduling app.", stack: [] } },
+  { step: "project details", schema: PROJECT_DETAILS_SCHEMA, reads: { summary: "A scheduling app for clinics.", stack: [] }, refuses: { summary: "A scheduling app.", stack: [], story: "I built it." } },
   {
     step: "check",
     schema: CONFLICTS_SCHEMA,
     reads: { conflicts: [{ roleKey: "brightline-cs-lead", field: "start", recordSays: "Started March 2019", narrativeSays: "Started May 2019", narrativeValue: "2019-05", narrativeId: "n1", quote: "in May 2019", question: "Did you start in March or May 2019?" }, { roleKey: null, field: null, recordSays: "40 clinics", narrativeSays: "50 clinics", narrativeValue: null, narrativeId: "n1", quote: "50 clinics", question: "Was it 40 or 50 clinics?" }] },
     refuses: { conflicts: [{ roleKey: null, field: null, recordSays: "a", narrativeSays: "b", narrativeValue: null, narrativeId: "n1", question: "?" }] },
   },
-  { step: "follow-up", schema: FOLLOW_UP_SCHEMA, reads: { subject: "Following up", text: "Hi Dana, ...", factIds: ["f1"] }, refuses: { subject: "Following up", text: ["Hi Dana"], factIds: [] } },
+  { step: "follow-up", schema: FOLLOW_UP_SCHEMA, reads: { subject: "Following up", text: "Hi Dana, ...", quotes: [{ story: "n1", quote: "onboarding" }] }, refuses: { subject: "Following up", text: ["Hi Dana"], quotes: [] } },
   {
     step: "outreach",
     schema: OUTREACH_SCHEMA,
-    reads: { subject: "Implementation Manager", text: "Hi Dana, ...", factIds: [], parts: { who: "A planner.", why: "Your team.", fit: "The forecast.", ask: "A short call." } },
-    refuses: { text: "Hi Dana", factIds: [] },
+    reads: { subject: "Implementation Manager", text: "Hi Dana, ...", quotes: [], parts: { who: "A planner.", why: "Your team.", fit: "The forecast.", ask: "A short call." } },
+    refuses: { text: "Hi Dana", quotes: [] },
   },
-  { step: "line update", schema: LINE_UPDATE_SCHEMA, reads: { lines: [{ index: 0, text: "Cut onboarding to 30 days.", factIds: ["f1"] }] }, refuses: { lines: [{ index: "0", text: "x", factIds: [] }] } },
+  { step: "line update", schema: LINE_UPDATE_SCHEMA, reads: { lines: [{ index: 0, text: "Cut onboarding to 30 days.", quotes: [{ story: "n1", quote: "onboarding" }] }] }, refuses: { lines: [{ index: "0", text: "x", quotes: [] }] } },
   { step: "followups", schema: FOLLOWUPS_SCHEMA, reads: { questions: [{ question: "How many clinics?", why: "A number.", roleKey: "brightline-cs-lead", factId: null }] }, refuses: { questions: [{ question: "How many?", why: "", roleKey: "", factId: 7 }] } },
   { step: "screen companies", schema: SCREEN_SCHEMA, reads: { companies: [{ id: "c1", kind: "staffing or recruiting" }] }, refuses: { companies: [{ id: "c1" }] } },
   { step: "direction detail", schema: DETAIL_SCHEMA, reads: { directions: [{ id: "d1", ...detail }] }, refuses: { directions: [{ id: "d1", ...detail, criteria: { industries: [] } }] } },
   { step: "suggest directions", schema: SUGGEST_SCHEMA, reads: { directions: [{ name: "Implementation", includes: ["Onboarding Manager"], summary: "Your onboarding work.", path: "adjacent", factIds: ["f1"], ...detail }] }, refuses: { directions: [{ id: "d1", ...detail }] } },
-  { step: "ask about this role", schema: ASK_SCHEMA, reads: { answer: "Lead with the clinic onboarding.", factIds: ["f1"], learned: [] }, refuses: { answer: "Lead with it.", factIds: [], learned: false } },
+  { step: "ask about this role", schema: ASK_SCHEMA, reads: { answer: "Lead with the clinic onboarding.", framing: false, quotes: [{ story: "n1", quote: "onboarding" }], learned: [] }, refuses: { answer: "Lead with it.", framing: false, quotes: [{ story: "n1" }], learned: [] } },
   {
     step: "goals",
     schema: GOALS_SCHEMA,
@@ -114,7 +119,24 @@ const cases: Case[] = [
   { step: "skills", schema: SKILLS_SCHEMA, reads: { items: [skill, { ...skill, kind: "certification", name: "PMP", group: "Certifications", issuer: "PMI", earned: "2021-04" }] }, refuses: { items: [{ ...skill, from: ["brightline-cs-lead"] }] } },
   { step: "same work", schema: SAME_WORK_SCHEMA, reads: { pairs: [{ projectFactId: "f1", roleFactId: "f2", richer: "f2" }] }, refuses: { pairs: [{ projectFactId: "f1", roleFactId: "f2" }] } },
   { step: "resume lines", schema: LINES_SCHEMA, reads: { lines: [{ text: "Cut onboarding to 30 days.", factIds: ["f1"], roleKey: "brightline-cs-lead", projectKey: "" }] }, refuses: { lines: [{ text: "x", factIds: ["f1"], roleKey: "brightline-cs-lead" }] } },
-  { step: "duplicates", schema: DUPLICATES_SCHEMA, reads: { groups: [{ ids: ["f1", "f2"] }] }, refuses: { groups: [["f1", "f2"]] } },
+  {
+    step: "revise resume",
+    schema: REVISE_SCHEMA,
+    reads: {
+      reply: "Tightened the summary.",
+      resume: {
+        summary: "Customer success leader.",
+        summaryQuotes: [{ story: "n1", quote: "onboarding" }],
+        highlights: [{ text: "Cut onboarding to 30 days.", quotes: [{ story: "n1", quote: "onboarding" }] }],
+        experience: [{ employer: "Brightline", title: "CS Lead", location: "Austin", start: "2019-03", end: "2023-06", roleKey: "brightline-cs-lead", bullets: [] }],
+        projects: [],
+        skills: [{ group: "Tools", items: ["s1"] }],
+      },
+      learned: [],
+    },
+    refuses: { reply: "Tightened.", resume: { summary: "x" }, learned: [] },
+  },
+  { step: "duplicates", schema: DUPLICATES_SCHEMA, reads: { groups: [{ ids: ["f1", "f2"], story: false, combined: "" }] }, refuses: { groups: [["f1", "f2"]] } },
 ];
 
 const ajv = new Ajv({ allowUnionTypes: true });

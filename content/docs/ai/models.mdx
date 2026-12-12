@@ -41,12 +41,14 @@ Each step on [The order](/docs/ai) names the task whose model it uses. These are
 
 <AiTasks />
 
-## Sorting roles with Jev
+## Decision models
 
-**Sorting roles** in **Advanced** chooses how new roles are sorted into your directions: with the main model (or the
-Sorting roles task's own), or with Jev, a decision model made for this. Jev answers, for each role and direction,
-whether the role's main work is that direction's work, with a probability. It can't do any other task, so it never
-becomes the main model. See [Roles](/docs/ai/roles).
+A decision model answers typed questions with a choice and a probability, never writing. OpenRouter offers several:
+Jev, Liquid's d1, Cloudflare's Clef, Respan's Span and others. **Sorting roles** is the one task that can take one:
+for each role and direction it answers whether the role's main work is that direction's work. Give Sorting roles its
+own model in **Advanced** and the list shows decision models beside chat models, marked **Decision model**, priced by
+what they read (their answers are free). They're never offered for any other task, nor as the main model. See
+[Roles](/docs/ai/roles).
 
 ## Try it
 

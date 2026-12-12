@@ -26,6 +26,7 @@ import { useCommands } from "../../shell/ShellContext";
 import { useTour } from "../../shell/useTour";
 import { RECORD_TOUR } from "../../tours/record";
 import { FactsPeek } from "./FactsPeek";
+import { QuotesPeek } from "./QuotesPeek";
 import { InsightItem } from "./InsightItem";
 import { claimOf, EXPLAIN, type Insight, INSIGHT_REASONS, ownersOf, placeOf, rowLine } from "./words";
 
@@ -397,7 +398,7 @@ export function Insights() {
         actions: small ? undefined : <Kbd>Esc</Kbd>,
         open: peekOpen,
         onOpenChange: setPeekOpen,
-        children: <FactsPeek insight={current} owners={owners} lit={lit} onLight={setLit} />,
+        children: current.basedOn.length ? <FactsPeek insight={current} owners={owners} lit={lit} onLight={setLit} /> : <QuotesPeek insight={current} />,
       }
     : undefined;
 

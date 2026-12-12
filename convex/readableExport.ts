@@ -1,13 +1,15 @@
 import { cleanName } from "./drivePaths";
 import type { ExportFile } from "./exportFormat";
 import { type ClosedReason, PATH_LABELS, type Path, type PursuitStatus, statusText, type TimelineEntry, timelineWords } from "./pursuitSteps";
-import { resumeTitle } from "./resumeDoc";
+import { factsOn } from "./factsSwitch";
+import { educationDates, educationDegree, resumeTitle } from "./resumeDoc";
 import type { Row } from "./workspaceCopy";
 
 // The readable half of an export (yourDataRun.ts): Markdown files a person can open anywhere, made from the same rows
 // as careerbot-export.json. Only what they approved and wrote themselves; proposals, rejected items and CareerBot's own
 // workings stay in the JSON. Resumes, cover letters and answers come as Word and Markdown files beside these
-// (yourDataRun.ts, from the same plan Google Drive syncs). Pure: rows in, files out.
+// (yourDataRun.ts, from the same plan Google Drive syncs). Pure: rows in, files out (facts are left out while they are
+// switched off, recordContext.factsOn; the JSON keeps them).
 
 type Data = Record<string, unknown>;
 const str = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : "");
@@ -34,11 +36,12 @@ Not included: your keys (OpenRouter, Apollo, Brave), Google Drive and GitHub con
 What each part of the JSON holds: https://careerbot.dev/docs/using/your-data
 `;
 
-function record(items: Row[], profile: Row | undefined) {
+// `withFacts`: list approved facts under their role or project (false while facts are switched off).
+export function record(items: Row[], profile: Row | undefined, withFacts: boolean) {
   const of = (kind: string) => items.filter((i) => i.kind === kind && i.status === "approved");
   const out = ["# Record", ""];
   if (profile) out.push(...[profile.name, profile.email, profile.phone, profile.location].map(str).concat(strs(profile.links)).filter(Boolean).map((l) => `${l}  `), "");
-  const facts = of("fact");
+  const facts = withFacts ? of("fact") : [];
   const factLines = (key: (r: Row) => unknown, value: unknown) => facts.filter((f) => key(f) === value).map((f) => `- ${str(dataOf(f).text)}`);
   out.push("## Experience", "");
   // Newest first, as Record's Roles list them; a role's heading is its title as resumes show it, then the employer.
@@ -62,6 +65,19 @@ function record(items: Row[], profile: Row | undefined) {
       if (lines.length) out.push(...lines, "");
     }
   }
+  const education = of("education").sort((a, b) => (str(dataOf(b).end) || str(dataOf(b).start)).localeCompare(str(dataOf(a).end) || str(dataOf(a).start)));
+  if (education.length) {
+    out.push("## Education", "");
+    for (const ed of education) {
+      const d = dataOf(ed);
+      const deg = educationDegree({ degree: str(d.degree) || undefined, field: str(d.field) || undefined, honors: str(d.honors) || undefined });
+      const when = educationDates({ start: str(d.start) || undefined, end: str(d.end) || undefined });
+      out.push(`### ${str(d.school)}`, "");
+      if (deg) out.push(deg, "");
+      const meta = [when, str(d.location)].filter(Boolean).join(" · ");
+      if (meta) out.push(`*${meta}*`, "");
+    }
+  }
   for (const [kind, title] of [["skill", "Skills"], ["tool", "Tools"], ["certification", "Certifications"]]) {
     const list = of(kind).map((s) => {
       const d = dataOf(s);
@@ -74,7 +90,7 @@ function record(items: Row[], profile: Row | undefined) {
   return out.join("\n");
 }
 
-function goals(items: Row[], narratives: Row[]) {
+export function goals(items: Row[], narratives: Row[]) {
   const out = ["# Goals", ""];
   const story = narratives.find((n) => n.kind === "goals");
   if (story) out.push(str(story.body), "");
@@ -132,8 +148,15 @@ function pursuit(p: Row, t: Record<string, Row[]>, notesOn: (kind: string, id: s
     ["Started", day(p.at)],
   ].filter(([, v]) => v);
   out.push(...facts.map(([k, v]) => `- **${k}**: ${v}`), "");
-  const timeline = (p.timeline as (TimelineEntry & { at: number })[] | undefined) ?? [];
-  if (timeline.length) out.push("## Timeline", "", ...timeline.map((e) => `- ${day(e.at)}: ${timelineWords(e, day)}`), "");
+  const posting = mine("pursuitPostings")[0];
+  if (posting) out.push(`## Posting saved ${day(posting.savedAt)}`, "", ...[posting.title, posting.location, posting.url, posting.description].map(str).filter(Boolean), "");
+  const timeline = (p.eventNumber === undefined ? p.timeline : mine("pursuitEvents")
+    .sort((a, b) => Number(a.number) - Number(b.number)).flatMap((page) => page.entries)) as (TimelineEntry & { at: number })[];
+  if (timeline?.length) {
+    out.push("## Timeline", "");
+    for (const e of timeline) out.push(`- ${day(e.at)}: ${timelineWords(e, day)}`);
+    out.push("");
+  }
   const people = mine("contacts");
   if (people.length) {
     out.push("## People", "");
@@ -150,7 +173,8 @@ function pursuit(p: Row, t: Record<string, Row[]>, notesOn: (kind: string, id: s
   const letters = mine("letters");
   const letter = letters[letters.length - 1];
   if (letter) out.push("## Cover letter", "", ...((letter.paragraphs as Data[] | undefined) ?? []).flatMap((x) => [str(x.text), ""]));
-  const answers = (p.answers as Data[] | undefined) ?? [];
+  const answers = (p.answerCount ? mine("pursuitMaterials").filter((m) => !m.sent)
+    .sort((a, b) => Number(a.part) - Number(b.part)).flatMap((m) => m.answers) : p.answers ?? []) as Data[];
   if (answers.length) out.push("## Answers", "", ...answers.flatMap((a) => [`### ${str(a.question)}`, "", str(a.answer), ""]));
   const messages = mine("pursuitMessages");
   if (messages.length) out.push("## Questions about this role", "", ...messages.flatMap((m) => [`**${m.from === "you" ? "You" : "CareerBot"}**, ${day(m.at)}`, "", str(m.text), ""]));
@@ -160,7 +184,7 @@ function pursuit(p: Row, t: Record<string, Row[]>, notesOn: (kind: string, id: s
 }
 
 // Every readable Markdown file for an export.
-export function readableFiles(f: ExportFile): TextFile[] {
+export function readableFiles(f: ExportFile, withFacts = factsOn()): TextFile[] {
   const t = f.tables;
   const items = t.items ?? [];
   const narratives = t.narratives ?? [];
@@ -169,7 +193,7 @@ export function readableFiles(f: ExportFile): TextFile[] {
     notes.filter((n) => (n.subject as Data).kind === kind && (n.subject as Data).id === id).flatMap((n) => [`*${day(n.at)}*`, "", str(n.text), ""]);
   const files: TextFile[] = [
     { path: "README.md", text: README(f) },
-    { path: "Record.md", text: record(items, t.profiles?.[0]) },
+    { path: "Record.md", text: record(items, t.profiles?.[0], withFacts) },
     { path: "Goals.md", text: goals(items, narratives) },
     { path: "Companies.md", text: companies(t.companies ?? []) },
   ];

@@ -20,13 +20,17 @@ crons.daily("check roles at targets", { hourUTC: 9, minuteUTC: 0 }, internal.rol
 // figures (metering.reconcile), so spending adds up.
 crons.daily("settle unsure spending", { hourUTC: 4, minuteUTC: 0 }, internal.metering.reconcile, {});
 
+// Every minute, Stripe subscriptions of deleted accounts whose time to try again has come are cancelled
+// (billingCancels.due), until Stripe confirms each.
+crons.interval("cancel billing of deleted accounts", { minutes: 1 }, internal.billingCancels.due, {});
+
 // Every hour, the kept price of each model calls have used is read again from OpenRouter (modelPrices.refresh), so
 // what an AI call reserves against the budget follows the providers' prices.
 crons.interval("keep model prices current", { hours: 1 }, internal.modelPrices.refresh, {});
 
 // Google Drive follows what changes without a sync of its own (layout, contact details, renamed directions and
-// companies): every ten minutes, each connected workspace is looked at and synced only when something differs.
-crons.interval("keep Google Drive in step", { minutes: 10 }, internal.drive.checkAll, {});
+// companies): daily as a safety net, each connected workspace is looked at and synced only when something differs.
+crons.interval("keep Google Drive in step", { hours: 24 }, internal.drive.checkAll, {});
 
 // Every hour, demo visitors' sessions older than a day are deleted with their refresh tokens (demo.dropOldSessions),
 // so the demo's shared person doesn't collect sessions forever. Does nothing where there's no demo.
@@ -35,5 +39,15 @@ crons.interval("clear old demo sessions", { hours: 1 }, internal.demo.dropOldSes
 // Every morning, a self-hosted copy reads careerbot.dev/releases.json for a newer version (updates.check), unless its
 // owner turned that off. Does nothing on careerbot.dev and the demo.
 crons.daily("check for a new version", { hourUTC: 6, minuteUTC: 30 }, internal.updates.check, {});
+
+// Every night, what one AI call of each step costs across everyone is worked out again (estimates.refreshStepCosts), so
+// someone with no calls of their own yet sees an estimate before their first.
+crons.daily("work out what each step costs", { hourUTC: 5, minuteUTC: 0 }, internal.estimates.refreshStepCosts, {});
+
+// Every hour, codes for connecting a chat that ran out, and chat apps that registered but nobody connected
+// (mcpAuth.forgetUnused).
+crons.hourly("forget unused chat connections", { minuteUTC: 20 }, internal.mcpAuth.forgetUnused, {});
+
+crons.hourly("forget expired GitHub and Drive links", { minuteUTC: 40 }, internal.connections.expireLinks, {});
 
 export default crons;

@@ -8,6 +8,9 @@ import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
 
+// Same work pairs facts: pinned on, the contract for the dormant facts-on code (factsSwitch).
+vi.mock("./factsSwitch", () => ({ factsOn: () => true }));
+
 const modules = import.meta.glob("./**/*.ts");
 const reply = (o: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(o) } }], usage: { cost: 0.001 } });
 
@@ -77,7 +80,7 @@ async function setup() {
       if (!i || i.kind !== "fact") throw new Error("Gone.");
       return i.data;
     });
-  return { t, asA, asB, project, f, run, get };
+  return { t, asA, asB, a, project, f, run, get };
 }
 
 test("linking a project suggests pairs of its approved facts and its role's, only within the workspace; Connect and Keep separate settle them", async () => {
@@ -128,6 +131,17 @@ test("linking a project suggests pairs of its approved facts and its role's, onl
   expect(await asA.query(api.sameWork.last, {})).toEqual({ "github:octo/trail": { status: "done", error: null } });
 });
 
+test("a paused automatic search after linking is also the search requested by hand", async () => {
+  const { asA, project, run } = await setup();
+  await asA.mutation(api.budgets.set, { aiMonthlyUsd: 0, apolloMonthlyCredits: 0, apolloMode: "paused" });
+  await asA.mutation(api.projects.link, { id: project, roleKey: "acme" });
+  expect(await run({})).toEqual([]);
+  expect((await asA.query(api.sameWork.last, {}))["github:octo/trail"].status).toBe("paused");
+  await asA.mutation(api.sameWork.start, { id: project });
+  await asA.mutation(api.budgets.set, { aiMonthlyUsd: 5, apolloMonthlyCredits: 0, apolloMode: "paused" });
+  expect(await run({})).toHaveLength(1);
+});
+
 test("relinking or unlinking drops waiting suggestions; a project must be approved and linked to look", async () => {
   const { t, asA, project, f, run, get } = await setup();
   await asA.mutation(api.projects.link, { id: project, roleKey: "acme" });
@@ -143,60 +157,59 @@ test("relinking or unlinking drops waiting suggestions; a project must be approv
   expect(await run({})).toEqual([]);
 });
 
-test("resumes write a connected pair once, from the lead, resting on both; the project shows inside its role", async () => {
-  const { asA, project, f, run } = await setup();
+test("a resume written from their story shows a linked project inside its role, and under Projects once unlinked", async () => {
+  const { t, asA, a, project, run } = await setup();
+  const story = await t.run((ctx) =>
+    ctx.db.insert("narratives", { workspaceId: a.w, kind: "career", title: "Acme", body: "At Acme I rebuilt search and launched the portal. On Trail I built map search and shipped to 300 hikers.", version: 1, updatedAt: 0 }),
+  );
+  const line = (text: string, quote: string) => ({ text, quotes: [{ story, quote }] });
   await asA.mutation(api.projects.link, { id: project, roleKey: "acme" });
-  await run({ pairs: [{ projectFactId: f.p1, roleFactId: f.r1, richer: f.r1 }] });
-  await asA.mutation(api.sameWork.connect, { id: f.p1 });
+  await run({ pairs: [] });
   await asA.mutation(api.resume.start, {});
-  const sent = await run({
+  await run({
     resume: {
-      summary: "S",
-      experience: [{ roleKey: "acme", bullets: [{ text: "Rebuilt search, halving search time.", factIds: [f.r1] }, { text: "Launched the portal.", factIds: [f.r2] }] }],
-      // The model tells the connected work again under the project anyway.
-      projects: [{ projectKey: "github:octo/trail", bullets: [{ text: "Built map search.", factIds: [f.p1] }, { text: "Shipped to 300 hikers.", factIds: [f.p2] }] }],
+      summary: "Rebuilt search and launched the portal at Acme.",
+      summaryQuotes: [{ story, quote: "At Acme I rebuilt search and launched the portal." }],
+      experience: [{ roleKey: "acme", bullets: [line("Rebuilt search.", "rebuilt search"), line("Launched the portal.", "launched the portal")] }],
+      projects: [{ projectKey: "github:octo/trail", bullets: [line("Shipped to 300 hikers.", "shipped to 300 hikers")] }],
       skills: [],
     },
   });
-  // The writer gets the lead with the other's words as context, and not the other on its own.
-  const record = JSON.parse(sent[0].slice(sent[0].indexOf("{"))) as { facts: { id: string; text: string; sameWork?: string }[]; projects: { roleKey?: string }[] };
-  expect(record.facts.find((x) => x.id === f.r1)?.sameWork).toBe("Built trail search for 3,000 trailheads.");
-  expect(record.facts.some((x) => x.id === f.p1)).toBe(false);
-  expect(record.projects).toMatchObject([{ roleKey: "acme" }]);
-
   const data = await asA.query(api.resume.list, {});
   const v1 = data.versions[0];
-  expect(v1.doc!.experience[0].bullets[0]).toEqual({ text: "Rebuilt search, halving search time.", factIds: [f.r1, f.p1] });
   const shown = present(v1.doc!, data.settings, v1.layout);
   expect(shown.experience.map((e) => [e.roleKey, e.bullets.map((b) => b.text), (e.projects ?? []).map((p) => [p.name, p.bullets.map((b) => b.text)])])).toEqual([
-    ["acme", ["Rebuilt search, halving search time.", "Launched the portal."], [["Trail", ["Shipped to 300 hikers."]]]],
+    ["acme", ["Rebuilt search.", "Launched the portal."], [["Trail", ["Shipped to 300 hikers."]]]],
   ]);
   expect(shown.projects).toEqual([]);
   expect(toPlain(shown)).toContain("- Launched the portal.\nProject: Trail · github.com/octo/trail\n- Shipped to 300 hikers.");
 
-  // Unlinked, the project moves to Projects on the same version, and the pair no longer holds.
+  // Unlinked, the project moves to Projects on the same version.
   await asA.mutation(api.projects.link, { id: project, roleKey: null });
   const after = await asA.query(api.resume.list, {});
   const unlinked = present(after.versions[0].doc!, after.settings, after.versions[0].layout);
   expect(unlinked.experience[0].projects).toBeUndefined();
-  expect(unlinked.projects!.map((p) => [p.name, p.bullets.map((b) => b.text)])).toEqual([["Trail", ["Built map search.", "Shipped to 300 hikers."]]]);
-  expect(after.versions[0].doc!.experience[0].bullets[0].factIds).toEqual([f.r1]);
+  expect(unlinked.projects!.map((p) => [p.name, p.bullets.map((b) => b.text)])).toEqual([["Trail", ["Shipped to 300 hikers."]]]);
 });
 
 test("Disconnect unlinks the pair on both facts, keeps it separate, and resumes show both lines again without a rewrite", async () => {
-  const { asA, asB, project, f, run, get } = await setup();
+  const { t, asA, asB, a, project, f, run, get } = await setup();
   await asA.mutation(api.projects.link, { id: project, roleKey: "acme" });
   await run({ pairs: [] });
-  // A version written before they connected anything: the work told in the role and in the project.
-  await asA.mutation(api.resume.start, {});
-  await run({
-    resume: {
-      summary: "S",
-      experience: [{ roleKey: "acme", bullets: [{ text: "Rebuilt search.", factIds: [f.r1] }] }],
-      projects: [{ projectKey: "github:octo/trail", bullets: [{ text: "Built map search.", factIds: [f.p1] }] }],
-      skills: [],
-    },
-  });
+  // A version written from facts, before they connected anything: the work told in the role and in the project.
+  await t.run((ctx) =>
+    ctx.db.insert("resumes", {
+      workspaceId: a.w,
+      model: "m",
+      at: 1,
+      doc: {
+        summary: "S",
+        experience: [{ roleKey: "acme", employer: "Acme", title: "Head of CS", start: "2021-01", bullets: [{ text: "Rebuilt search.", factIds: [f.r1] }] }],
+        projects: [{ projectKey: "github:octo/trail", name: "Trail", roleKey: "acme", bullets: [{ text: "Built map search.", factIds: [f.p1] }] }],
+        skills: [],
+      },
+    }),
+  );
   const lines = async () => {
     const d = await asA.query(api.resume.list, {});
     const shown = present(d.versions[0].doc!, d.settings, d.versions[0].layout);

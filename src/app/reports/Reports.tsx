@@ -63,9 +63,9 @@ export function Reports() {
     return {
       overview: n ? `${usd(n.aiUsd)} spent · ${num(n.contactedOrApplied)} contacted or applied · ${count(n.replies, "reply", "replies")}` : " ",
       spending: n ? `${usd(n.aiUsd)}${period === "month" && budget > 0 ? ` of ${budgetUsd(budget)}` : ""} · ${count(n.apolloCredits, "Apollo credit")}` : " ",
-      search: n ? `${count(n.companiesFound, "company", "companies")} found · ${num(n.strongRoles)} new strong roles` : " ",
+      search: n ? `${count(n.companiesFound, "company", "companies")} found · ${num(n.strongRoles)} new strong work fits` : " ",
       outcomes: outcomes ? `${num(out)} contacted or applied · ${num(interviewed)} interviewed` : " ",
-      record: n ? `${count(n.factsApproved, "fact")} approved` : " ",
+      record: n ? (overview.facts ? `${count(n.factsApproved, "fact")} approved` : `${count(n.stories, "story", "stories")} written`) : " ",
       activity: activity ? `${num(done)} done · ${num(failed)} failed` : " ",
     };
   }, [overview, activity, outcomes, period]);

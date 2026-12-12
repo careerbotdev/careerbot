@@ -37,6 +37,37 @@ export function useReviewSummary(): ReviewSummary | undefined {
   return useQuery(api.review.summary);
 }
 
+type ReminderInputs = FunctionReturnType<typeof api.today.reminders>;
+
+// The same line arithmetic as useToday, without cards or previews. A pending resume and its stale lines share one
+// line; a pursuit with an offer and a due reminder also shares one line, but only reminders count beside Pursuits.
+export function navigationCounts(review: number, roles: number, resumes: string[], documents: (string | null)[], reminders: ReminderInputs, now: number) {
+  let due = 0;
+  let pursuits = 0;
+  for (const p of reminders.pursuits) {
+    const reminder = remindersOf(p, now, reminders.rules)[0];
+    if (reminder) due++;
+    if (reminder || p.status === "offer") pursuits++;
+  }
+  return {
+    today: (review > 0 ? 1 : 0) + pursuits + roles + resumes.length + documents.filter((slot) => !slot || !resumes.includes(slot)).length,
+    review,
+    pursuits: due,
+  };
+}
+
+// Independent count-only subscriptions keep a job progress update or a preview's source names out of navigation.
+export function useNavigationCounts() {
+  const review = useQuery(api.review.count);
+  const roles = useQuery(api.today.roleCount);
+  const resumes = useQuery(api.today.resumeSlots);
+  const documents = useQuery(api.factChanges.slots);
+  const reminders = useQuery(api.today.reminders);
+  const now = useNow();
+  if (review === undefined || roles === undefined || !resumes || !documents || !reminders) return undefined;
+  return navigationCounts(review, roles, resumes, documents, reminders, now);
+}
+
 // What needs them today, in Today's order: Review, then pursuits' reminders (and offers to answer), new strong roles,
 // resumes to update and documents resting on changed facts. Undefined while loading.
 export function useToday(): TodayData | undefined {

@@ -13,7 +13,7 @@ import { HERO, MENU, PAGES, SIGN_IN_LINK } from "./words";
 // The public pages' header (the Website v4 — Pages boards in Paper), sticky at the top of the page. At the top it has
 // no surface; once the page moves, a solid surface and a hairline fade in (instantly with reduced motion). Its height
 // never changes, so nothing reflows.
-// Large screens: the wordmark, then on the right the pages (Home, How it works, Open source, Questions; the one you're
+// Large screens: the wordmark, then on the right the pages (Home, How it works, Open source, Pricing, Questions; the one you're
 // on marked in steel-subtle), Sign in as an outlined pill and Get notified in amber, which takes you to the page's
 // waitlist form with the cursor in its field.
 // Phones and medium screens: the wordmark, Sign in and a Menu button. The menu drops a solid panel under the bar, over a

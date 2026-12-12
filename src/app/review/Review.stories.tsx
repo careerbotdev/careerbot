@@ -14,7 +14,7 @@ import { Review } from "./Review";
 // Restore brings it back, as the real mutations do. Resize the window for medium and the phone.
 
 const id = (s: string) => s as Id<"items">;
-// The story the fixture's facts came from: approving the last of its facts waiting gathers skills.
+// The story the fixture's role came from: approving the last of what it proposed gathers skills.
 const IRONBRIDGE = "n-ironbridge" as Id<"narratives">;
 const side = { kind: "quote" as const, text: "By the end of 2021 we were running forty lanes out of the Ohio Valley cross-dock, up from none that spring.", from: "Ironbridge story", at: Date.UTC(2026, 8, 8) };
 const goals = { kind: "quote" as const, text: "I want to help build the planning software I’ve spent years working around, for companies that sell it to food makers and shippers.", from: "Goals", at: Date.UTC(2026, 8, 20) };
@@ -66,28 +66,50 @@ const full: Groups = {
     preview: "Meridian Coldchain, Loadstar Systems, Kestrel Freight",
     declined: [{ key: "z0", title: "Tidewell Medical Supply", line: "Medical supply distributor", decision: "Not for me", reason: "I want to stay close to food", restore: { via: "rate", id: "z0" as Id<"companies"> } }],
     cards: [
-      { type: "company", key: "co1", id: "co1" as Id<"companies">, title: "Meridian Coldchain", line: "Cold-chain logistics software", context: "Found for Supply Chain Product", name: "Meridian Coldchain", about: null, website: "https://meridian.example.com", openRoles: 42, fit: { tone: "good", title: "Fits your goals", text: "Builds planning software for food makers and their carriers." }, misfit: false, rating: null, sources: [] },
-      { type: "company", key: "co2", id: "co2" as Id<"companies">, title: "Loadstar Systems", line: "Transportation management software", context: "Found for Supply Chain Product", name: "Loadstar Systems", about: null, website: "https://loadstar.example.com", openRoles: 18, fit: null, misfit: false, rating: null, sources: [] },
-      { type: "company", key: "co3", id: "co3" as Id<"companies">, title: "Kestrel Freight", line: "Digital freight brokerage · 600 people", context: "Found for Supply Chain Product", name: "Kestrel Freight", about: null, website: null, openRoles: null, fit: { tone: "caution", title: "Partly fits your goals", text: "Its product team builds for brokers, not planners; you said you’d rather not go back to booking freight." }, misfit: true, rating: null, sources: [] },
+      { type: "company", key: "co1", id: "co1" as Id<"companies">, title: "Meridian Coldchain", line: "Cold-chain logistics software", context: "Found for Supply Chain Product", name: "Meridian Coldchain", about: null, website: "https://meridian.example.com", openRoles: 42, jobsAt: Date.UTC(2026, 8, 8), jobsFailedAt: Date.UTC(2026, 8, 9), jobsPartial: true, matchingRoles: [{ title: "Product Manager, Planning", url: "https://meridian.example.com/jobs/1", direction: "Supply Chain Product" }], fit: { tone: "good", title: "Fits your goals", text: "Builds planning software for food makers and their carriers." }, misfit: false, rating: null, ratingReason: null, sources: [] },
+      { type: "company", key: "co2", id: "co2" as Id<"companies">, title: "Loadstar Systems", line: "Transportation management software", context: "Found for Supply Chain Product", name: "Loadstar Systems", about: null, website: "https://loadstar.example.com", openRoles: 0, jobsAt: Date.UTC(2026, 8, 8), jobsFailedAt: null, jobsPartial: false, matchingRoles: [], fit: null, misfit: false, rating: null, ratingReason: null, sources: [] },
+      { type: "company", key: "co3", id: "co3" as Id<"companies">, title: "Kestrel Freight", line: "Digital freight brokerage · 600 people", context: "Found for Supply Chain Product", name: "Kestrel Freight", about: null, website: null, openRoles: null, jobsAt: null, jobsFailedAt: null, jobsPartial: false, matchingRoles: null, fit: { tone: "caution", title: "Partly fits your goals", text: "Its product team builds for brokers, not planners; you said you’d rather not go back to booking freight." }, misfit: true, rating: null, ratingReason: null, sources: [] },
     ],
   },
   facts: {
-    label: "Facts",
+    label: "From your stories",
     unlocks: false,
     preview: "From your Ironbridge story",
-    declined: [{ key: "f0", title: "Ran every terminal in the Midwest", line: "Network Operations Manager, Ironbridge Logistics", decision: "Rejected", reason: "Overstates my part", restore: { via: "review", id: id("f0") } }],
+    declined: [{ key: "p0", title: "Pantry volunteer rota", line: "A shared spreadsheet for the Saturday shifts", decision: "Rejected", reason: "Not career work", restore: { via: "review", id: id("p0") } }],
     cards: [
-      { type: "fact", key: "f1", id: id("f1"), status: "proposed", title: "Opened the Ohio Valley cross-dock and planned its first 40 lanes in under a year.", line: "Network Operations Manager, Ironbridge Logistics", context: "Network Operations Manager, Ironbridge Logistics", text: "Opened the Ohio Valley cross-dock and planned its first 40 lanes in under a year.", orphan: null, sources: [side], scope: { narrativeId: IRONBRIDGE, projectKey: null } },
-      { type: "fact", key: "f2", id: id("f2"), status: "proposed", title: "Set the cross-dock’s appointment windows so inbound and outbound trucks never shared a door.", line: "Network Operations Manager, Ironbridge Logistics", context: "Network Operations Manager, Ironbridge Logistics", text: "Set the cross-dock’s appointment windows so inbound and outbound trucks never shared a door.", orphan: null, sources: [side], scope: { narrativeId: IRONBRIDGE, projectKey: null } },
-      { type: "fact", key: "f3", id: id("f3"), status: "approved", title: "Trained 30 dock leads on the new yard-check process.", line: "Network Operations Manager, Ironbridge Logistics", context: "No longer in your story", text: "Trained 30 dock leads on the new yard-check process.", orphan: { noLongerSaid: "The new version doesn’t mention training.", sourceDeleted: null }, sources: [side], scope: { narrativeId: IRONBRIDGE, projectKey: null } },
+      {
+        type: "role",
+        key: "ro1",
+        id: id("ro1"),
+        status: "proposed",
+        title: "Network Operations Manager, Ironbridge Logistics",
+        line: "2020-02 to 2023-04 · Columbus, OH",
+        context: "Ironbridge story",
+        employer: "Ironbridge Logistics",
+        roleTitle: "Network Operations Manager",
+        alternateTitles: [],
+        break: false,
+        start: "2020-02",
+        end: "2023-04",
+        location: "Columbus, OH",
+        sources: [side],
+        scope: { narrativeId: IRONBRIDGE, projectKey: null },
+      },
+      {
+        type: "project",
+        key: "pr1",
+        id: id("pr1"),
+        status: "proposed",
+        title: "Lane planner",
+        line: "A small tool that groups a week’s loads into lanes and flags empty backhauls",
+        context: "Ironbridge story",
+        summary: "A small tool that groups a week’s loads into lanes and flags empty backhauls",
+        stack: ["Python", "pandas"],
+        url: "https://github.com/wren-castellano/lane-planner",
+        sources: [{ kind: "quote", text: "I wrote a little lane planner on weekends so the dispatchers could see which trucks were coming home empty.", from: "Ironbridge story", at: Date.UTC(2026, 8, 8) }],
+        scope: { narrativeId: null, projectKey: "lane-planner" },
+      },
     ],
-  },
-  rewrites: {
-    label: "Rewrites",
-    unlocks: false,
-    preview: "On Brightwater Provisions",
-    declined: [],
-    cards: [{ type: "rewrite", key: "r1", id: id("r1"), status: "approved", title: "Took finished-goods inventory from 41 to 29 days of supply, freeing about $9M in working capital", line: "Senior Supply Planning Manager, Brightwater Provisions", context: "Senior Supply Planning Manager, Brightwater Provisions", now: "Lowered finished-goods inventory.", proposed: "Took finished-goods inventory from 41 to 29 days of supply, freeing about $9M in working capital", asked: "Add the days of supply", sources: [], scope: { narrativeId: null, projectKey: null } }],
   },
   questions: {
     label: "Questions",
@@ -114,12 +136,91 @@ const full: Groups = {
       },
     ],
   },
+  insights: {
+    label: "Insights",
+    unlocks: false,
+    preview: "Across Kettle & Crane Brewing",
+    declined: [],
+    cards: [
+      {
+        type: "insight",
+        key: "i1",
+        id: id("i1"),
+        status: "proposed",
+        title: "Builds the planning systems a growing operation runs on, then scales them",
+        line: "Across Kettle & Crane Brewing",
+        context: "Kettle & Crane Brewing",
+        text: "Builds the planning systems a growing operation runs on, then scales them",
+        sources: [{ kind: "quote", text: "I set up our first MRP in NetSuite, and when we opened the second brewhouse I extended it there, so we stopped placing emergency malt orders.", from: "Kettle & Crane story", at: Date.UTC(2026, 8, 12) }],
+        afterCombine: null,
+      },
+    ],
+  },
+};
+
+// Facts switched on (cb-81p switches them off): fact cards, rewrites and the same-work pairs, and an insight on facts
+// since combined. Only the stories showing those cards use it.
+const withFacts: Groups = {
+  ...full,
+  facts: {
+    label: "Facts",
+    unlocks: false,
+    preview: "From your Ironbridge story",
+    declined: [{ key: "f0", title: "Ran every terminal in the Midwest", line: "Network Operations Manager, Ironbridge Logistics", decision: "Rejected", reason: "Overstates my part", restore: { via: "review", id: id("f0") } }],
+    cards: [
+      { type: "fact", key: "f1", id: id("f1"), status: "proposed", title: "Opened the Ohio Valley cross-dock and planned its first 40 lanes in under a year.", line: "Network Operations Manager, Ironbridge Logistics", context: "Network Operations Manager, Ironbridge Logistics", text: "Opened the Ohio Valley cross-dock and planned its first 40 lanes in under a year.", orphan: null, sources: [side], scope: { narrativeId: IRONBRIDGE, projectKey: null } },
+      { type: "fact", key: "f3", id: id("f3"), status: "approved", title: "Trained 30 dock leads on the new yard-check process.", line: "Network Operations Manager, Ironbridge Logistics", context: "No longer in your story", text: "Trained 30 dock leads on the new yard-check process.", orphan: { noLongerSaid: "The new version doesn’t mention training.", sourceDeleted: null }, sources: [side], scope: { narrativeId: IRONBRIDGE, projectKey: null } },
+    ],
+  },
+  rewrites: {
+    label: "Rewrites",
+    unlocks: false,
+    preview: "On Brightwater Provisions",
+    declined: [],
+    cards: [{ type: "rewrite", key: "r1", id: id("r1"), status: "approved", title: "Took finished-goods inventory from 41 to 29 days of supply, freeing about $9M in working capital", line: "Senior Supply Planning Manager, Brightwater Provisions", context: "Senior Supply Planning Manager, Brightwater Provisions", now: "Lowered finished-goods inventory.", proposed: "Took finished-goods inventory from 41 to 29 days of supply, freeing about $9M in working capital", asked: "Add the days of supply", sources: [], scope: { narrativeId: null, projectKey: null } }],
+  },
+  insights: {
+    label: "Insights",
+    unlocks: false,
+    preview: "Across Kettle & Crane Brewing",
+    declined: [],
+    cards: [
+      {
+        type: "insight",
+        key: "i1",
+        id: id("i1"),
+        status: "approved",
+        title: "Builds the planning systems a growing operation runs on, then scales them",
+        line: "Facts it rests on were combined",
+        context: "Kettle & Crane Brewing",
+        text: "Builds the planning systems a growing operation runs on, then scales them",
+        sources: [{ kind: "fact", text: "Set up the brewery’s first MRP in NetSuite, then extended it to the second brewhouse, ending emergency malt orders.", from: "Fact · Kettle & Crane Brewing", approved: true }],
+        afterCombine: id("k1"),
+      },
+    ],
+  },
   sameWork: {
     label: "Same work",
     unlocks: false,
     preview: "Ironbridge Logistics",
     declined: [],
-    cards: [{ type: "duplicate", key: "d1:d2", id: id("d1"), other: id("d2"), title: "Cut empty miles 11%", line: "Same as “Matched backhauls between terminals”", context: "Network Operations Manager, Ironbridge Logistics", text: "Cut empty miles 11%", otherText: "Matched backhauls between terminals", sources: [side] }],
+    cards: [
+      {
+        type: "combine",
+        key: "combine:k1",
+        id: id("k1"),
+        title: "Set up the brewery’s first MRP in NetSuite, then extended it to the second brewhouse, ending emergency malt orders.",
+        line: "Combines 2 facts",
+        context: "Production Planning Lead, Kettle & Crane Brewing",
+        text: "Set up the brewery’s first MRP in NetSuite, then extended it to the second brewhouse, ending emergency malt orders.",
+        facts: [
+          { id: id("k1"), text: "Set up the brewery’s first MRP in NetSuite, tying brew schedules to malt, hop and can orders." },
+          { id: id("k2"), text: "Extended that MRP to the second brewhouse, which ended emergency malt orders." },
+        ],
+        sources: [],
+      },
+      { type: "duplicate", key: "d1:d2", id: id("d1"), other: id("d2"), title: "Cut empty miles 11%", line: "Same as “Matched backhauls between terminals”", context: "Network Operations Manager, Ironbridge Logistics", text: "Cut empty miles 11%", otherText: "Matched backhauls between terminals", sources: [side] },
+    ],
   },
 };
 
@@ -145,7 +246,8 @@ function createStore(initial: Groups) {
         const card = g.cards[at];
         taken.push({ kind, card, at });
         const reason = args.reason ?? args.note;
-        const declined: Declined[] = reason ? [{ key: card.key, title: card.title, line: card.line, decision: "Rejected", reason, restore: { via: "review", id: id(String(card.id)) } }] : [];
+        const rejected = args.status ? args.status === "rejected" : !!reason;
+        const declined: Declined[] = rejected ? [{ key: card.key, title: card.title, line: card.line, decision: "Rejected", reason: reason ?? null, restore: { via: "review", id: id(String(card.id)) } }] : [];
         return change(kind, { ...g, cards: g.cards.filter((_, i) => i !== at), declined: [...declined, ...g.declined] });
       }
     }
@@ -173,7 +275,18 @@ function createStore(initial: Groups) {
       params = { kind: next.kind === undefined ? params.kind : next.kind, item: next.item === undefined ? params.item : next.item };
       emit();
     },
-    decide: new Proxy({}, { get: () => decide }) as Decide,
+    decide: new Proxy({}, { get: (_, name) => name === "rateMany" ? async ({ changes }: Parameters<Decide["rateMany"]>[0]) => {
+      const before = changes.map(({ id }) => {
+        const c = groups.companies?.cards.find((c) => c.id === id) ?? taken.find((t) => t.card.id === id)?.card;
+        return { id, value: c?.type === "company" ? c.rating : null, reason: c?.type === "company" ? c.ratingReason ?? undefined : undefined };
+      });
+      for (const change of changes) await decide(change);
+      if (groups.companies && initial.companies) {
+        const order = new Map(initial.companies.cards.map((c, index) => [c.key, index]));
+        change("companies", { ...groups.companies, cards: [...groups.companies.cards].sort((a, b) => order.get(a.key)! - order.get(b.key)!) });
+      }
+      return before;
+    } : decide }) as Decide,
   };
 }
 
@@ -244,11 +357,29 @@ type Story = StoryObj<typeof meta>;
 export const Waiting: Story = { render: () => <Fixture groups={full} /> };
 export const Empty: Story = { render: () => <Fixture groups={{}} /> };
 
-// The keys, in one theme so there's one screen taking them. ← rejects at once (no why asked), S sends the card to the
-// back of the group, ↓ rejects with a note.
 const page = () => within(document.body);
 const card = (where: string) => page().findByRole("article", { name: new RegExp(`, ${where}$`) });
 
+// With facts on: facts that tell one story: Combine, Edit the combined wording, or Keep separate.
+export const CombineCard: Story = {
+  name: "Tells one story",
+  render: () => <Fixture groups={withFacts} />,
+  play: async () => {
+    await userEvent.click(await page().findByText("Same work", { selector: "[data-row] *" }));
+  },
+};
+
+// With facts on: an insight on facts since combined: Keep as is, or Reject.
+export const InsightAfterCombine: Story = {
+  name: "Insight after a combine",
+  render: () => <Fixture groups={withFacts} />,
+  play: async () => {
+    await userEvent.click(await page().findByText("Insights", { selector: "[data-row] *" }));
+  },
+};
+
+// The keys, in one theme so there's one screen taking them. ← rejects at once (no why asked), S sends the card to the
+// back of the group, ↓ rejects with a note.
 export const ArrowsCards: Story = {
   name: "Arrows, cards",
   globals: { theme: "light" },
@@ -295,13 +426,104 @@ export const ArrowsInEdit: Story = {
   globals: { theme: "light" },
   render: () => <Fixture groups={full} />,
   play: async () => {
-    await userEvent.click(await page().findByText("Facts", { selector: "[data-row] *" }));
-    await waitFor(async () => expect(await card("1 of 3")).toHaveFocus());
+    await userEvent.click(await page().findByText("Insights", { selector: "[data-row] *" }));
+    await waitFor(async () => expect(await card("1 of 1")).toHaveFocus());
     await userEvent.keyboard("e");
-    const field = await page().findByRole("textbox", { name: "The fact" });
+    const field = await page().findByRole("textbox", { name: "The insight" });
     await waitFor(() => expect(field).toHaveFocus());
     await userEvent.keyboard("{ArrowRight}{ArrowDown}{ArrowLeft}{ArrowUp}");
-    await expect(await card("1 of 3")).toBeVisible();
+    await expect(await card("1 of 1")).toBeVisible();
     await expect(field).toHaveFocus();
+  },
+};
+
+export const CompanyMaybeArrow: Story = {
+  name: "Companies, Up is Maybe",
+  globals: { theme: "light" },
+  render: () => <Fixture groups={full} />,
+  play: async () => {
+    await userEvent.click(await page().findByText("Companies to rate"));
+    await waitFor(async () => expect(await card("1 of 3")).toHaveFocus());
+    await userEvent.click(await page().findByRole("button", { name: "More for this company to rate" }));
+    await userEvent.keyboard("{ArrowUp}m");
+    await expect(await card("1 of 3")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    (await card("1 of 3")).focus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect(within(await card("1 of 2")).getByText("Loadstar Systems")).toBeVisible();
+    await userEvent.keyboard("u");
+    await expect(within(await card("1 of 3")).getByText("Meridian Coldchain")).toBeVisible();
+  },
+};
+
+const selectReviewCompanies = async (includeMisfits = false) => {
+  await userEvent.click(await page().findByText("Companies to rate"));
+  await userEvent.click(await page().findByRole("button", { name: "Select companies" }));
+  await userEvent.click(await page().findByRole("button", { name: "More for Companies to rate" }));
+  await userEvent.click(await page().findByText("Select all 3"));
+  if (!includeMisfits) await userEvent.click(await page().findByRole("checkbox", { name: "Select Kestrel Freight" }));
+};
+
+export const CompanySelection: Story = {
+  name: "Companies, selection",
+  globals: { theme: "light" },
+  render: () => <Fixture groups={full} />,
+  play: () => selectReviewCompanies(),
+};
+
+export const CompanySelectionPhone: Story = {
+  name: "Companies, selection on phone",
+  globals: { theme: "light", viewport: { value: "mobile2" } },
+  render: () => <Fixture groups={full} />,
+  play: () => selectReviewCompanies(),
+};
+
+export const CompanyBulkDecisionsUndo: Story = {
+  name: "Companies, all bulk decisions and Undo",
+  globals: { theme: "light" },
+  render: () => <Fixture groups={full} />,
+  play: async () => {
+    for (const label of ["Target", "Maybe", "Not for me"]) {
+      await selectReviewCompanies();
+      await userEvent.click(await page().findByRole("button", { name: new RegExp(`^${label}`) }));
+      await waitFor(() => expect(page().queryByText("Loadstar Systems", { selector: "[data-row] *" })).toBeNull());
+      await userEvent.keyboard("u");
+      await expect(await page().findByText("Loadstar Systems", { selector: "[data-row] *" })).toBeVisible();
+      await userEvent.click(await page().findByRole("button", { name: "Back to cards" }));
+    }
+  },
+};
+
+export const CompanyMisfitsSelected: Story = {
+  name: "Selected goals misfits keep positive decisions explicit",
+  globals: { theme: "light" },
+  render: () => <Fixture groups={full} />,
+  play: async () => {
+    await selectReviewCompanies(true);
+    const target = await page().findByRole("button", { name: /^Target/ });
+    await expect(target).toHaveAttribute("aria-disabled", "true");
+    await expect(page().getByRole("button", { name: /^Maybe/ })).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(target);
+    await userEvent.keyboard("am");
+    await expect(page().getByRole("checkbox", { name: "Select Kestrel Freight" })).toBeChecked();
+    await expect(page().getByRole("group", { name: "Selected rows" })).toHaveTextContent("3 selected");
+    await userEvent.click(page().getByRole("button", { name: /^Not for me/ }));
+    await waitFor(() => expect(page().queryByText("Companies to rate")).toBeNull());
+    await userEvent.keyboard("u");
+    await expect(await card("1 of 3")).toBeVisible();
+    await userEvent.keyboard("jj");
+    await expect(within(await card("3 of 3")).getByRole("button", { name: /^Keep anyway/ })).toBeVisible();
+  },
+};
+
+export const CompanyMisfitsSelectedPhone: Story = {
+  name: "Selected goals misfits on phone",
+  globals: { theme: "light", viewport: { value: "mobile2" } },
+  render: () => <Fixture groups={full} />,
+  play: async () => {
+    await selectReviewCompanies(true);
+    await expect(page().getByRole("button", { name: "Target" })).toHaveAttribute("aria-disabled", "true");
+    await expect(page().getByRole("button", { name: "Maybe" })).toHaveAttribute("aria-disabled", "true");
+    await expect(page().getByRole("button", { name: "Not for me" })).not.toHaveAttribute("aria-disabled", "true");
   },
 };

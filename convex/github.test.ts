@@ -4,7 +4,7 @@ import { api, internal } from "./_generated/api";
 import type { DataModel } from "./_generated/dataModel";
 import { STARTED_ELSEWHERE, TOO_LATE } from "./connections";
 import { keepInstall } from "./github";
-import { appJwt } from "./githubApp";
+import { appJwt, githubFetch } from "./githubApp";
 import schema from "./schema";
 import { open, seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
@@ -18,6 +18,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   delete process.env.MASTER_KEY_V1;
   delete process.env.CONVEX_SITE_URL;
   delete process.env.SITE_URL;
@@ -107,12 +108,75 @@ async function connect(
   expect(authorize.origin + authorize.pathname).toBe("https://github.com/login/oauth/authorize");
   expect(authorize.searchParams.get("client_id")).toBe("Iv1.abc");
   expect(authorize.searchParams.get("redirect_uri")).toBe("https://calm-fox.convex.site/github/authorized");
-  const done = await t.fetch(`/github/authorized?code=c0de&state=${authorize.searchParams.get("state")}`);
+  const done = await t.fetch(`/github/authorized?code=c0de&state=${authorize.searchParams.get("state")}`, { headers: { cookie } });
   const back = done.headers.get("location")!;
   const token = new URL(back).searchParams.get("connection");
   const refused = token && finisher ? await finisher.mutation(api.connections.finish, { token }) : undefined;
   return { back: back.replace(/&connection=[0-9a-f]+$/, ""), token, refused };
 }
+
+test("installation tokens are sent only to the GitHub API and never follow redirects", async () => {
+  const calls = fakeGithub([]);
+  for (const path of ["https://api.github.com.example.com/a", "http://api.github.com/a", "blob:https://api.github.com/a", "//other.example.com/a", "https://api.github.com:444/a", "https://x:@api.github.com/a", "/\\other.example.com/a"]) {
+    expect(() => githubFetch(path, { token: "private" }), path).toThrow();
+  }
+  expect(calls).toEqual([]);
+  await githubFetch("https://API.GITHUB.COM:443/user/installations", { token: "private" });
+  expect(calls).toEqual([{ url: "https://api.github.com/user/installations", method: "GET", auth: "Bearer private" }]);
+  expect(vi.mocked(fetch).mock.calls[0][1]?.redirect).toBe("error");
+});
+
+test("a self-hosted GitHub callback requires its original cookie and can exchange a code only once", async () => {
+  vi.stubEnv("CAREERBOT_MODE", "self-hosted");
+  const { t, asA } = await setup();
+  process.env.SITE_URL = "https://app.example.com/";
+  process.env.CONVEX_SITE_URL = "https://backend.example.com/";
+  const calls = fakeGithub([77]);
+  const link = new URL(await asA.mutation(api.github.connect, {}));
+  const state = link.searchParams.get("state")!;
+  const start = await t.fetch(link.pathname + link.search);
+  const cookie = start.headers.get("set-cookie")!.split(";")[0];
+  const install = `/github/setup?installation_id=77&state=${state}`;
+  const callback = `/github/authorized?code=good&state=${state}`;
+  const failed = "https://app.example.com/record/projects?github=failed";
+  for (const wrong of ["", "cb_github=other"]) {
+    expect((await t.fetch(install, { headers: { cookie: wrong } })).headers.get("location")).toBe(failed);
+  }
+  const authorize = new URL((await t.fetch(install, { headers: { cookie } })).headers.get("location")!);
+  expect(authorize.searchParams.get("redirect_uri")).toBe("https://backend.example.com/github/authorized");
+  expect((await t.fetch(`/github/setup?installation_id=99&state=${state}`, { headers: { cookie } })).headers.get("location")).toBe(failed);
+  for (const wrong of ["", "cb_github=other"]) {
+    expect((await t.fetch(callback, { headers: { cookie: wrong } })).headers.get("location")).toBe(failed);
+  }
+  expect(calls).toEqual([]);
+  const done = await t.fetch(callback, { headers: { cookie } });
+  expect(done.headers.get("location")).toMatch(/^https:\/\/app\.example\.com\/record\/projects\?github=connected&connection=/);
+  expect((await t.fetch(callback, { headers: { cookie } })).headers.get("location")).toBe(failed);
+  expect(calls.filter((c) => c.url.endsWith("/access_token"))).toHaveLength(1);
+});
+
+test("an expired setup or installation link cannot authorize, and cleanup leaves fresh links and installed accounts", async () => {
+  const { t, asA } = await setup();
+  const calls = fakeGithub([77]);
+  await connect(t, asA, 77);
+  const link = new URL(await asA.mutation(api.github.connect, {}));
+  const token = link.searchParams.get("state")!;
+  const cookie = (await t.fetch(link.pathname + link.search)).headers.get("set-cookie")!.split(";")[0];
+  await t.fetch("/github/setup?installation_id=77", { headers: { cookie } });
+  const manifest = new URL(await t.mutation(internal.githubApp.setupLink, {}));
+  await t.run(async (ctx) => {
+    for (const row of await ctx.db.query("githubLinks").collect()) await ctx.db.patch(row._id, { expiresAt: Date.now() });
+  });
+  calls.length = 0;
+  expect((await t.fetch(`/github/authorized?code=good&state=${token}`, { headers: { cookie } })).headers.get("location")).toContain("github=failed");
+  expect((await t.fetch(`/github/app/created?code=good&state=${manifest.searchParams.get("state")}`)).status).toBe(404);
+  expect(calls).toEqual([]);
+  const fresh = new URL(await asA.mutation(api.github.connect, {}));
+  await t.mutation(internal.connections.expireLinks, {});
+  expect((await t.run((ctx) => ctx.db.query("githubLinks").unique()))?.token).toBe(fresh.searchParams.get("state"));
+  expect((await t.fetch(fresh.pathname + fresh.search)).headers.get("location")).toContain("github.com/apps/");
+  expect((await asA.query(api.github.status, {})).connected?.account).toBe("octo");
+});
 
 test("the operator creates the app once through GitHub's manifest flow; its secrets are stored sealed", async () => {
   const { t, key } = await setup(false);
@@ -217,6 +281,8 @@ test("GitHub's webhook is trusted only when signed; an uninstall there disconnec
   };
   const send = async (signature: string) => (await t.fetch("/github/webhook", { method: "POST", body, headers: { "x-github-event": "installation", "x-hub-signature-256": signature } })).status;
   expect(await send(await sign("not-the-secret"))).toBe(401);
+  expect(await send("sha256=12")).toBe(401);
+  expect(await send("")).toBe(401);
   expect((await asA.query(api.github.status, {})).connected).not.toBeNull();
   expect(await send(await sign("hook-secret"))).toBe(204);
   expect((await asA.query(api.github.status, {})).connected).toBeNull();

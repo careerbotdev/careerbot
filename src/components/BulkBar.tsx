@@ -8,7 +8,7 @@ import { Tooltip } from "@/components/Tooltip";
 
 // `detail` and `note` are the action's explainer: what it does to the checked rows; what it costs and whether it can
 // be undone.
-export type BulkAction = { label: string; keys?: string; onSelect: () => void; primary?: boolean; detail?: ReactNode; note?: ReactNode };
+export type BulkAction = { label: string; keys?: string; onSelect: () => void; primary?: boolean; detail?: ReactNode; note?: ReactNode; reason?: string };
 
 // 28px to look at, 32px to hit.
 const action =
@@ -33,23 +33,24 @@ export function BulkBar({ count, actions, more, onDone }: { count: number; actio
       </span>
       <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-inverse-text/16" />
       {actions.map((a) => {
+        const reason = off ? "None selected" : a.reason;
         // Off stays focusable (aria-disabled), so its tooltip can say why.
         const button = (
           <button
             key={a.label}
             type="button"
-            onClick={off ? undefined : a.onSelect}
-            aria-disabled={off || undefined}
-            className={`${action} gap-2 px-2.5 ${a.primary ? "bg-primary text-ink" : "text-inverse-text"} ${off ? "opacity-50" : a.primary ? "hover:bg-primary-hover active:bg-primary-active" : "hover:bg-inverse-text/10 active:bg-inverse-text/16"}`}
+            onClick={reason ? undefined : a.onSelect}
+            aria-disabled={!!reason || undefined}
+            className={`${action} gap-2 px-2.5 ${a.primary ? "bg-primary text-ink" : "text-inverse-text"} ${reason ? "opacity-50" : a.primary ? "hover:bg-primary-hover active:bg-primary-active" : "hover:bg-inverse-text/10 active:bg-inverse-text/16"}`}
           >
             {a.label}
             {a.keys && <span className="flex @max-[28rem]:hidden"><Kbd on={a.primary ? "primary" : "inverse"}>{a.keys}</Kbd></span>}
           </button>
         );
-        return !off && a.detail === undefined && a.note === undefined ? (
+        return !reason && a.detail === undefined && a.note === undefined ? (
           button
         ) : (
-          <Tooltip key={a.label} content={a.label} keys={a.keys} detail={off ? "None selected" : a.detail} note={off ? undefined : a.note} side="top">
+          <Tooltip key={a.label} content={a.label} keys={a.keys} detail={reason ?? a.detail} note={reason ? undefined : a.note} side="top">
             {button}
           </Tooltip>
         );

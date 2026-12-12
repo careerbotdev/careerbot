@@ -47,7 +47,7 @@ export const SPECS: Spec[] = [
   { id: "openrouter-key", story: "screens-getting-started--key-and-budget", width: 1000, height: 640, crop: ITEM },
   { id: "today", story: "screens-today--lines", width: 820, height: 600 },
   { id: "review", story: "screens-review--waiting", width: 820, height: 440 },
-  { id: "review-fact", story: "screens-review--waiting", width: 1000, height: 420, crop: ITEM, act: openGroup("Facts") },
+  { id: "review-fact", story: "screens-review--waiting", width: 1000, height: 420, crop: ITEM, act: openGroup("From your stories") },
   { id: "story-talk", story: "screens-story--talk-stopped", width: 1000, height: 660, crop: ITEM },
   { id: "story-read", story: "screens-story--read-results", width: 1000, height: 520, crop: ITEM },
   { id: "goals", story: "screens-goals--produced", width: 1000, height: 720, crop: ITEM },

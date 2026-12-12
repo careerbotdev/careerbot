@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, internalQuery } from "./_generated/server";
-import { get, publicHost } from "./boards";
+import { boundedJson, boundedText, get, publicHost } from "./boards";
 import { normName, toDomain } from "./discovery";
 import { action } from "./functions";
 import { NOT_A_SITE, nameInPage, trustedName } from "./webDiscovery";
@@ -12,8 +12,8 @@ import { NOT_A_SITE, nameInPage, trustedName } from "./webDiscovery";
 // one keeps it):
 // - their own companies (the companies table, by name), first, and still there when Wikidata can't be reached;
 // - Wikidata (www.wikidata.org and query.wikidata.org): its entity search, kept to organisations with an official
-//   website (P856) and the marks of one (an industry, headquarters, stock exchange, legal form, revenue or staff count;
-//   not a person or a place with a population), in one small SPARQL query. Its data is CC0.
+//   website (P856) and the marks of one (an industry, headquarters, stock exchange, legal form, revenue, staff count, or
+//   an owner, for a brand site a company owns; not a person or a place with a population), in one small SPARQL query. Its data is CC0.
 // Only the typed text goes out, from the server, with CareerBot's own user agent (boards.get): no cookies, nothing about
 // the person or the workspace. Wikidata's answers are kept for a few minutes (in this server's memory), so typing back
 // and forth asks once.
@@ -63,11 +63,7 @@ export const forgetSuggestions = () => cache.clear();
 async function json(url: string, accept = "application/json"): Promise<unknown> {
   const res = await get(url, accept, SOURCE_MS);
   if (!res?.ok) return null;
-  try {
-    return await res.json();
-  } catch {
-    return null;
-  }
+  return boundedJson(res);
 }
 
 // Wikidata's organisations with an official website for a name; null when it can't be reached.
@@ -79,7 +75,7 @@ async function wikidata(q: string): Promise<Found[] | null> {
     if (!search) return null;
     const hits = (search.search ?? []).filter((h): h is { id: string; label: string } => typeof h.id === "string" && /^Q\d+$/.test(h.id) && typeof h.label === "string");
     if (!hits.length) return [];
-    const query = `SELECT ?item (SAMPLE(?s) AS ?site) WHERE { VALUES ?item { ${hits.map((h) => `wd:${h.id}`).join(" ")} } ?item wdt:P856 ?s . FILTER EXISTS { ?item (wdt:P452|wdt:P159|wdt:P414|wdt:P1454|wdt:P2139|wdt:P1128) ?x } FILTER NOT EXISTS { ?item wdt:P1082 ?p } FILTER NOT EXISTS { ?item wdt:P31 wd:Q5 } } GROUP BY ?item`;
+    const query = `SELECT ?item (SAMPLE(?s) AS ?site) WHERE { VALUES ?item { ${hits.map((h) => `wd:${h.id}`).join(" ")} } ?item wdt:P856 ?s . FILTER EXISTS { ?item (wdt:P452|wdt:P159|wdt:P414|wdt:P1454|wdt:P2139|wdt:P1128|wdt:P127) ?x } FILTER NOT EXISTS { ?item wdt:P1082 ?p } FILTER NOT EXISTS { ?item wdt:P31 wd:Q5 } } GROUP BY ?item`;
     const sites = (await json(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(query)}`, "application/sparql-results+json")) as {
       results?: { bindings?: { item?: { value?: string }; site?: { value?: string } }[] };
     } | null;
@@ -168,30 +164,7 @@ const PAGE_MS = 4000;
 export async function homepage(domain: string): Promise<string> {
   if (!publicHost(domain)) return "";
   const page = await get(`https://${domain}`, "text/html", PAGE_MS);
-  const reader = page?.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    while (bytes < PAGE_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      bytes += value.byteLength;
-    }
-  } catch {
-    return "";
-  } finally {
-    void reader.cancel().catch(() => {});
-  }
-  const all = new Uint8Array(Math.min(bytes, PAGE_BYTES));
-  let at = 0;
-  for (const c of chunks) {
-    const part = c.subarray(0, all.length - at);
-    all.set(part, at);
-    at += part.length;
-  }
-  return new TextDecoder().decode(all);
+  return boundedText(page, PAGE_BYTES);
 }
 
 // A typed website: its name from its own site (null when the site doesn't say it). Free.

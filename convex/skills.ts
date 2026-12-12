@@ -7,13 +7,16 @@ import { modelFor } from "./aiSettings";
 import { isSkill, type ItemOf, itemsOf, SKILL_KINDS, type SkillItem, type SkillKind, skillsOf, STATUSES } from "./itemShapes";
 import { chatJson, LONG_REPLY_TOKENS } from "./metering";
 import { replyOf, strictObject, string, strings } from "./replyJson";
-import { counted, sourceCheck } from "./recordContext";
+import { backgroundNarratives, CITE_STORIES, citedIn, counted, sourceCheck, STORY_QUOTES, withSources } from "./recordContext";
+import { factsOn } from "./factsSwitch";
 import { postingName, updatesOf } from "./resume";
-import { skillKey } from "./resumeDoc";
+import { skillKey, storyName } from "./resumeDoc";
 import { refuseCancelled } from "./cancel";
 import { titleCaseSkill } from "./skillNames";
 import { SKILL_NAMES } from "./writingGuides";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
+import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
+import { syncSoon } from "./driveSoon";
 
 // Skills, tools and certifications as reviewed items. "Gather skills" reads the approved record (roles' skills and tools,
 // projects' stacks, approved facts) and proposes each one once, named the way resumes and postings name it, grouped,
@@ -39,7 +42,28 @@ Items they already have:
 
 Every item has its "kind". Reply with JSON only: {"items": [{"id": "...", "kind": "...", "name": "...", "group": "...", "from": {"roles": [], "projects": [], "facts": []}, "lowValue": "...", "issuer": "...", "earned": "...", "sameAs": "...", "sameWhy": "..."}]}.`;
 
-type OutItem = { id?: unknown; kind?: unknown; name?: unknown; group?: unknown; from?: { roles?: unknown; projects?: unknown; facts?: unknown }; lowValue?: unknown; issuer?: unknown; earned?: unknown; sameAs?: unknown; sameWhy?: unknown };
+// With facts off (factsSwitch), the stories stand where the facts were: a skill found there cites their words, and a
+// certification (which a role doesn't list) is found there.
+const SYSTEM_STORIES = `You gather the skills, tools and certifications someone's approved career record and their own stories show, for their resume.
+
+Read their approved roles (the skills and tools each one lists), their approved projects (each one's stack) and their stories (what they did, in their own words). List each skill, tool or certification they show, once:
+- "kind": "skill" (an ability or practice, such as Customer Onboarding, Contract Negotiation or Data Modeling), "tool" (a named product, platform, language, framework or service, such as Salesforce, Python or Figma) or "certification" (a credential someone holds, such as PMP).
+- "name": the way resumes and job postings usually write it (Salesforce, not SFDC or salesforce crm; JavaScript; Google Analytics). Variants, abbreviations and spellings of one thing are one item. ${SKILL_NAMES}
+- "group": a short, plain group it belongs to (CRM, Analytics, Languages, Cloud, Design, Customer success, and so on), shared across items so the list reads in a few groups.
+- "from": where the record shows it: "roles" (role keys), "projects" (project keys).
+- "quotes": where their stories show it. ${CITE_STORIES} A certification always cites the words that name it. Only what the record or the stories show; never add something they don't.
+- "lowValue": when it's too vague or generic to stand out on a resume (Dashboards, APIs, Communication, Microsoft Office), a short reason; otherwise leave it out.
+- For a certification, "issuer" (who issued it) and "earned" (the month, YYYY-MM) when the stories say them; otherwise leave them out.
+
+Items they already have:
+- Approved ones are settled. When the record shows one again, give its "id" (with the "from" and "quotes" you found) and keep its name.
+- Ones awaiting their review: give its "id" when you list it again; you may improve its name, group and kind. When one combines two or more things ("Radio advertising and media buying"), split it: give its "id" with the name of one part (Radio Advertising), and list each other part as a new item without an id (Media Buying), with the same "from" and "quotes".
+- Rejected ones: never list them again, in any spelling or wording. Learn from the reasons they gave.
+- When two items are the same thing in different words (existing or new), list the one to merge away with "sameAs": the id, or the name, of the one it's the same as, and "sameWhy": one plain sentence on why they're the same. Never for a pair they said is different.
+
+Every item has its "kind". Reply with JSON only: {"items": [{"id": "...", "kind": "...", "name": "...", "group": "...", "from": {"roles": [], "projects": []}, "quotes": [{"story": "...", "quote": "..."}], "lowValue": "...", "issuer": "...", "earned": "...", "sameAs": "...", "sameWhy": "..."}]}.`;
+
+type OutItem = { id?: unknown; kind?: unknown; name?: unknown; group?: unknown; from?: { roles?: unknown; projects?: unknown; facts?: unknown }; quotes?: unknown; lowValue?: unknown; issuer?: unknown; earned?: unknown; sameAs?: unknown; sameWhy?: unknown };
 type From = SkillItem["data"]["from"];
 
 const str = (x: unknown) => (typeof x === "string" ? x.trim() : "");
@@ -58,6 +82,19 @@ export const SKILLS_SCHEMA = replyOf("skills", "items", {
   sameAs: string,
   sameWhy: string,
 });
+export const SKILLS_STORIES_SCHEMA = replyOf("skills", "items", {
+  id: string,
+  kind: string,
+  name: string,
+  group: string,
+  from: strictObject({ roles: strings, projects: strings }),
+  quotes: STORY_QUOTES,
+  lowValue: string,
+  issuer: string,
+  earned: string,
+  sameAs: string,
+  sameWhy: string,
+});
 const union = (a: From, b: From): From => ({
   roles: [...new Set([...a.roles, ...b.roles])],
   projects: [...new Set([...a.projects, ...b.projects])],
@@ -70,15 +107,14 @@ async function allSkills(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
   return (await Promise.all((["approved", "proposed", "rejected"] as const).map((status) => skillsOf(ctx, workspaceId, status)))).flat();
 }
 
-async function running(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
-  const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
-  return jobs.find((j) => j.kind === "skills" && (j.status === "queued" || j.status === "running")) ?? null;
-}
-
-// One at a time: a run already waiting or going will see the record as it is. `review`: started on its own when they
-// finish reviewing a story or a project (insights.afterReview), so what the record shows is gathered without asking.
+// A queued or paused gather reads the latest record when it starts. A running one may have missed a review:
+// like insights, gather once more at the end, but never for a repeated click.
 export async function queueGather(ctx: MutationCtx, workspaceId: Id<"workspaces">, why: "request" | "review") {
-  if (await running(ctx, workspaceId)) return null;
+  const active = await pendingJobsOfKind(ctx, workspaceId, "skills").first();
+  if (active) {
+    if (why === "review" && active.status === "running" && !active.args.again) await ctx.db.patch(active._id, { args: { ...active.args, again: true } });
+    return active.status === "paused" ? active._id : null;
+  }
   const jobId = await ctx.db.insert("jobs", { workspaceId, kind: "skills", args: why === "review" ? { why } : {}, status: "queued", origin: why === "request" ? "you" : "automatic" });
   await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
   return jobId;
@@ -93,23 +129,27 @@ export const start = mutation({
 });
 
 // What gathering reads: the approved record that counts (roles with their skills and tools, projects with their stack,
-// facts), and their skills, tools and certifications so far: approved (settled), awaiting review (may be refined) and
-// rejected with reasons (never again).
+// facts, or with facts off their stories), and their skills, tools and certifications so far: approved (settled),
+// awaiting review (may be refined) and rejected with reasons (never again).
 export const inputs = internalQuery({
   args: { workspaceId: v.id("workspaces") },
   handler: async (ctx, { workspaceId }) => {
+    const on = factsOn();
     const stands = await sourceCheck(ctx, workspaceId);
     const roles = (await counted(ctx, workspaceId, "role", stands))
       .filter((r) => r.roleKey && !r.data.break)
       .map((r) => ({ roleKey: r.roleKey!, title: r.data.title, employer: r.data.employer, skills: r.data.skills ?? [], tools: r.data.tools ?? [] }));
     const projects = (await counted(ctx, workspaceId, "project", stands)).map((p) => ({ projectKey: p.projectKey!, name: p.data.name, stack: p.data.stack ?? [], languages: p.data.languages ?? [] }));
-    const facts = (await counted(ctx, workspaceId, "fact", stands)).map((f) => ({ id: f._id, roleKey: f.roleKey, projectKey: f.projectKey, text: f.data.text }));
+    const facts = (on ? await counted(ctx, workspaceId, "fact", stands) : []).map((f) => ({ id: f._id, roleKey: f.roleKey, projectKey: f.projectKey, text: f.data.text }));
+    const stories = on ? [] : await backgroundNarratives(ctx, workspaceId);
     const items = await allSkills(ctx, workspaceId);
     const brief = (i: SkillItem) => ({ id: i._id, kind: i.kind, name: i.data.name, group: i.data.group });
     return {
+      on,
       roles,
       projects,
       facts,
+      stories,
       approved: items.filter((i) => i.status === "approved").map(brief),
       proposed: items.filter((i) => i.status === "proposed").map(brief),
       rejected: items.filter((i) => i.status === "rejected").map((i) => ({ kind: i.kind, name: i.data.name, because: i.data.rejectedBecause ?? null })),
@@ -122,9 +162,10 @@ export const inputs = internalQuery({
 // gains where it was found; one awaiting review also takes the new name (unless they edited it), group, kind and flag,
 // so a combined one split in two keeps its id under one part's name and the other part comes as a new item. A skill's
 // name the model wrote is put in Title Case (skillNames). Anything rejected, by id or in any spelling of its name, is
-// skipped. Sources are kept only where they're an approved role, project or fact that counts, and an item the record
-// doesn't show anywhere is dropped. Then merges: an item awaiting review is flagged as the same as another (an approved
-// one never is), unless they kept the two apart. A run saves once.
+// skipped. Sources are kept only where they're an approved role, project or fact that counts, or with facts off words
+// of their stories (the item's own `sources`), and an item the record doesn't show anywhere is dropped. Then merges: an
+// item awaiting review is flagged as the same as another (an approved one never is), unless they kept the two apart. A
+// run saves once.
 export const save = internalMutation({
   args: { workspaceId: v.id("workspaces"), jobId: v.id("jobs"), out: v.any() },
   handler: async (ctx, { workspaceId, jobId, out }) => {
@@ -138,7 +179,9 @@ export const save = internalMutation({
     const projects = new Set(approvedProjects.flatMap((p) => p.projectKey ?? []));
     // Names the record itself lists as tools: a role's tools, a project's stack and languages.
     const listedTools = new Set([...approvedRoles.flatMap((r) => r.data.tools ?? []), ...approvedProjects.flatMap((p) => [...(p.data.stack ?? []), ...(p.data.languages ?? [])])].map(skillKey));
-    const facts = new Set((await counted(ctx, workspaceId, "fact", stands)).map((f) => String(f._id)));
+    const on = factsOn();
+    const facts = new Set((on ? await counted(ctx, workspaceId, "fact", stands) : []).map((f) => String(f._id)));
+    const stories = on ? [] : await backgroundNarratives(ctx, workspaceId);
     const items = await allSkills(ctx, workspaceId);
     const byId = new Map(items.map((i) => [String(i._id), i]));
     const rejected = new Set(items.filter((i) => i.status === "rejected").map((i) => skillKey(i.data.name)));
@@ -156,11 +199,12 @@ export const save = internalMutation({
         projects: strs(raw.from?.projects).filter((k) => projects.has(k)),
         facts: strs(raw.from?.facts).filter((id) => facts.has(id)),
       };
+      const sources = on ? [] : citedIn(stories, raw.quotes);
       if (!given || rejected.has(skillKey(given))) continue;
       const named = byId.get(str(raw.id));
       if (named?.status === "rejected") continue;
       const target = named ?? byName.get(skillKey(given));
-      if (!target && !from.roles.length && !from.projects.length && !from.facts.length) continue;
+      if (!target && !from.roles.length && !from.projects.length && !from.facts.length && !sources.length) continue;
       // A reply that leaves the kind out takes how the record lists it (a role's tools, a project's stack), else the
       // item's own.
       const kind: SkillKind = SKILL_KINDS.includes(said as SkillKind) ? (said as SkillKind) : listedTools.has(skillKey(given)) ? "tool" : (target?.kind ?? "skill");
@@ -173,21 +217,23 @@ export const save = internalMutation({
       const cert = kind === "certification" ? { ...(str(raw.issuer) ? { issuer: str(raw.issuer) } : {}), ...(MONTH.test(str(raw.earned)) ? { earned: str(raw.earned) } : {}) } : {};
       if (target?.status === "approved") {
         const next = union(target.data.from, from);
-        if (JSON.stringify(next) !== JSON.stringify(target.data.from)) {
-          await ctx.db.patch(target._id, { data: { ...target.data, from: next } });
+        const cited = withSources(target.sources, sources);
+        if (JSON.stringify(next) !== JSON.stringify(target.data.from) || JSON.stringify(cited) !== JSON.stringify(target.sources)) {
+          await ctx.db.patch(target._id, { data: { ...target.data, from: next }, sources: cited });
           updated++;
         }
         saved.push({ raw, id: target._id });
       } else if (target) {
         const data = { ...target.data, name, from: union(target.data.from, from), group: group ?? target.data.group, lowValue, ...cert };
-        await ctx.db.replace(target._id, { ...target, kind, data });
-        byName.set(skillKey(name), { ...target, kind, data } as SkillItem);
+        const cited = withSources(target.sources, sources);
+        await ctx.db.replace(target._id, { ...target, kind, data, sources: cited });
+        byName.set(skillKey(name), { ...target, kind, data, sources: cited } as SkillItem);
         updated++;
         saved.push({ raw, id: target._id });
       } else {
         const data = { name, from, ...(group ? { group } : {}), ...(lowValue ? { lowValue } : {}), ...cert };
-        const id = await ctx.db.insert("items", { workspaceId, kind, status: "proposed", data, sources: [], runId: jobId, at });
-        byName.set(skillKey(name), { _id: id, _creationTime: at, workspaceId, kind, status: "proposed", data, sources: [], at } as SkillItem);
+        const id = await ctx.db.insert("items", { workspaceId, kind, status: "proposed", data, sources, runId: jobId, at });
+        byName.set(skillKey(name), { _id: id, _creationTime: at, workspaceId, kind, status: "proposed", data, sources, at } as SkillItem);
         added++;
         saved.push({ raw, id });
       }
@@ -212,7 +258,7 @@ export const save = internalMutation({
 
 export async function runSkills(ctx: ActionCtx, job: Doc<"jobs">) {
   const input = await ctx.runQuery(internal.skills.inputs, { workspaceId: job.workspaceId });
-  const shows = input.roles.some((r) => r.skills.length || r.tools.length) || input.projects.length || input.facts.length;
+  const shows = input.roles.some((r) => r.skills.length || r.tools.length) || input.projects.length || input.facts.length || input.stories.length;
   if (!shows) return { added: 0, updated: 0 };
   const choice = await modelFor(ctx, job.workspaceId, "skills");
   const reply = await chatJson<{ items?: unknown }>(ctx, {
@@ -220,13 +266,13 @@ export async function runSkills(ctx: ActionCtx, job: Doc<"jobs">) {
     purpose: "skills",
     model: choice.model,
     reasoning: choice.reasoning,
-    schema: SKILLS_SCHEMA,
+    schema: input.on ? SKILLS_SCHEMA : SKILLS_STORIES_SCHEMA,
     maxTokens: LONG_REPLY_TOKENS,
     messages: [
-      { role: "system", content: SYSTEM },
+      { role: "system", content: input.on ? SYSTEM : SYSTEM_STORIES },
       {
         role: "user",
-        content: `Their approved record (where skills show):\n${JSON.stringify({ roles: input.roles, projects: input.projects, facts: input.facts })}\n\nApproved skills, tools and certifications (settled):\n${JSON.stringify(input.approved)}\n\nAwaiting their review:\n${JSON.stringify(input.proposed)}\n\nRejected, and why (never again, in any spelling):\n${JSON.stringify(input.rejected)}\n\nPairs they said are different (never merge):\n${JSON.stringify(input.keptApart)}`,
+        content: `Their approved record (where skills show):\n${JSON.stringify(input.on ? { roles: input.roles, projects: input.projects, facts: input.facts } : { roles: input.roles, projects: input.projects })}${input.on ? "" : `\n\nTheir stories (where skills show too; cite their words):\n${JSON.stringify(input.stories)}`}\n\nApproved skills, tools and certifications (settled):\n${JSON.stringify(input.approved)}\n\nAwaiting their review:\n${JSON.stringify(input.proposed)}\n\nRejected, and why (never again, in any spelling):\n${JSON.stringify(input.rejected)}\n\nPairs they said are different (never merge):\n${JSON.stringify(input.keptApart)}`,
       },
     ],
   });
@@ -257,10 +303,10 @@ async function currentResumes(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
 }
 
 // Their skills, tools and certifications, oldest first so reviewing never moves one. Each with where the record shows
-// it (`sources`: roles and projects with their dates and how many of its facts are there; `facts`: those facts), whether
-// it counts and, when it doesn't, the rejected roles and projects it waits on (`blockedBy`); how many resumes show it
-// now; the one a flagged item looks like and why; the ones merged into it (Undo merge) and the ones they kept apart from
-// it, with why (Reopen the pair).
+// it (`sources`: roles and projects with their dates and how many of its facts are there; `facts`: those facts, none
+// while facts are off; `quotes`: the words of their stories it was found in), whether it counts and, when it doesn't,
+// the rejected roles and projects it waits on (`blockedBy`); how many resumes show it now; the one a flagged item looks
+// like and why; the ones merged into it (Undo merge) and the ones they kept apart from it, with why (Reopen the pair).
 export const list = query({
   args: {},
   handler: async (ctx) => {
@@ -274,13 +320,14 @@ export const list = query({
       for (const r of await itemsOf(ctx, workspaceId, "role", status)) if (!roles.has(r.roleKey)) roles.set(r.roleKey, r);
       for (const p of await itemsOf(ctx, workspaceId, "project", status)) if (!projects.has(p.projectKey)) projects.set(p.projectKey, p);
     }
-    const facts = new Map((await ctx.db.query("items").withIndex("by_workspace_kind_status", (q) => q.eq("workspaceId", workspaceId).eq("kind", "fact")).collect()).map((f) => [String(f._id), f]));
+    const facts = new Map((factsOn() ? await ctx.db.query("items").withIndex("by_workspace_kind_status", (q) => q.eq("workspaceId", workspaceId).eq("kind", "fact")).collect() : []).map((f) => [String(f._id), f]));
+    const narratives = new Map((await ctx.db.query("narratives").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect()).map((n) => [String(n._id), n]));
     const byId = new Map(items.map((i) => [String(i._id), i]));
     const merged = (await skillsOf(ctx, workspaceId, "superseded")).filter((g) => g.data.mergedInto && g.data.undoMerge);
     const { current, shows } = await currentResumes(ctx, workspaceId);
     const onResumes = new Map<string, number>();
     for (const r of current) for (const key of new Set(r.doc?.skills.flatMap((g) => g.keys ?? []) ?? [])) if (shows(r, key)) onResumes.set(key, (onResumes.get(key) ?? 0) + 1);
-    const job = (await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100)).find((j) => j.kind === "skills");
+    const job = await jobsOfKind(ctx, workspaceId, "skills").first();
     return {
       last: job ? { status: job.status, error: job.error ?? null, added: (job.result?.added as number | undefined) ?? null } : null,
       items: items.map((i) => {
@@ -309,13 +356,23 @@ export const list = query({
           rejectedBecause: i.data.rejectedBecause ?? null,
           edited: !!i.data.edited,
           counts,
-          blockedBy: counts ? [] : sources.filter((s) => !s.approved).map((s) => s.title),
+          // What it waits on: the role or project not approved, or the story they rejected.
+          blockedBy: counts
+            ? []
+            : [
+                ...sources.filter((s) => !s.approved).map((s) => s.title),
+                ...i.sources.flatMap((s) => narratives.get(String(s.narrativeId)) ?? []).filter((n) => n.rejectedAt !== undefined).map((n) => storyName(n)),
+              ],
           sameAs: other && other.status !== "rejected" ? { id: other._id, name: other.data.name, why: i.data.sameWhy ?? null } : null,
           sources,
           facts: found.map((f) => {
             const p = f.projectKey ? projects.get(f.projectKey) : undefined;
             const r = f.roleKey ? roles.get(f.roleKey) : undefined;
             return { id: f._id, text: f.kind === "fact" ? f.data.text : "", source: p ? p.data.name : r ? [r.data.title, r.data.employer].filter(Boolean).join(" · ") : "" };
+          }),
+          quotes: i.sources.flatMap((s) => {
+            const n = narratives.get(String(s.narrativeId));
+            return n ? s.quotes.map((text) => ({ text, from: storyName(n, s.version) })) : [];
           }),
           resumes: onResumes.get(String(i._id)) ?? 0,
           merged: merged.filter((g) => g.data.mergedInto === i._id).map((g) => ({ id: g._id, name: g.data.name })),
@@ -403,6 +460,7 @@ export const edit = mutation({
         edited: true,
       },
     });
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -418,6 +476,7 @@ export const classify = mutation({
       const data = { ...item.data, ...(group !== undefined ? { group: group.trim() || undefined } : {}), ...(next !== "certification" ? { issuer: undefined, earned: undefined } : {}) };
       await ctx.db.replace(id, { ...item, kind: next, data });
     }
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -443,6 +502,7 @@ export const merge = mutation({
     await ctx.db.patch(kept._id, { status: "approved", data: { ...kept.data, sameAs: undefined, from: union(kept.data.from, gone.data.from), keptApart: keptApart.length ? keptApart : undefined } });
     await ctx.db.patch(gone._id, { status: "superseded", data: { ...gone.data, sameAs: undefined, mergedInto: kept._id, undoMerge } });
     await rebind(ctx, workspaceId, gone._id, kept._id);
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -459,6 +519,7 @@ export const unmerge = mutation({
     const u = gone.data.undoMerge;
     await ctx.db.patch(kept._id, { status: u.keptStatus, data: { ...kept.data, from: u.keptFrom, keptApart: u.keptApart, sameAs: u.flagged === "kept" ? gone._id : kept.data.sameAs } });
     await ctx.db.patch(gone._id, { status: u.status, data: { ...gone.data, mergedInto: undefined, undoMerge: undefined, sameAs: u.flagged === "removed" ? kept._id : undefined } });
+    await syncSoon(ctx, workspaceId);
   },
 });
 

@@ -3,6 +3,7 @@ title: Record
 description: What's true about your career, which every resume is written from. Your stories, roles, projects, skills, tools, certifications, breaks and insights.
 sources:
   - src/app/record
+  - src/app/localDrafts.ts
   - src/app/tours/record.ts
   - src/components/Sidebar.tsx
   - src/components/Talk.tsx
@@ -11,47 +12,55 @@ screen: record
 
 <ScreenFacts screen="record" />
 
-The Record is the ground truth of your career. You tell your stories in your own words; CareerBot reads them into roles and facts; you approve what's right. Only what you approve goes on resumes.
+The Record is the ground truth of your career. You tell your stories in your own words, and they are the record: every resume, letter and answer is written from them and quotes the words it rests on. CareerBot reads them for the roles they cover; you approve what's right. Only your stories and what you approve go on resumes.
 
-Record has eight pages, under **Record** in the sidebar: **Story**, **Roles**, **Projects**, **Skills**, **Tools**, **Certifications**, **Breaks** and **Insights**. They share one layout: tabs that split the list by kind or status, the list, and the open item beside it. A rejected tab (**Removed** on Breaks) keeps what you turned down, with why, so you can restore it. On a phone the list shows alone and an item opens full screen.
+Record has nine pages, under **Record** in the sidebar: **Story**, **Roles**, **Projects**, **Education**, **Skills**, **Tools**, **Certifications**, **Breaks** and **Insights**. They share one layout: tabs that split the list by kind or status, the list, and the open item beside it. A rejected tab (**Removed** on Breaks and Education) keeps what you turned down, with why, so you can restore it. On a phone the list shows alone and an item opens full screen.
 
 ## Story
 
-Your stories and quick notes. The tabs are **All**, **Stories** and **Notes**.
+Your stories and quick notes. The tabs are **All**, **Stories** and **Notes**. In **All**, a note about a job (linked to its role) sits under that job's story; **Notes** lists every note. Each note CareerBot makes is titled by what it holds.
 
 <Steps>
 <Step title="Start one">**New story** (<Kbd>N</Kbd>) opens a story to write in. **Quick note** (<Kbd>⇧N</Kbd>) is for something smaller: one more thing about a role, a project or a result.</Step>
-<Step title="Write or talk">Write in place; it saves when you stop. **Talk** (<Kbd>⇧T</Kbd>) types as you speak, with your browser's own speech recognition; nothing is recorded. Where the browser can't listen, the screen points to your device's dictation.</Step>
-<Step title="Read it">**Read** reads the story for roles, facts and context, at the cost shown. What it proposes waits in <Screen id="review" /> and on the **Proposals** tab. After you change a story, it reads only what changed. **Read again…** asks what it missed first.</Step>
+<Step title="Write or talk">Write in place. Leave the text or press <Kbd>⌘S</Kbd> or <Kbd>Ctrl+S</Kbd> to save. **Talk** (<Kbd>⇧T</Kbd>) types as you speak, with your browser's own speech recognition, and saves when you stop; nothing is recorded. Where the browser can't listen, the screen points to your device's dictation.</Step>
+<Step title="Read it">**Read** reads the story for the roles it covers and context around them, at the cost shown. What it proposes waits in <Screen id="review" /> and on the **Proposals** tab. After you change a story, it reads only what changed. **Read again…** asks what it missed first. To correct something, change the story: its new version is what everything reads from, and resume lines quoting the earlier version are marked for an update.</Step>
 </Steps>
 
 <Shot id="story-talk" alt="A story about Brightwater Provisions with Read and its cost at the top and Talk at the right; after talking, the screen says Stopped. 57 words added to your story. Saved." />
 
-Each save keeps a version. **Versions** (<Kbd>⇧V</Kbd>) opens every saved version, to compare two or **Restore** one. The story's ⋯ menu also has **Link to a role**, **Reject** (what came from it is left out of your record, at once, and **Undo** takes it back; **Reject with a note** asks why first) and **Delete** (asks first; the facts it gave stay, each marked for you to **Keep it** or **Reject it**). Your goals story lives in [Goals](/docs/using/goals), not here.
+While you're signed in, this browser keeps your unsaved title and text for each story or quick note. If a save is interrupted, reopen it in the same browser to pick up your draft. If a newer version was saved, check **Versions**, then choose **Save as new version** to keep your draft or **Discard draft** to use the saved text. Signing out or switching workspaces clears unsaved drafts on this device.
+
+Each save keeps a version. **Versions** (<Kbd>⇧V</Kbd>) opens every saved version, to compare two or **Restore** one. The story's ⋯ menu also has **Link to a role**, **Reject** (what came from it is left out of your record, at once, and **Undo** takes it back; **Reject with a note** asks why first) and **Delete** (asks first, and what goes with it). Your goals story lives in [Goals](/docs/using/goals), not here.
+
+Something new about a job of yours (what you approve **For your record** in What you know, or your answer to a question about a role) is added to the end of that job's story, in your words, under **Changes to your story**. **Update story** saves it as a new version; **Leave it as it is** keeps the story unchanged. Nothing changes until you choose. With no story for that job, it's kept as a note linked to the role. What you tell Ask stays a note of its own, since it can be about any job. A note taken into a story leaves the list and stops counting on its own; lines quoting it are marked for an update from the story.
 
 Telling a job well takes time: 20 minutes or more is normal. See [How to tell your story](/docs/best-practices/your-story).
 
 ## Roles
 
-The **Timeline** of your roles, with career breaks as gaps and linked projects inside their role. A role shows its **Facts**, **Context**, **Sources** and **History**.
+The **Timeline** of your roles, with career breaks as gaps and linked projects inside their role. A role shows its **Overview**, **Context**, **Sources** (the stories it was read from) and **History**.
 
-- On each fact: **Approve**, **Edit** (approved in your words), **Reject**, **Undo approval**, and **Add context or rewrite** to ask for a rewrite with your note. **Reject** takes effect at once, and **Undo** takes it back; **Reject with a note** in the fact's ⋯ menu asks why first. A fact opens in a third pane (a drawer on medium screens, a sheet on a phone) with its sources and history. When a rewrite waits there, **Keep current** keeps your wording at once; **Keep current with a note** in its ⋯ asks why first.
-- **Add a fact** (<Kbd>F</Kbd>) and **Add context** (<Kbd>X</Kbd>): something true about the role that its facts don't say; rewrites of its facts use it.
-- **Same work** and **Looks like the same fact** pairs show in place, with **Connect** / **Keep separate** and **Merge** / **Keep both**.
 - A **Disagreement** between a story and your record asks you to choose: **Record is right** (<Kbd>1</Kbd>), **Story is right** (<Kbd>2</Kbd>) or **Neither** (<Kbd>3</Kbd>). Two jobs at different employers whose dates overlap ask **Both are right**, **Fix end date** or **Fix start date**.
 - A role whose official title your story didn't give goes on resumes under what you call it, and says so until you **Edit** it to give the official title.
-- **On resumes** (on the role's **Facts** tab, or ⋯ > **On resumes**): **Own entry**, **Fold into a role** (the role before or after it widens its dates to cover it) or **Leave out**. A folded role can **Leave its lines out of resumes**, so only its title and dates show inside the role it folds into. Every resume starts from this, and each can change it in Layout. A change marks your resumes **Changed since it was written**; **Write again** gives the space to the roles that show. Free; choose another option, or <Kbd>U</Kbd>, to undo.
+- **On resumes** (on the role's **Overview** tab, or ⋯ > **On resumes**): **Own entry**, **Fold into a role** (the role before or after it widens its dates to cover it) or **Leave out**. A folded role can **Leave its lines out of resumes**, so only its title and dates show inside the role it folds into. Every resume starts from this, and each can change it in Layout. A change marks your resumes **Changed since it was written**; **Write again** gives the space to the roles that show. Free; choose another option, or <Kbd>U</Kbd>, to undo.
+- **Add context** (<Kbd>X</Kbd>): something true about the role that isn't one of its details, read with your stories wherever your record is used.
 - **Add role** adds one you held yourself, approved as you give it. **Delete role…** asks first.
 
-**More for Roles** has **Find duplicates**, **Check for disagreements** and **Find same work**, each using your AI budget.
+**More for Roles** has **Check for disagreements**, using your AI budget.
 
 ## Projects
 
-Projects read from your GitHub repositories, each with its facts, its role and how it shows on resumes. **Connect GitHub** gives CareerBot read-only access to the repositories you choose. **Read repositories** reads the ones you pick, at the cost shown; file contents are sent to the AI model you chose. Only new facts are added. On a project: **Approve**, **Reject**, **Link to a role**, **Show on resumes** / **Leave out of resumes**, **Read again** and **Find same work**. **Reject** takes effect at once and sets the project's unreviewed facts aside; **Undo** takes it back, and **Reject with a note** in the ⋯ menu asks why first. **Disconnect GitHub** asks first; your projects stay.
+Projects read from your GitHub repositories, each with its story, its role and how it shows on resumes. **Connect GitHub** gives CareerBot read-only access to the repositories you choose. **Read repositories** reads the ones you pick, up to 100 at a time, at the cost shown; file contents are sent to the AI model you chose. Each project gets a story told from its repository, yours to edit: its details link to it under **Story**, and it counts only while the project is approved. A project's first tab is **Overview** (its summary, stack and notes). On a project: **Approve**, **Reject**, **Link to a role**, **Show on resumes** / **Leave out of resumes**, **Read again** (its summary and stack; a story it has stays as you left it) and **Open on GitHub**. **Reject** takes effect at once; the project's story stays in Story. **Undo** takes it back, and **Reject with a note** in the ⋯ menu asks why first. **Disconnect GitHub** asks first; your projects stay.
+
+## Education
+
+Degrees, schools and programs read from your stories (reviewed in Review) or added directly with **Add education** (<Kbd>A</Kbd>). Each approved entry shows on resumes unless you turn it off in Layout. **Edit**, **Remove** (with **Undo**; **Remove with a note** asks why first) and **Restore** work like Breaks.
 
 ## Skills, Tools and Certifications
 
-Three pages that work the same way. **Gather** (or **Gather again**) reads your approved roles, projects and facts and proposes each skill, tool or certification once, one thing per item, with skills in Title Case (Radio Advertising, Customer Onboarding). A name you edit stays exactly as you write it. It also runs on its own when you finish reviewing a story or project; the decision that starts it says so in its tooltip, with about what it costs. An empty page shows the estimate beside **Gather**. Tabs: **All**, **Proposed**, **Approved**, **Rejected**.
+Three pages that work the same way. **Gather** (or **Gather again**) reads your approved roles and projects and your stories and proposes each skill, tool or certification once, one thing per item, with skills in Title Case (Radio Advertising, Customer Onboarding). Certifications are found in your stories. A name you edit stays exactly as you write it. It also runs on its own after a story is read and when you approve a role or project; the decision that starts it says so in its tooltip, with about what it costs. An empty page shows the estimate beside **Gather**. Tabs: **All**, **Proposed**, **Approved**, **Rejected**.
+
+If gathering is paused, it picks up with your latest record when your budget allows. Asking again doesn't start a second gather. If you approve another role or project while gathering is already underway, CareerBot takes one more look when it finishes.
 
 - **Approve**, **Edit** (name, group or kind) and **Reject**. **Reject** and **Keep both** take effect at once, and **Undo** takes them back; **Reject with a note** (or **Keep both with a note**) in the ⋯ menu asks why first.
 - **Looks like a duplicate**: **Merge** or **Keep both**; **Undo merge** splits them again.
@@ -64,7 +73,7 @@ Career breaks, with how each shows on resumes. **Add a break** (<Kbd>B</Kbd>) as
 
 ## Insights
 
-What's true of you across roles and projects, from your approved record. **Find new insights** looks for more (uses your AI budget); new ones wait in Review. An approved insight shows what it's **Built on** (open the facts beside it) and where it's **Used in**. **Edit**, **Move back to Review** or **Reject** it; rejected ones never come back. **Reject** takes effect at once, and **Undo** takes it back; **Reject with a note** in the ⋯ menu asks why first.
+What's true of you across roles and projects, read from your stories. **Find new insights** looks for more (uses your AI budget); new ones wait in Review. An approved insight shows what it's **Built on** (open the words of your stories beside it) and where it's **Used in**. **Edit**, **Move back to Review** or **Reject** it; rejected ones never come back. **Reject** takes effect at once, and **Undo** takes it back; **Reject with a note** in the ⋯ menu asks why first.
 
 ## Keys
 
@@ -75,17 +84,16 @@ What's true of you across roles and projects, from your approved record. **Find 
 | <Kbd>N</Kbd> / <Kbd>⇧N</Kbd> | New story / quick note (Story) |
 | <Kbd>⇧T</Kbd> | **Talk**: start and stop |
 | <Kbd>⇧V</Kbd> | **Versions** (Story) |
-| <Kbd>⌘S</Kbd> | Save the story |
+| <Kbd>⌘S</Kbd> / <Kbd>Ctrl+S</Kbd> | Save the story |
 | <Kbd>A</Kbd> / <Kbd>E</Kbd> / <Kbd>R</Kbd> | Approve / Edit / Reject the open item |
 | <Kbd>U</Kbd> | Undo |
-| <Kbd>F</Kbd> | **Add a fact** |
 | <Kbd>X</Kbd> | **Add context** (Roles), select the row (Skills, Tools, Certifications) |
 | <Kbd>B</Kbd> | **Add a break** (Breaks) |
 
 ## Related
 
 <Cards>
-<Card href="/docs/how-it-works/record-and-approval" title="The record and approval">Stories, facts and approval.</Card>
+<Card href="/docs/how-it-works/record-and-approval" title="The record and approval">Stories, roles and approval.</Card>
 <Card href="/docs/best-practices/your-story" title="How to tell your story">What to cover.</Card>
 <Card href="/docs/ai/stories" title="Reading your stories">The AI steps.</Card>
 <Card href="/docs/integrations/github" title="GitHub">Connecting repositories.</Card>

@@ -67,9 +67,10 @@ Each place to work is filled in with free details, the most promising first, 40 
 - A one-sentence summary written from its own website. A site that turns away automated requests is read through a
   reader service; with no readable site, a summary from general knowledge is written only for companies the model knows,
   and labelled as such.
-- Its job board, found in this order: a board link you gave; a link on its website or careers page; a Brave Search result
-  (if you added a Brave key); a likely board address, kept only if the board links back to the company's site; last, only
-  if **Job postings from Apollo** is on, Apollo's postings (about 1 credit).
+- Its job board, found in this order: a board link you gave; a link on its website or careers pages; its own career site,
+  read from its sitemap and job pages; a Brave Search result (if you added a Brave key); a likely board address. A board
+  found by search or by its address is kept only if its page links to the company's website. Last, only if **Job postings
+  from Apollo** is on, Apollo's postings (about 1 credit). See [Job boards](/docs/integrations/job-boards).
 - How many roles are open, how many are remote, and how many match your directions' titles, counted only inside the area
   your Location limit allows.
 - How it fits each direction: strong, some, weak or none, with a reason, from the summary, its roles, the direction and
@@ -83,16 +84,15 @@ board CareerBot can read. See [Job boards](/docs/integrations/job-boards) for th
 
 ## Rating companies
 
-Companies sit in four tabs: **Targets**, **Maybe**, **Found** and **Set aside**. You rate each one:
+Companies sit in **Targets**, **Maybe**, **Found**, **Set aside** and **Archived**. You rate each one:
 
 | Rating | Key | What it does |
 |---|---|---|
-| **Target** | <Kbd>T</Kbd> | Reads its roles and ranks them first. |
-| **Maybe** | <Kbd>M</Kbd> | Reads its roles too. |
-| **Not for me** | <Kbd>R</Kbd> | Sets it aside with your reason and stops reading its roles. |
+| **Target** | <Kbd>T</Kbd> | Watches roles, polls earlier and can seed lookalike discovery. It does not boost a job’s final rank. |
+| **Maybe** | <Kbd>M</Kbd> | Watches roles too, without lowering their final rank. It needn’t be a dream employer. |
+| **Not for me** | <Kbd>R</Kbd> | Stops monitoring and sets it aside with your reason. With learning enabled, it steers discovery away from similar companies. |
 
-Ratings are free and can be undone. A company with no rating stays in Found, and its roles aren't read. New companies to
-rate also come to <Screen id="review" /> as **Company to rate** cards.
+Ratings are free and can be undone, including bulk ratings: Undo restores each changed company’s original rating and reason. Later watching and scoring use the existing budgets. Skipped or unrated companies are not watched; manually checking one company’s board is still available. New companies to rate come to <Screen id="review" /> as **Company to rate** cards, with saved job evidence rather than an automatic scan. Final job order follows job fit, preferences and newness, not Target versus Maybe.
 
 ## Reading roles
 
@@ -122,26 +122,26 @@ Each new role's full description is read, without the text its company repeats o
 1. Sorting. The role is sorted into the approved directions it could plausibly be, leaning toward including. A role
    sorted into none goes under **Other roles** ("Not the work of your directions") and isn't ranked. What sorts is a
    setting: see [Sorting roles](/docs/how-it-works/goals-directions-limits#sorting-roles).
-2. Ranking. The role is read against each direction it was sorted into, with your approved record and limits. For
+2. Ranking. The role is read against each direction it was sorted into, with your stories, your goals in your own words, your approved record and limits. For
    each one it gets a level (strong, some, weak or none), a score from 0 to 100 and one plain sentence of reason.
 
 Each ranked role also gets a brief: the job in two or three neutral sentences from the posting, and "For you": why it
-fits and what's thin, from your approved record only. Details the description states (pay, setup, locations, seniority,
+fits and what's thin, from your stories and approved record only. Details the description states (pay, setup, locations, seniority,
 years asked, employment type, travel, clearance, visa) are picked out; nothing is guessed.
 
-A score isn't a prediction of being hired. A role that fails a firm limit is ranked none.
+A score measures the work, not your chances of being hired or whether the terms suit you. A firm conflict sets the role apart even if the work is a strong fit. Missing information is a question to check, not a reason to exclude the role.
 
 ### The stretch
 
 With **Count how big a stretch a role is** on (the default), the level says only how well the work fits, and the score is
 lowered for how big a stretch the role is for you: years asked beyond yours (worked out from your approved roles' dates,
-overlaps counted once, career breaks left out), seniority well above yours, core requirements your record lacks, and
-preferences it misses. The stretch is listed with the role in a few plain words. It lowers a score, and never hides a
+overlaps counted once, career breaks left out), seniority well above yours and core requirements your record lacks.
+The stretch is listed with the role in a few plain words. It lowers a score, and never hides a
 role.
 
 ### Ranking again
 
-Nothing is ranked again by itself. When you change a direction after its roles were ranked, the list says so;
+Changing your limits updates recommendations without spending your AI budget. It doesn't rewrite a score or explanation saved before the change. When you change a direction after its roles were ranked, the list says so;
 **Rank again** ranks every open role for what your directions say now, with its cost shown first.
 
 ## The list

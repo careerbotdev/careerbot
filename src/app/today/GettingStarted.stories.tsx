@@ -4,6 +4,7 @@ import { userEvent, within } from "storybook/test";
 import { BottomBar } from "@/components/BottomBar";
 import { useScreenSize } from "@/components/Panes";
 import { installTalkFake, talkFake } from "@/components/talkFake";
+import { inPane } from "../../../.storybook/storyPane";
 import { ShellProvider, useShellState } from "../shell/ShellContext";
 import { StoryConvex, StoryRouter } from "../storyConvex";
 import { type Stage, gettingStartedFixtures } from "./fixtures";
@@ -13,12 +14,12 @@ import { Today } from "./Today";
 // a phone, the list and the step) and Google Drive; then your first pursuit starting, choosing a path, on the Outreach
 // path (the outreach message to send, with Apply too), on the Apply path (applying, with Outreach too), following up
 // after each, and all done. On careerbot.dev's own AI there's no key step: Setup goes from signing in to the first
-// story. On a phone the list shows alone until a step is opened (?step=), and the step's main action sits in the bottom
-// bar. Start, the path check boxes, Outreach too and Apply too, Mark Applied, Skip and Hide until later work as they
-// would.
+// story, and someone who signed up on their own chooses and pays for their plan first (Your plan). On a phone the list
+// shows alone until a step is opened (?step=), and the step's main action sits in the bottom bar. Start, the path check
+// boxes, Outreach too and Apply too, Mark Applied, Skip and Hide until later work as they would.
 
-function Screen({ stage, step, platform = false }: { stage: Stage; step?: string; platform?: boolean }) {
-  const [answers] = useState(() => gettingStartedFixtures(stage, Date.now(), { platform }));
+function Screen({ stage, step, platform = false, plan, failSkip }: { stage: Stage; step?: string; platform?: boolean; plan?: "unpaid" | "paid"; failSkip?: boolean }) {
+  const [answers] = useState(() => gettingStartedFixtures(stage, Date.now(), { platform, plan, failSkip }));
   return (
     <ShellProvider>
       <StoryConvex answers={answers}>
@@ -50,9 +51,8 @@ const phone = { viewport: { value: "mobile2" } };
 export const KeyAndBudget: Story = { name: "Setup, key and budget", render: () => <Screen stage="key" /> };
 export const KeyAndBudgetPhone: Story = { name: "Setup, key and budget, phone", globals: phone, render: () => <Screen stage="key" step="key" /> };
 // Choose another model: the same list Settings > AI uses, searched; then the pick as its own row on top.
-const firstPane = (canvas: HTMLElement) => canvas.querySelector<HTMLElement>("[data-theme]") ?? canvas;
 const searchModels = async (canvas: HTMLElement) => {
-  await userEvent.click(await within(firstPane(canvas)).findByRole("button", { name: "Choose another model" }));
+  await userEvent.click(await inPane(canvas).findByRole("button", { name: "Choose another model" }));
   await userEvent.type(await within(document.body).findByPlaceholderText("Search models…"), "qwen3.8");
 };
 const pickQwen = async (canvas: HTMLElement) => {
@@ -77,11 +77,15 @@ export const FirstStory: Story = { name: "Setup, first story", render: () => <Sc
 export const FirstStoryPhone: Story = { name: "Setup, first story, phone", globals: phone, render: () => <Screen stage="story" step="story" /> };
 export const PlatformFirstStory: Story = { name: "Setup on careerbot.dev, first story", render: () => <Screen stage="story" platform /> };
 export const PlatformFirstStoryPhone: Story = { name: "Setup on careerbot.dev, phone", globals: phone, render: () => <Screen stage="story" platform /> };
+export const PlatformPlanUnpaid: Story = { name: "Setup on careerbot.dev, plan not paid yet", render: () => <Screen stage="key" platform plan="unpaid" /> };
+export const PlatformPlanUnpaidPhone: Story = { name: "Setup on careerbot.dev, plan not paid yet, phone", globals: phone, render: () => <Screen stage="key" step="plan" platform plan="unpaid" /> };
+export const PlatformPlanPaid: Story = { name: "Setup on careerbot.dev, plan paid", render: () => <Screen stage="story" platform plan="paid" /> };
 export const PlatformApollo: Story = { name: "Setup on careerbot.dev, Apollo key optional", render: () => <Screen stage="apollo" platform /> };
 export const PlatformApolloPhone: Story = { name: "Setup on careerbot.dev, Apollo key optional, phone", globals: phone, render: () => <Screen stage="apollo" step="apollo" platform /> };
 export const SetupInProgress: Story = { name: "Setup in progress", render: () => <Screen stage="apollo" /> };
 export const SetupInProgressPhone: Story = { name: "Setup in progress, phone", globals: phone, render: () => <Screen stage="apollo" /> };
 export const ApolloPhone: Story = { name: "Setup, Apollo key, phone", globals: phone, render: () => <Screen stage="apollo" step="apollo" /> };
+export const SkipFailure: Story = { name: "Setup, first skip fails", render: () => <Screen stage="companies" step="seeds" failSkip /> };
 export const FindCompanies: Story = { name: "Setup, find companies, directions filling in", render: () => <Screen stage="companies" /> };
 export const Drive: Story = { name: "Setup, Google Drive", render: () => <Screen stage="drive" /> };
 export const PursuitStarting: Story = { name: "First pursuit starting", render: () => <Screen stage="starting" /> };
@@ -112,8 +116,8 @@ export const FirstStoryTalkPhone: Story = { name: "Setup, first story, talk, pho
 export const FirstStoryListening: Story = {
   name: "Setup, first story, listening",
   render: () => <TalkScreen />,
-  play: async () => {
-    await userEvent.click((await within(document.body).findAllByRole("button", { name: "Talk" }))[0]);
+  play: async ({ canvasElement }) => {
+    await userEvent.click((await inPane(canvasElement).findAllByRole("button", { name: "Talk" }))[0]);
     talkFake.hear("the other half was damage claims. I traced a year of them back to one pallet supplier and sat down with their plant manager.", true);
     talkFake.hear("by the next quarter claims had");
   },

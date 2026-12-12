@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { companiesToRate, companyScore, openCompanies, type Rateable } from "./companySets";
@@ -7,10 +7,18 @@ import { duplicatePairs, sameWorkSuggestions } from "./factPairs";
 import schema from "./schema";
 import { ensureWorkspace } from "./workspaces";
 
+// The facts, rewrites and same work groups are fact features: those tests switch facts on (factsSwitch); the rest run
+// as shipped, with facts off.
+const facts = vi.hoisted(() => ({ on: false }));
+vi.mock("./factsSwitch", () => ({ factsOn: () => facts.on }));
+beforeEach(() => {
+  facts.on = false;
+});
+
 const modules = import.meta.glob("./**/*.ts");
 
-async function setup() {
-  const t = convexTest(schema, modules);
+async function setup(bytesRead?: number) {
+  const t = convexTest({ schema, modules, transactionLimits: bytesRead ? { bytesRead } : false });
   const [a, b] = await t.run(async (ctx) => {
     const ids = [];
     for (const email of ["a@example.com", "b@example.com"]) {
@@ -31,6 +39,7 @@ async function setup() {
 }
 
 test("the summary counts each group's decisions, in review order, for the signed-in workspace only", async () => {
+  facts.on = true;
   const { t, a, asA, asB, add } = await setup();
   await add({ kind: "direction", status: "proposed", data: { name: "Supply Chain Product" } });
   await add({ kind: "limit", status: "proposed", data: { kind: "pay", label: "Base pay", value: "At least $180k" } });
@@ -89,9 +98,52 @@ test("the summary counts each group's decisions, in review order, for the signed
     ["resume", 1, false],
   ]);
   expect(s.total).toBe(19);
+  expect(await asA.query(api.review.count, {})).toBe(s.total);
   // Each group's cards are the ones counted.
   for (const g of s.groups) expect((await asA.query(api.review.items, { kind: g.kind })).cards).toHaveLength(g.count);
   expect(await asB.query(api.review.summary, {})).toEqual({ total: 0, groups: [] });
+  expect(await asB.query(api.review.count, {})).toBe(0);
+});
+
+test("a group reads only its decisions and cited stories once; titles stay live and quote dates stay with their version", async () => {
+  const { t, a, asA, asB, add } = await setup(20_000);
+  const body = "a".repeat(6000);
+  const id = await asA.mutation(api.narratives.create, { kind: "career", title: "Original", body });
+  const other = await asB.mutation(api.narratives.create, { kind: "career", title: "Private", body: "Private" });
+  const at = 123;
+  await t.run(async (ctx) => {
+    const version = await ctx.db.query("narrativeVersions").withIndex("by_narrative", (q) => q.eq("narrativeId", id)).unique();
+    await ctx.db.patch(version!._id, { at });
+  });
+  for (let i = 0; i < 4; i++) {
+    await asA.mutation(api.narratives.create, { kind: "note", title: `Unrelated ${i}`, body });
+    await add({ kind: "fact", status: "approved", data: { text: body } });
+    await add({ kind: "role", status: "approved", data: { title: body } });
+    await add({
+      kind: "limit", status: "proposed", data: { kind: "pay", value: `${i}`, label: "Pay" },
+      sources: [{ narrativeId: id, version: 1, quotes: ["Evidence"] }, { narrativeId: other, version: 1, quotes: ["Private"] }],
+    });
+  }
+  await asA.mutation(api.narratives.save, { id, title: "Renamed", body });
+  const { cards } = await asA.query(api.review.items, { kind: "limits" });
+  expect(cards.map((c) => c.sources)).toEqual(Array(4).fill([{ kind: "quote", text: "Evidence", from: "Renamed story", at }]));
+  expect(await asA.query(api.review.count, {})).toBe(4);
+  expect(await asA.query(api.review.summary, {})).toMatchObject({ total: 4, groups: [{ kind: "limits", count: 4 }] });
+  expect((await asA.query(api.review.items, { kind: "questions" })).cards).toEqual([]);
+  expect((await asA.query(api.review.items, { kind: "resume" })).cards).toEqual([]);
+  // A newly proposed role enters review, including its story preview, and leaves on approval.
+  const role = await add({ kind: "role", status: "proposed", data: { title: "Engineer" }, sources: [{ narrativeId: id, version: 1, quotes: [] }] });
+  expect(await asA.query(api.review.count, {})).toBe(5);
+  expect((await asA.query(api.review.summary, {})).groups.at(-1)).toMatchObject({ kind: "facts", preview: "From your Renamed story" });
+  await t.run((ctx) => ctx.db.patch(role, { status: "approved" }));
+  expect(await asA.query(api.review.count, {})).toBe(4);
+  const discarded = await t.run(async (ctx) => {
+    const resume = { workspaceId: a.w, text: "Draft", model: "m", at: 1 };
+    await ctx.db.insert("resumes", { ...resume, discarded: { at: 2, trashed: true } });
+    await ctx.db.insert("resumes", resume);
+    return ctx.db.insert("resumes", { ...resume, discarded: { at: 3, reason: "Try again" } });
+  });
+  expect((await asA.query(api.review.items, { kind: "resume" })).declined).toMatchObject([{ key: discarded, reason: "Try again" }]);
 });
 
 test("a negative decision stores its reason in the same call, and the group lists it", async () => {
@@ -207,9 +259,46 @@ test("undo puts each decision back as it was", async () => {
   await asA.mutation(api.resume.reopen, { id: r });
   expect((await t.run((ctx) => ctx.db.get(r)))?.discarded).toBeUndefined();
   expect((await asA.query(api.review.summary, {})).groups.find((g) => g.kind === "resume")?.count).toBe(1);
+  expect(await asA.query(api.review.count, {})).toBe((await asA.query(api.review.summary, {})).total);
+});
+
+test("count-only review preserves misfits, ratings, source flags and undo without preview payloads", async () => {
+  facts.on = true;
+  const { t, a, asA, add } = await setup();
+  const company = await t.run((ctx) => ctx.db.insert("companies", {
+    workspaceId: a.w, name: "Maybe misfit", found: [], at: 0,
+    rating: { value: "maybe", at: 0 }, goals: { level: "doesnt", reason: "", at: 0 },
+  }));
+  const fact = await add({ kind: "fact", status: "approved", roleKey: "r", data: { text: "Original", sourceDeleted: "Story removed" } });
+  const rewrite = await add({ kind: "fact", status: "approved", roleKey: "r", data: { text: "Before", suggestion: { text: "After", at: 0 } } });
+  const parity = async (total: number) => {
+    expect(await asA.query(api.review.count, {})).toBe(total);
+    expect((await asA.query(api.review.summary, {})).total).toBe(total);
+  };
+  await parity(2);
+  await t.run((ctx) => ctx.db.insert("discovery", { workspaceId: a.w, resolved: [], lens: { industries: "steer", judge: "hide" } }));
+  await parity(3);
+  await asA.mutation(api.enrich.rate, { id: company, value: "excited" });
+  await parity(2);
+  await asA.mutation(api.enrich.rate, { id: company, value: "maybe" });
+  await parity(3);
+  await asA.mutation(api.extract.review, { id: fact, status: "rejected" });
+  await parity(2);
+  await asA.mutation(api.extract.review, { id: fact, status: "approved" });
+  await parity(3);
+  await asA.mutation(api.extract.acceptSuggestion, { id: rewrite });
+  await parity(2);
+  await asA.mutation(api.extract.revertWording, { id: rewrite });
+  await parity(3);
+  await t.run(async (ctx) => {
+    const row = (await ctx.db.query("discovery").withIndex("by_workspace", (q) => q.eq("workspaceId", a.w)).unique())!;
+    await ctx.db.patch(row._id, { lens: { industries: "steer", judge: "off" } });
+  });
+  await parity(2);
 });
 
 test("same work: Keep separate and Connect are both undone by reopening the suggestion", async () => {
+  facts.on = true;
   const { asA, add, get } = await setup();
   await add({ kind: "role", status: "approved", roleKey: "bw", data: { employer: "Brightwater", title: "Engineer" } });
   await add({ kind: "project", status: "approved", roleKey: "bw", projectKey: "github:me/app", data: { name: "App", repo: "me/app", url: "https://github.com/me/app" } });
@@ -279,4 +368,117 @@ test("the shared fact pairs are the Record page's pairs", () => {
   const roles = [{ id: "R", status: "approved" as const, roleKey: "r", data: {} }];
   expect(sameWorkSuggestions(facts, projects, roles).map((s) => [s.fact.id, s.other.id])).toEqual([["p1", "a"]]);
   expect(sameWorkSuggestions(facts, projects, [{ ...roles[0], data: { break: true } }])).toEqual([]);
+});
+
+test("bulk company ratings restore each previous rating and reason without changing goals overrides", async () => {
+  const { t, a, asA } = await setup();
+  const ids = await t.run(async (ctx) => [
+    await ctx.db.insert("companies", { workspaceId: a.w, name: "New", found: [], at: 0 }),
+    await ctx.db.insert("companies", { workspaceId: a.w, name: "Passed", found: [], at: 0, rating: { value: "no", reason: "Too much travel", at: 1 } }),
+    await ctx.db.insert("companies", { workspaceId: a.w, name: "Kept", found: [], at: 0, rating: { value: "maybe", at: 1 }, goals: { level: "doesnt", reason: "Size", keep: true, at: 1 } }),
+  ]);
+  const before = await asA.mutation(api.enrich.rateMany, { changes: ids.map((id) => ({ id, value: "excited" as const })) });
+  expect(before.map((b) => [b.value, b.reason])).toEqual([[null, undefined], ["no", "Too much travel"], ["maybe", undefined]]);
+  expect((await t.run(async (ctx) => Promise.all(ids.map((id) => ctx.db.get(id))))).map((c) => c?.rating?.value)).toEqual(["excited", "excited", "excited"]);
+  await asA.mutation(api.enrich.rateMany, { changes: before });
+  const restored = await t.run(async (ctx) => Promise.all(ids.map((id) => ctx.db.get(id))));
+  expect(restored.map((c) => c?.rating?.value ?? null)).toEqual([null, "no", "maybe"]);
+  expect(restored[1]?.rating?.reason).toBe("Too much travel");
+  expect(restored[2]?.goals?.keep).toBe(true);
+});
+
+test("a bulk company chunk authorizes every row before applying any decision", async () => {
+  const { t, a, asA, asB } = await setup();
+  const id = await t.run((ctx) => ctx.db.insert("companies", { workspaceId: a.w, name: "Own", found: [], at: 0 }));
+  await expect(asB.mutation(api.enrich.rateMany, { changes: [{ id, value: "no" }] })).rejects.toThrow("Not found");
+  const other = await asB.mutation(api.narratives.create, { kind: "career", title: "Other", body: "" });
+  const foreign = await t.run(async (ctx) => {
+    const story = await ctx.db.get(other);
+    return ctx.db.insert("companies", { workspaceId: story!.workspaceId, name: "Foreign", found: [], at: 0 });
+  });
+  await expect(asA.mutation(api.enrich.rateMany, { changes: [{ id, value: "excited" }, { id: foreign, value: "excited" }] })).rejects.toThrow("Not found");
+  expect((await t.run((ctx) => ctx.db.get(id)))?.rating).toBeUndefined();
+});
+
+test("bulk company writes are bounded, reject duplicates and non-employers, and never start scans", async () => {
+  const { t, a, asA } = await setup();
+  const ids = await t.run(async (ctx) => {
+    const ids: Id<"companies">[] = [];
+    for (let i = 0; i < 51; i++) ids.push(await ctx.db.insert("companies", { workspaceId: a.w, name: `Company ${i}`, found: [], at: 0 }));
+    return ids;
+  });
+  await expect(asA.mutation(api.enrich.rateMany, { changes: ids.map((id) => ({ id, value: "maybe" as const })) })).rejects.toThrow("50");
+  await expect(asA.mutation(api.enrich.rateMany, { changes: [{ id: ids[0], value: "maybe" }, { id: ids[0], value: "no" }] })).rejects.toThrow("once");
+  await t.run((ctx) => ctx.db.patch(ids[1], { screened: { employer: false, kind: "job board", by: "rule", at: 0 } }));
+  await expect(asA.mutation(api.enrich.rateMany, { changes: ids.slice(0, 2).map((id) => ({ id, value: "maybe" as const })) })).rejects.toThrow("not a place");
+  await asA.mutation(api.enrich.rateMany, { changes: [{ id: ids[0], value: "maybe" }] });
+  const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  const refreshes = scheduled.filter((f) => f.name.includes("refreshRanks"));
+  expect(refreshes).toHaveLength(1);
+  expect(refreshes[0].args[0]).toEqual({ workspaceId: a.w, companyIds: [ids[0]] });
+  // A later rejected chunk cannot take away the first chunk's targeted refresh.
+  await expect(asA.mutation(api.enrich.rateMany, { changes: [{ id: ids[1], value: "maybe" }] })).rejects.toThrow("not a place");
+  expect(await asA.mutation(api.enrich.rateMany, { changes: [{ id: ids[0], value: "maybe" }] })).toEqual([]);
+  const afterNoop = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  expect(afterNoop.filter((f) => f.name.includes("refreshRanks"))).toHaveLength(1);
+  const jobs = await t.run((ctx) => ctx.db.query("jobs").collect());
+  expect(jobs.filter((j) => j.kind === "roles" || j.kind === "enrich")).toEqual([]);
+  expect((await t.run((ctx) => ctx.db.get(ids[0])))?.rolesCheckAt).toBeUndefined();
+});
+
+test("company review distinguishes unknown and zero snapshots and exposes partial matching evidence", async () => {
+  const { t, a, asA } = await setup();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("companies", { workspaceId: a.w, name: "Unknown", found: [], at: 0 });
+    await ctx.db.insert("companies", { workspaceId: a.w, name: "Website only", found: [], at: 0, details: { summary: "Builds planning tools", sources: ["website"], at: 99 } });
+    await ctx.db.insert("companies", { workspaceId: a.w, name: "Board read without count", found: [], at: 0, roles: { at: 5, read: 1 } });
+    await ctx.db.insert("companies", { workspaceId: a.w, name: "Zero", found: [], at: 0, details: { jobs: { open: 0, remote: 0, matching: [] }, sources: [], at: 1 } });
+    await ctx.db.insert("companies", { workspaceId: a.w, name: "Partial", found: [], at: 0, roles: { at: 2, read: 2, total: 100, searched: true, failedAt: 3 }, details: { jobs: { open: 2, remote: 0, matching: [{ title: "Planner", url: "https://example.com/1", direction: "A" }, { title: "Planner", url: "https://example.com/1", direction: "B" }] }, sources: [], at: 1 } });
+  });
+  const cards = (await asA.query(api.review.items, { kind: "companies" })).cards.filter((c) => c.type === "company");
+  expect(cards.find((c) => c.name === "Unknown")).toMatchObject({ openRoles: null, jobsAt: null, matchingRoles: null });
+  expect(cards.find((c) => c.name === "Website only")).toMatchObject({ openRoles: null, jobsAt: null, matchingRoles: null });
+  expect(cards.find((c) => c.name === "Board read without count")).toMatchObject({ openRoles: null, jobsAt: 5, matchingRoles: null });
+  expect(cards.find((c) => c.name === "Zero")).toMatchObject({ openRoles: 0, matchingRoles: [] });
+  expect(cards.find((c) => c.name === "Partial")).toMatchObject({ jobsAt: 2, jobsFailedAt: 3, jobsPartial: true, matchingRoles: [{ title: "Planner" }] });
+});
+
+test("bulk refresh paginates only changed companies and continues to the next selected company", async () => {
+  vi.useFakeTimers();
+  try {
+    const { t, a, asA } = await setup();
+    const companies = await t.run(async (ctx) => {
+      const ids: Id<"companies">[] = [];
+      for (let i = 0; i < 3; i++) ids.push(await ctx.db.insert("companies", { workspaceId: a.w, name: `Watched ${i}`, rating: { value: "maybe", at: 0 }, found: [], at: 0 }));
+      for (let i = 0; i < ids.length; i++) {
+        for (let j = 0; j < (i === 0 ? 201 : 1); j++) {
+          const postingId = await ctx.db.insert("postings", { workspaceId: a.w, companyId: ids[i], provider: "greenhouse", externalId: `${i}-${j}`, url: `https://example.com/${i}/${j}`, title: "Planner", remote: false, firstSeen: 0 });
+          await ctx.db.insert("roleRanks", { workspaceId: a.w, companyId: ids[i], postingId, companyRating: "maybe", state: "judged", newest: 0, at: 0 });
+        }
+      }
+      return ids;
+    });
+    await asA.mutation(api.enrich.rateMany, { changes: companies.slice(0, 2).map((id) => ({ id, value: "no" as const })) });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const remaining = await t.run((ctx) => ctx.db.query("roleRanks").collect());
+    expect(remaining.map((r) => r.companyId)).toEqual([companies[2]]);
+    expect((await t.run((ctx) => ctx.db.query("postings").collect()))).toHaveLength(203);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("bulk declining goals misfits needs no Keep anyway and undo preserves that unresolved decision", async () => {
+  const { t, a, asA } = await setup();
+  const id = await t.run(async (ctx) => {
+    await ctx.db.insert("discovery", { workspaceId: a.w, resolved: [], lens: { industries: "steer", judge: "hide" } });
+    return ctx.db.insert("companies", { workspaceId: a.w, name: "Goals misfit", found: [], at: 0, goals: { level: "doesnt", reason: "Too large", at: 1 } });
+  });
+  const before = await asA.mutation(api.enrich.rateMany, { changes: [{ id, value: "no" }] });
+  expect((await t.run((ctx) => ctx.db.get(id)))?.goals?.keep).toBeUndefined();
+  expect((await asA.query(api.review.items, { kind: "companies" })).declined.map((c) => c.key)).toContain(id);
+  await asA.mutation(api.enrich.rateMany, { changes: before });
+  const restored = (await asA.query(api.review.items, { kind: "companies" })).cards.find((c) => c.id === id);
+  expect(restored).toMatchObject({ type: "company", misfit: true, rating: null });
+  expect((await t.run((ctx) => ctx.db.get(id)))?.goals?.keep).toBeUndefined();
 });

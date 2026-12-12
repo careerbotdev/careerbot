@@ -27,8 +27,9 @@ type Doc = Record<string, unknown> & { _id: string };
 const ADA = "ALPHA";
 const BEA = "BRAVO";
 
-// Tables of the whole copy, not of one workspace, that anyone may read: their rows are made plainly, not as Ada's.
-const SHARED: Record<string, true> = { modelPrices: true, updateCheck: true };
+// Tables of the whole copy, not of one workspace: their rows are made plainly, not as Ada's. careerbot.dev's plans (the
+// public ones anyone may read) and its own settings hold nothing of any workspace.
+const SHARED: Record<string, true> = { modelPrices: true, updateCheck: true, plans: true, platform: true };
 
 // Rows with a union at the top (items: one row per kind) or a key per service (apiKeys) get one row per choice, so an
 // argument taking their id is tried with each; other tables get one row, as a workspace usually has.

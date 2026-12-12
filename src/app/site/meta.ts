@@ -6,7 +6,7 @@ import { DESCRIPTION, HERO, PAGE_TITLE, SHARE_DESCRIPTION, SHARE_TITLE } from ".
 
 // What the site says about itself to search engines, link previews and browsers: the head's metadata (layout.tsx and
 // each public page), robots.txt, sitemap.xml and the home page's structured data. Every address is built from the
-// site's own base URL, SITE_URL, from the build's environment (Infisical dev or prod in CI, inlined by next.config.ts),
+// site's own base URL, SITE_URL, from the build's environment (Sigillo dev or prod in CI, inlined by next.config.ts),
 // so dev.careerbot.dev's links and share card point at dev and careerbot.dev's at prod. A build without it (local) uses
 // localhost. Only careerbot.dev is indexed by search engines; dev, local, the demo (demo.careerbot.dev) and
 // self-hosted copies aren't, but link previews work everywhere.

@@ -59,6 +59,7 @@ const TASKS: Record<string, string> = {
   extract: "Reading stories",
   rework: "Rewriting facts",
   revision: "Reading story changes",
+  "story update": "Updating stories",
   check: "Checking for conflicts",
   insights: "Finding insights",
   followups: "Follow-up questions",
@@ -117,6 +118,7 @@ export const AREA_LINES: Record<string, string> = {
 const KINDS: Record<string, string> = {
   firstCall: "Test calls",
   extract: "Reading stories",
+  storyUpdate: "Updating stories",
   rework: "Rewriting facts",
   compare: "Comparing models",
   goals: "Reading your goals",

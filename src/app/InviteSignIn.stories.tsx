@@ -23,7 +23,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const phone = { viewport: { value: "mobile2" } };
-const open: Invite = { state: "open", email: "sam.rivera@example.com", expiresAt: Date.UTC(2026, 9, 27), allowanceUsd: 5 };
+const offer = { planName: "Beta", allowanceUsd: 10, price: null };
+const open: Invite = { state: "open", email: "sam.rivera@example.com", expiresAt: Date.UTC(2026, 9, 27), allowanceUsd: 10, offer };
 const refused = (reason: NotAllowed["reason"], email: string | null): NotAllowed => ({ kind: "notAllowed", reason, message: "", email, provider: "google" });
 
 function Screen({ invite = open, notAllowed = null }: { invite?: Invite; notAllowed?: NotAllowed | null }) {
@@ -33,11 +34,15 @@ function Screen({ invite = open, notAllowed = null }: { invite?: Invite; notAllo
 
 export const Invited: Story = { name: "Invite", render: () => <Screen /> };
 export const InvitedPhone: Story = { name: "Invite, phone", globals: phone, render: () => <Screen /> };
-export const InvitedOwnKey: Story = { name: "Invite, no AI included", render: () => <Screen invite={{ ...open, allowanceUsd: null }} /> };
+export const InvitedOwnKey: Story = { name: "Invite, no AI included", render: () => <Screen invite={{ ...open, allowanceUsd: null, offer: { ...offer, allowanceUsd: null } }} /> };
+export const InvitedPaid: Story = {
+  name: "Invite, paid plan",
+  render: () => <Screen invite={{ ...open, allowanceUsd: 5, offer: { planName: "Pro", allowanceUsd: 5, price: { cents: 1900, interval: "month", trialDays: 0 } } }} />,
+};
 export const Expired: Story = { name: "Expired", render: () => <Screen invite={{ ...open, state: "expired" }} /> };
 export const Withdrawn: Story = { name: "Withdrawn", render: () => <Screen invite={{ ...open, state: "revoked" }} /> };
 export const Used: Story = { name: "Used", render: () => <Screen invite={{ ...open, state: "accepted" }} /> };
-export const Unknown: Story = { name: "Link doesn’t work", render: () => <Screen invite={{ state: "unknown", email: null, expiresAt: null, allowanceUsd: 5 }} /> };
+export const Unknown: Story = { name: "Link doesn’t work", render: () => <Screen invite={{ state: "unknown", email: null, expiresAt: null, allowanceUsd: 10, offer }} /> };
 export const WrongAccount: Story = { name: "Another account", render: () => <Screen notAllowed={refused("notInvited", "sam@work.example")} /> };
 export const WrongAccountPhone: Story = { name: "Another account, phone", globals: phone, render: () => <Screen notAllowed={refused("notInvited", "sam@work.example")} /> };
 export const Suspended: Story = { name: "Suspended", render: () => <Screen notAllowed={refused("suspended", "sam.rivera@example.com")} /> };

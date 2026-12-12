@@ -4,6 +4,7 @@ import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { seedModelPrices } from "./modelPrices.testing";
 import { remindersOf } from "./pursuitSteps";
+import { TELL_FIRST } from "./resume";
 import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
@@ -46,6 +47,7 @@ async function setup() {
     await ctx.db.insert("items", { workspaceId: w, kind: "role", status: "approved", roleKey: "acme", sources: [], at: 0, data: { employer: "Acme", title: "Head of CS" } });
     await ctx.db.insert("items", { workspaceId: w, kind: "fact", status: "approved", roleKey: "acme", data: { text: "Cut churn by 20%." }, sources: [], at: 0 });
     await ctx.db.insert("items", { workspaceId: w, kind: "fact", status: "proposed", roleKey: "acme", data: { text: "Doubled revenue." }, sources: [], at: 0 });
+    await ctx.db.insert("narratives", { workspaceId: w, kind: "career", title: "My career", body: "At Acme I cut churn by a fifth in one year.", version: 1, updatedAt: 0 });
     const c = await ctx.db.insert("companies", { workspaceId: w, name: "Beta", found: [], at: 0 });
     return ctx.db.insert("postings", { workspaceId: w, companyId: c, provider: "lever", externalId: "1", url: "u", title: "Head of Customer Success", remote: false, firstSeen: 0, lastSeen: 0 });
   });
@@ -57,12 +59,13 @@ async function setup() {
   return { t, asA, asB, pursuitId, dana };
 }
 
-// OpenRouter answering every call with `reply`, citing the approved fact it finds in the prompt; every call recorded.
+// OpenRouter answering every call with `reply`, quoting the story it finds in the prompt.
 function stubModel(reply: { subject: string; text: string }) {
   const f = vi.fn(async (_input: string, init?: { body?: string }) => {
     const body = JSON.parse(init!.body!) as { messages: { content: string }[] };
-    const factId = /"id":"([^"]+)","roleKey":"acme","text":"Cut churn/.exec(body.messages[1].content)?.[1];
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ ...reply, factIds: [factId, "made-up"] }) } }], usage: { cost: 0.001 } });
+    const story = /"id":"([^"]+)"[^{}]*"title":"My career"/.exec(body.messages[1].content)?.[1];
+    const quotes = [{ story, quote: "cut churn by a fifth" }];
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ ...reply, quotes }) } }], usage: { cost: 0.001 } });
   });
   vi.stubGlobal("fetch", f);
   return f;
@@ -79,21 +82,30 @@ async function followUpDue(s: Awaited<ReturnType<typeof setup>>) {
   return remindersOf(pursuits[0], Date.now(), ON).some((r) => r.rule === "followUp");
 }
 
-test("a follow-up rests on the approved record, the role and where it stands, and cites only approved facts", async () => {
+test("a follow-up rests on their stories, the role and where it stands, cites only what a story says, and needs a story first", async () => {
   const s = await setup();
   const model = stubModel({ subject: "Checking in", text: "Hi Dana, checking in." });
   vi.setSystemTime(new Date("2026-09-10T12:00:00Z"));
   await write(s);
   const prompt = (model.mock.calls[0] as unknown as [string, { body: string }])[1].body;
-  expect(prompt).toContain("Cut churn by 20%.");
+  expect(prompt).toContain("At Acme I cut churn by a fifth in one year.");
+  expect(prompt).not.toContain("Cut churn by 20%.");
   expect(prompt).not.toContain("Doubled revenue.");
   expect(prompt).toContain("Dana Lee");
   expect(prompt).toContain("2026-09-01");
   const shown = await s.asA.query(api.followUpEmails.forPursuit, { pursuitId: s.pursuitId });
   expect(shown.to?.name).toBe("Dana Lee");
-  expect(shown.draft?.factIds).toHaveLength(1);
-  expect(Object.values(shown.facts)).toEqual(["Cut churn by 20%."]);
+  expect(shown.draft?.factIds).toEqual([]);
+  expect(shown.draft?.sources).toEqual([{ narrativeId: expect.any(String), version: 1, quotes: ["cut churn by a fifth"] }]);
+  expect(Object.values(shown.stories)).toMatchObject([{ title: "My career", kind: "career" }]);
   expect([shown.writing, shown.failed, shown.rewrite]).toEqual([false, null, null]);
+
+  // With no story to write from, it refuses.
+  await s.t.run(async (ctx) => {
+    for (const n of await ctx.db.query("narratives").collect()) await ctx.db.delete(n._id);
+  });
+  await write(s);
+  expect((await s.asA.query(api.followUpEmails.forPursuit, { pursuitId: s.pursuitId })).failed).toContain(TELL_FIRST);
 });
 
 test("a follow-up marked sent is kept exactly as sent; a later draft never changes it; undo brings the reminder back", async () => {

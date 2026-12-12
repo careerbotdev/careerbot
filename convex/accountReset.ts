@@ -24,7 +24,12 @@ import { requireWorkspace } from "./workspaces";
 // person ticks Also remove my keys.
 export const KEPT: Record<string, string> = {
   memberships: "who can use the workspace: the sign-in stays",
-  plans: "the operator's allowance for the workspace",
+  subscriptions: "the workspace's plan, payment and the allowance an operator set for it",
+  topUps: "top-ups paid for: their credit stays with the plan",
+  charges: "payments made: what was paid stays paid",
+  adminTotals: "the operator's totals for the charges and usage that stay",
+  funnel: "when the workspace first reached each sign-up step",
+  rateLimits: "how fast work started this minute",
   usage: "spending: this month's budget and the platform allowance count it",
   spendTotals: "spending: Reports show what was paid",
   aiSpend: "spending: this month's AI budget counts it",
@@ -126,6 +131,9 @@ export const start = mutation({
     const name = accountName(user);
     if (confirm.trim().toLowerCase() !== name.trim().toLowerCase()) throw new ConvexError(`Type ${name} to confirm.`);
     if ((await ctx.db.get(workspaceId))?.demo) throw new ConvexError("The demo can’t be reset.");
+    // A reset clears past exports: never while one is still being made, so the copy they asked for isn't lost.
+    const exporting = await ctx.db.query("exports").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).filter((q) => q.eq(q.field("status"), "running")).first();
+    if (exporting) throw new ConvexError("Your export is still being made. Download it once it's ready, then reset.");
     const existing = await resetOf(ctx, workspaceId);
     if (existing && existing.step !== "done") {
       if (Date.now() - existing.beat > STALLED_MS) await ctx.scheduler.runAfter(0, internal.accountReset.step, { id: existing._id });
@@ -145,7 +153,12 @@ async function clearSettings(ctx: MutationCtx, workspaceId: Id<"workspaces">) {
   const discovery = await ctx.db.query("discovery").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
   if (discovery) await ctx.db.patch(discovery._id, { likes: [], seeds: undefined, named: undefined, resolved: [], rolesProblems: undefined, rolesBudget: undefined });
   const layout = await ctx.db.query("resumeSettings").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
-  if (layout) await ctx.db.patch(layout._id, { roles: [], projects: undefined, skills: undefined, lengths: layout.lengths?.filter((l) => !l.directionId) });
+  if (layout) await ctx.db.patch(layout._id, {
+    roles: [], projects: undefined, skills: undefined,
+    lengths: layout.lengths?.filter((l) => !l.directionId),
+    voices: layout.voices?.filter((v) => !v.directionId),
+    voiceExample: undefined,
+  });
   await ctx.db.patch(workspaceId, { setupHidden: undefined, setupSkipped: undefined });
 }
 

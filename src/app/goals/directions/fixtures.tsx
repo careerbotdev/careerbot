@@ -893,7 +893,7 @@ export function directionsFixtures({
       },
     ],
   };
-  const tailored: Record<string, ResumeList["tailored"]> = {
+  const tailored: Record<string, Omit<ResumeList["tailored"][number], "tailoring" | "lastTry">[]> = {
     "dir-product": [
       {
         id: "tr-meridian" as Id<"resumes">,
@@ -1056,6 +1056,8 @@ export function directionsFixtures({
       name: null,
     })),
     ...answer(api.directions.list, list),
+    // The story the directions quote, to name it beside its words while facts are off.
+    ...answer(api.narratives.list, () => [{ id: NARRATIVE, kind: "goals" as const, title: "Goals", version: 3, updatedAt: Date.now(), rejected: false, rejectedBecause: null, words: 0, roleKey: null, under: null }]),
     ...answer(api.directions.fit, () =>
       rows
         .filter((r) => r.status === "approved" && FIT[r.spec.id])
@@ -1078,6 +1080,7 @@ export function directionsFixtures({
       scoreRole: 0.01,
       read: null,
       readRevision: null,
+      storyUpdate: null,
       rewrite: null,
       disagreements: null,
       duplicates: null,
@@ -1087,8 +1090,11 @@ export function directionsFixtures({
       repository: null,
       resume: 0.03,
       directionResume: 0.03,
+      resumeRevise: 0.03,
       resumeLines: null,
       resumeLine: null,
+      resumeSummaryRewrite: null,
+      resumeBulletRewrite: null,
       voiceExample: null,
       goals: 0.05,
       limitRule: 0.01,
@@ -1100,18 +1106,24 @@ export function directionsFixtures({
       findHiringNow: null,
     })),
     ...answer(api.resume.list, ({ directionId }): ResumeList => ({
+      stories: {},
       facts: FACTS,
       places: {},
+      skills: [],
+      projects: [],
+      education: [],
       writingLines: [],
       last: null,
+      tailor: null,
+      tailoring: 0,
       lines: null,
       titles: { suggested: {}, direction: {} },
-      settings: { roles: [], projects: [], skills: [] },
+      settings: { roles: [], projects: [], education: [], skills: [] },
       length: { own: null, record: "two" },
       voice: { own: null, record: "confident" },
       voiceExample: { example: null, last: null },
       versions: versions[directionId ?? ""] ?? [],
-      tailored: tailored[directionId ?? ""] ?? [],
+      tailored: (tailored[directionId ?? ""] ?? []).map((t) => ({ ...t, tailoring: false, lastTry: null })),
     })),
     ...answer(api.resume.overview, (): Overview => ({
       base: {
@@ -1351,6 +1363,7 @@ export function directionsFixtures({
       );
     }),
     ...answer(api.resume.start, () => "job-resume" as Id<"jobs">),
+    ...answer(api.resume.rewrite, () => "job-rewrite" as Id<"jobs">),
     ...answer(api.notes.add, ({ subject, text }) => {
       notes[subject.id] = [
         ...(notes[subject.id] ?? []),

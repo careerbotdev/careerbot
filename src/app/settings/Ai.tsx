@@ -20,10 +20,8 @@ import { modelOptions, REASONING_OPTIONS, type ReasoningOption, toReasoning, use
 import { GroupHead, saved, SettingsPane } from "./ui";
 
 // AI: the one model every task uses, a test call to try it, and Advanced, folded: the tasks given a model of their
-// own, choosing one for another task, how roles are sorted, a model from the full list, and Compare models.
-
-// TypeSafe's decision models (Jev), offered for sorting roles.
-const DECISION_MAKER = "typesafe/";
+// own (Sorting roles among them, which can also take a decision model), choosing one for another task, a model from the
+// full list, and Compare models.
 
 export function Ai({ size, recommended }: { size: ScreenSize; recommended: { data?: Recommendations; error?: string } }) {
   const main = useQuery(api.aiSettings.defaultChoice);
@@ -31,19 +29,25 @@ export function Ai({ size, recommended }: { size: ScreenSize; recommended: { dat
   const { models: catalog, error: catalogError } = useModelCatalog();
   const listed = recommended.data?.models;
   const name = (id: string) => modelName(id, catalog, listed);
-  // On CareerBot's AI (careerbot.dev, no OpenRouter key of their own) only the recommended models can be chosen.
+  // On CareerBot's AI (careerbot.dev, no OpenRouter key of their own) only the models their plan lists can be chosen; a
+  // plan may also set the models, which then show here without controls.
   const onPlatform = useQuery(api.budgets.status)?.plan?.source === "platform";
-  const choosable = onPlatform ? catalog?.filter((m) => listed?.some((r) => r.id === m.id)) : catalog;
+  const planModels = useQuery(api.aiSettings.planModels);
+  const allowed = planModels?.allowed;
+  const choosable = allowed ? catalog?.filter((m) => allowed.includes(m.id)) : catalog;
+  // Tasks with a model of their own don't follow the main model: the message says so, rather than "every task".
+  const keep = (useQuery(api.aiSettings.list) ?? []).filter((t) => t.own).length;
 
   const choose = (next: ModelChoiceValue) => {
     const before = main;
     void setDefault(next).then(() =>
-      saved(`Every task now uses ${name(next.model)}`, () => {
+      saved(keep ? `Tasks without their own model now use ${name(next.model)}. ${keep === 1 ? "One task keeps its own" : `${keep} tasks keep their own`}, under Advanced.` : `Every task now uses ${name(next.model)}`, () => {
         if (before) void setDefault(before);
       }),
     );
   };
 
+  if (planModels?.locked) return <SetByPlan size={size} planName={planModels.planName} name={name} />;
   return (
     <SettingsPane title="AI" size={size}>
       <section aria-label="Model" className="flex flex-col">
@@ -57,6 +61,42 @@ export function Ai({ size, recommended }: { size: ScreenSize; recommended: { dat
       </section>
       <TryIt size={size} name={name} catalog={catalog} model={main?.model} />
       <Advanced size={size} main={main ?? null} name={name} catalog={choosable} catalogError={catalogError} onPlatform={onPlatform} onChooseMain={choose} />
+    </SettingsPane>
+  );
+}
+
+// A plan that sets the models: each one, without controls, and Try it.
+function SetByPlan({ size, planName, name }: { size: ScreenSize; planName: string; name: (id: string) => string }) {
+  const main = useQuery(api.aiSettings.defaultChoice);
+  const tasks = useQuery(api.aiSettings.list);
+  const reasoning = (r?: string) => (r ? ` · ${r === "none" ? "no" : r} reasoning` : "");
+  const own = (tasks ?? []).filter((t) => t.own && t.choice);
+  return (
+    <SettingsPane title="AI" size={size}>
+      <section aria-label="Models" className="flex flex-col">
+        <GroupHead label="Models" line={`Set by your plan, ${planName}.`} />
+        <ul className="flex flex-col border-b">
+          {main && (
+            <li className="flex items-center justify-between gap-4 border-t py-2.5 text-body-sm leading-body-sm">
+              <span className="font-medium text-text">Main model</span>
+              <span className="text-text">
+                {name(main.model)}
+                <span className="text-muted">{reasoning(main.reasoning)}</span>
+              </span>
+            </li>
+          )}
+          {own.map((t) => (
+            <li key={t.task} className="flex items-center justify-between gap-4 border-t py-2.5 text-body-sm leading-body-sm">
+              <span className="font-medium text-text">{t.label}</span>
+              <span className="text-text">
+                {name(t.choice!.model)}
+                <span className="text-muted">{reasoning(t.choice!.reasoning)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <TryIt size={size} name={name} model={main?.model} />
     </SettingsPane>
   );
 }
@@ -135,34 +175,15 @@ function Advanced({
   onChooseMain: (choice: ModelChoiceValue) => void;
 }) {
   const tasks = useQuery(api.aiSettings.list);
-  const method = useQuery(api.roles.sortMethodChoice);
   const set = useMutation(api.aiSettings.set);
   const clearTask = useMutation(api.aiSettings.clearTask);
-  const setSortMethod = useMutation(api.roles.setSortMethod);
   // Open when coming back from Compare models.
   const [open, setOpen] = useState(useSearchParams().get("advanced") === "1");
   const small = size === "small";
 
-  const own = (tasks ?? []).filter((t) => !t.decision && t.own);
-  const following = (tasks ?? []).filter((t) => !t.decision && !t.own);
+  const own = (tasks ?? []).filter((t) => t.own);
+  const following = (tasks ?? []).filter((t) => !t.own);
   const summary = own.length === 0 ? "Every task uses the main model" : own.length === 1 ? `${own[0].label} uses its own model` : `${own.length} tasks use their own model`;
-
-  // Sorting roles: the model sorting uses (its own, or the main one), or a decision model.
-  const sorter = tasks?.find((t) => t.task === "roleSort")?.choice;
-  const jev = tasks?.find((t) => t.task === "roleSortJev")?.choice;
-  const decisionModels = [...new Set([...(jev ? [jev.model] : []), ...(catalog ?? []).filter((m) => m.id.startsWith(DECISION_MAKER)).map((m) => m.id)])];
-  const sortValue = method === "jev" && jev ? jev.model : "model";
-  const sortOptions = [{ value: "model", label: sorter ? name(sorter.model) : "The main model" }, ...decisionModels.map((id) => ({ value: id, label: name(id) }))];
-  const chooseSort = (value: string) => {
-    const before = { method, jev };
-    const done = () =>
-      saved(`Sorting roles with ${value === "model" ? (sorter ? name(sorter.model) : "the main model") : name(value)}`, () => {
-        if (before.jev && before.jev.model !== value) void set({ task: "roleSortJev", ...before.jev });
-        if (before.method) void setSortMethod({ method: before.method });
-      });
-    if (value === "model") return void setSortMethod({ method: "model" }).then(done);
-    void Promise.all([jev?.model === value ? null : set({ task: "roleSortJev", model: value }), setSortMethod({ method: "jev" })]).then(done);
-  };
 
   const giveOwn = (task: AiTask) => {
     if (!main) return;
@@ -201,13 +222,16 @@ function Advanced({
               <ul className="flex flex-col border-b">
                 {own.map((t) => (
                   <li key={t.task} className="flex flex-col gap-2 border-t py-2.5 @xl:flex-row @xl:items-center">
-                    <span className="min-w-0 flex-1 text-body-sm leading-body-sm font-medium text-text">{t.label}</span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="text-body-sm leading-body-sm font-medium text-text">{t.label}</span>
+                      {t.decisions && <span className="text-body-sm leading-body-sm text-muted">A chat model or a decision model, which answers each role with how likely it fits.</span>}
+                    </span>
                     <div className="@xl:w-47 @xl:shrink-0">
                       <Combobox
                         label={`Model for ${t.label.toLowerCase()}`}
                         value={t.choice?.model}
                         onChange={(model) => void set({ task: t.task, model, reasoning: t.choice?.reasoning })}
-                        options={modelOptions(catalog, t.task !== "firstCall")}
+                        options={modelOptions(catalog, t.task !== "firstCall", t.decisions)}
                         searchPlaceholder="Search models…"
                       />
                     </div>
@@ -260,9 +284,6 @@ function Advanced({
               </div>
             )}
           </div>
-          <Choice title="Sorting roles" line={onPlatform ? "Sorts new roles into your directions." : "Sorts new roles into your directions. Jev is a decision model made for this; the main model works too."}>
-            {method !== undefined && <Select label="Sorting roles" value={sortValue} onChange={chooseSort} options={sortOptions} className="w-full @lg:w-47" />}
-          </Choice>
           {onPlatform ? (
             <Choice title="A model that isn’t listed" line="Other models need your own OpenRouter key.">
               <Link href="/settings?section=connections" className={buttonLook("secondary", "self-start", small ? "lg" : "md")}>

@@ -1,5 +1,7 @@
 import type { GenericValidator, Value } from "convex/values";
 import { directionMark } from "./resumeBasis";
+import type { Doc } from "./_generated/dataModel";
+import { partRevision, wordingRevision } from "./resumeHistory";
 import schema from "./schema";
 
 // Copying a workspace's rows whole into another workspace, on the same deployment or another one: what a copy
@@ -14,8 +16,10 @@ import schema from "./schema";
 // finished, so nothing in the copy runs.
 export const CARRIED = [
   "aiDefaults", "aiSettings", "aiSpend", "budgets", "comparisons", "companies", "contacts", "discovery", "followUps", "items", "jobs",
-  "letters", "lineUpdates", "narrativeVersions", "narratives", "notes", "postingTexts", "postings", "profiles", "pursuitMessages",
-  "pursuits", "reminderSettings", "resumeSettings", "resumes", "roleRanks", "rubricRuns", "spendTotals", "tallies", "usage",
+  "letters", "lineUpdates", "narrativeVersions", "narratives", "notes", "postingTexts", "postings", "postingCrawls", "profiles", "pursuitMessages",
+  "pursuitPostings",
+  "comparisonOutputs", "pursuitEvents", "pursuitMaterials", "resumeEdits", "rubricPages",
+  "pursuits", "reminderSettings", "resumeMessages", "resumeSettings", "resumes", "roleRanks", "rubricRuns", "spendTotals", "tallies", "usage",
 ];
 export const LEFT_OUT: Record<string, string> = {
   apiKeys: "keys are secrets, added again in the copy",
@@ -29,9 +33,17 @@ export const LEFT_OUT: Record<string, string> = {
   exports: "an export's own progress and file",
   imports: "an import's own progress and file",
   importIds: "an import's old and new ids, kept while it runs",
-  plans: "an operator's allowance for the workspace on the copy it was set on",
+  subscriptions: "the workspace's plan and payment, on the copy where it was set or paid",
+  topUps: "top-ups paid for, counted on the copy where they were paid",
+  charges: "payments made through Stripe, counted on the copy where they were paid",
+  adminTotals: "operator totals are made from this copy's charges and usage",
+  rateLimits: "how fast work started this minute, on the copy where it ran",
+  funnel: "when the workspace first reached each sign-up step, on the copy where it signed up",
   mergeMoves: "what a direction merge moved, kept for its Undo on the copy it was made on",
   aiLeases: "what a running pass's workers hold of the AI budget, given back when they stop",
+  rolePassEvents: "temporary problems and budget refusals of a running role pass",
+  mcpGrants: "a connected chat belongs to the copy it was connected to, and its tokens are secrets",
+  mcpCodes: "one-time codes for connecting a chat",
 };
 const FINISHED = new Set(["done", "failed"]);
 
@@ -49,6 +61,24 @@ export type Row = { _id: string; _creationTime: number } & Record<string, unknow
 
 // A table's rows as a copy carries them: oldest first, and jobs only once finished.
 export function carried(table: string, rows: Row[]) {
+  // Deployment-local accounting marks, platform-key billing flags, and live holds never cross deployments.
+  if (table === "usage") for (const row of rows) {
+    delete row.adminUsd;
+    delete row.adminPending;
+    delete row.platform;
+    delete row.reservedUsd;
+    delete row.remainingUsd;
+    delete row.leaseId;
+    if (row.state === "reserved") row.state = "settled";
+    if (typeof row.costUsd === "number") row.costUsd = Math.max(0, row.costUsd);
+    if (typeof row.credits === "number") row.credits = Math.max(0, row.credits);
+  }
+  if (table === "aiSpend") for (const row of rows) {
+    delete row.platformUsd;
+    delete row.platformHeld;
+    row.usd = Math.max(0, typeof row.usd === "number" ? row.usd : 0);
+    row.held = 0;
+  }
   return (table === "jobs" ? rows.filter((j) => FINISHED.has(String(j.status))) : rows).sort((a, b) => a._creationTime - b._creationTime);
 }
 
@@ -290,6 +320,8 @@ export function remapRow(table: string, doc: Record<string, unknown>, known: Kno
   for (const [k, y] of Object.entries(doc)) {
     // System fields go; the new workspace's id is set by the insert.
     if (k === "_id" || k === "_creationTime" || k === "workspaceId") continue;
+    // The destination rebuilds its compact crawl index before its first board read, including older snapshots.
+    if (table === "companies" && k === "postingsIndexed") continue;
     const z = walk(y, [k]);
     if (z === NEEDS) {
       needs = where([k]);
@@ -355,6 +387,29 @@ export function directionMarkFixes(
     if (changed.size) fixes.push({ old, set: Object.fromEntries([...changed].map((k) => [k, copy[k]])) });
   }
   return fixes;
+}
+
+// Wording guards include story ids. Rebind only a matching guard, never turn an already stale change into a
+// restorable one. Test against the saved after-state, not today's layout, so earlier edits can be undone in turn.
+type Edit = Doc<"resumeEdits">["edits"][number];
+function editMark(doc: Doc<"resumes">["doc"], h: Edit) {
+  const { word, summary, summarySources } = h.after;
+  const layout = { roles: [], summary, summarySources, words: word ? [word] : [] };
+  return wordingRevision({ doc, layout }, h.summary, h.sourceText, h);
+}
+
+function rebindEdits(old: Doc<"resumes">, copy: Doc<"resumes">, original: Edit[], edits: Edit[]) {
+  let changed = false;
+  if (original.length !== edits.length) return false;
+  for (const [i, h] of original.entries()) {
+    if (h.state !== "kept" || h.revision !== editMark(old.doc, h)) continue;
+    const mark = editMark(copy.doc, edits[i]);
+    if (mark !== h.revision) {
+      edits[i].revision = mark;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // ---- Putting rows in ----
@@ -450,6 +505,26 @@ export async function copyRows(source: Source, schema: Schema, known: Known, w: 
   for (const [table, patches] of byTable) for (let i = 0; i < patches.length; i += BATCH_DOCS) await w.patch(table, patches.slice(i, i + BATCH_DOCS));
   // Direction resumes in step with their direction at the source stay in step here.
   const resumes = (source.tables.resumes ?? []).filter((old) => known.map.has(old._id)).map((old) => ({ old, doc: final("resumes")(old) }));
+  const versions = new Map<string, { old: Doc<"resumes">; copy: Doc<"resumes"> }>();
+  for (const r of resumes) {
+    const old = r.old as Doc<"resumes">;
+    const copy = r.doc as Doc<"resumes">;
+    if (old.archivedEdits) versions.set(old._id, { old, copy });
+    const set: Record<string, unknown> = {};
+    if (old.partDraft && copy.partDraft && old.partDraft.before === partRevision(old)) {
+      copy.partDraft.before = partRevision(copy);
+      set.partDraft = copy.partDraft;
+    }
+    if (old.partHistory && copy.partHistory && rebindEdits(old, copy, old.partHistory, copy.partHistory)) set.partHistory = copy.partHistory;
+    if (Object.keys(set).length) await w.patch("resumes", [{ id: known.map.get(old._id)!, set }]);
+  }
+  for (const page of source.tables.resumeEdits ?? []) {
+    const v = versions.get(String(page.resumeId));
+    const id = known.map.get(page._id);
+    if (!v || !id) continue;
+    const edits = final("resumeEdits")(page).edits as Edit[];
+    if (rebindEdits(v.old, v.copy, page.edits as Edit[], edits)) await w.patch("resumeEdits", [{ id, set: { edits } }]);
+  }
   const fixes = directionMarkFixes(source.tables.items ?? [], resumes, final("items"), (id) => known.map.get(id));
   const markPatches = fixes.map(({ old, set }) => ({ id: known.map.get(old._id)!, set }));
   for (let i = 0; i < markPatches.length; i += BATCH_DOCS) await w.patch("resumes", markPatches.slice(i, i + BATCH_DOCS));

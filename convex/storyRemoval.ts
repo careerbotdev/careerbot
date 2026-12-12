@@ -5,7 +5,7 @@ import type { QueryCtx } from "./_generated/server";
 // alone backs can go: an item another story or its approved project also stands behind stays and just loses this
 // story's passages. `unreviewed`: what's waiting for review (facts, roles, and the insights and questions resting only
 // on facts that go); `approved`: approved facts, and an approved role. A role goes only when nothing that stays is filed
-// under it. A note kept for a fact goes with that fact. A rejected item resting only on this story always goes (with its
+// under it; a change proposed to a role already approved goes with the story it alone came from. A note kept for a fact goes with that fact. A rejected item resting only on this story always goes (with its
 // reason and any note), whatever they tick: rejections steer later reads (extract.inputs) and shouldn't outlive their source.
 export type Choice = { unreviewed: boolean; approved: boolean };
 export type Counts = { facts: number; roles: number; insights: number; questions: number };
@@ -33,7 +33,10 @@ export function plan(items: Doc<"items">[], narrativeId: Id<"narratives">, proje
   for (const r of items) {
     if (r.kind !== "role" || !r.roleKey || !only(r) || !wants(r)) continue;
     const held = items.some((i) => i._id !== r._id && i.roleKey === r.roleKey && i.status !== "rejected" && i.kind !== "conflict" && !gone.has(i._id));
-    if (!held) gone.add(r._id);
+    // A change proposed to a role they already approved isn't the role: it goes with its only source, whatever stays
+    // filed under the role.
+    const change = r.status === "proposed" && items.some((i) => i.kind === "role" && i.status === "approved" && i.roleKey === r.roleKey);
+    if (!held || change) gone.add(r._id);
   }
   return { gone, only };
 }

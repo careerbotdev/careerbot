@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { action, mutation } from "./functions";
 import { open, seal } from "./secretBox";
 import { requireWorkspace } from "./workspaces";
@@ -12,7 +12,7 @@ async function stored(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
   return ctx.db.query("apiKeys").withIndex("by_workspace_service", (q) => q.eq("workspaceId", workspaceId).eq("service", "apollo")).unique();
 }
 
-export type ApolloBalance = { left: number; limit: number; consumed: number; cycleStart?: number; cycleEnd?: number };
+export type ApolloBalance = { left: number; limit: number; consumed?: number; cycleStart?: number; cycleEnd?: number };
 
 // The account's own credit balance for this billing cycle (costs 0 credits). On unified plans lead_credit is the shared
 // pool that search and enrichment draw from. null when the key can't read it.
@@ -21,13 +21,17 @@ export async function apolloBalance(key: string): Promise<ApolloBalance | null> 
   if (!res?.ok) return null;
   const body = (await res.json().catch(() => null)) as { credit_usage_stats?: Record<string, { limit?: number; consumed?: number; left_over?: number }>; current_credit_cycle?: Record<string, unknown> } | null;
   const pool = body?.credit_usage_stats?.lead_credit;
-  if (!pool || typeof pool.left_over !== "number") return null;
+  if (!pool || typeof pool.left_over !== "number" || !Number.isFinite(pool.left_over)) return null;
   const date = (want: RegExp) => {
     const entry = Object.entries(body?.current_credit_cycle ?? {}).find(([k]) => want.test(k));
     const t = entry && typeof entry[1] === "string" ? Date.parse(entry[1]) : NaN;
     return Number.isFinite(t) ? t : undefined;
   };
-  return { left: pool.left_over, limit: pool.limit ?? 0, consumed: pool.consumed ?? 0, cycleStart: date(/start/i), cycleEnd: date(/end/i) };
+  // A readable balance doesn't guarantee a usage count. Missing is not evidence that a
+  // request whose response was lost cost nothing.
+  const consumed = Number.isFinite(pool.consumed) ? pool.consumed : undefined;
+  const limit = Number.isFinite(pool.limit) ? pool.limit! : 0;
+  return { left: pool.left_over, limit, consumed, cycleStart: date(/start/i), cycleEnd: date(/end/i) };
 }
 
 export const status = query({
@@ -64,6 +68,11 @@ export const save = action({
   },
 });
 
+async function clearApolloWindow(ctx: MutationCtx, workspaceId: Id<"workspaces">) {
+  const b = await ctx.db.query("budgets").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
+  if (b?.apolloWindow) await ctx.db.patch(b._id, { apolloWindow: undefined });
+}
+
 export const store = internalMutation({
   args: { sealed: v.string(), last4: v.string() },
   handler: async (ctx, { sealed, last4 }) => {
@@ -72,6 +81,7 @@ export const store = internalMutation({
     const fields = { sealed, last4, setAt: Date.now() };
     if (row) await ctx.db.patch(row._id, fields);
     else await ctx.db.insert("apiKeys", { workspaceId, service: "apollo", ...fields });
+    await clearApolloWindow(ctx, workspaceId);
   },
 });
 
@@ -81,6 +91,7 @@ export const remove = mutation({
     const { workspaceId } = await requireWorkspace(ctx);
     const row = await stored(ctx, workspaceId);
     if (row) await ctx.db.delete(row._id);
+    await clearApolloWindow(ctx, workspaceId);
   },
 });
 

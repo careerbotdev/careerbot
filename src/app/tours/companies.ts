@@ -5,10 +5,10 @@ export const COMPANIES_TOUR: TourDef = {
   id: "companies",
   name: "Companies",
   steps: [
-    { title: "Companies", body: "The companies you might work for, found for your directions and rated by you. Companies you rate Target or Maybe have their open roles read into Pursuits." },
+    { title: "Companies", body: "Target and Maybe both watch open roles into Pursuits. Maybe doesn’t lower their final job rank: job fit, preferences and newness decide that. Companies can be worth considering without being dream employers." },
     { target: "companies.list", title: "Targets, Maybe, Found, Set aside", body: "Targets and Maybe are the companies you rated. Found holds new ones, best fit first. Set aside holds ones you passed on, ones that don’t fit your goals, and ones that aren’t a place to work. On a row, T rates it Target, M Maybe and R Not for me; J and K move through the list." },
     { target: "companies.filters", side: "bottom", title: "Filters", body: "Shows or hides the filter bar: by direction, or on Set aside by reason." },
-    { target: "companies.rating", side: "bottom", title: "Your rating", body: "Target, Maybe or Not for me for the open company, each at once; U undoes. Not for me with a note, in ⋯, asks why first, so later searches can use the reason." },
+    { target: "companies.rating", side: "bottom", title: "Your rating", body: "Target, Maybe or Not for me for the open company; U restores the old rating and reason. Not for me stops watching and steers discovery away from similar companies when learning is on. An unrated company is not watched. The list’s Select offers all three together on desktop and phone." },
     { target: "companies.about", title: "About", body: "What the company does, read from its website. Fill in details, in the list’s ⋯, reads the ones not filled in yet." },
     { target: "companies.fit", title: "Directions", body: "How well the company fits each of your directions, and why." },
     { target: "companies.roles", title: "Open roles", body: "Its best open roles for your directions, ranked. Open one to see it in Pursuits, or all of them from the link below." },

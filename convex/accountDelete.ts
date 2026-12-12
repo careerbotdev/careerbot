@@ -4,14 +4,20 @@ import { internal } from "./_generated/api";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { selfHosted } from "./allowlist";
+import { cancelBillingOf } from "./billingCancels";
 import { revokeDrive } from "./drive";
+import { sendLater, siteUrl } from "./email";
+import { deletedEmail } from "./emailMessages";
 import { mutation } from "./functions";
 import { appFor, appJwt, githubFetch } from "./githubApp";
 import schema from "./schema";
 import { linksIn, shapeOf, WORKSPACE_TABLES } from "./workspaceCopy";
 
 // Deleting an account (content/docs/using/your-data.mdx): the person themselves, from Settings, Your data, after typing
-// their account's name; or, on a self-hosted copy, its owner removing someone (account.removePerson). It runs in the
+// their account's name; or, on a self-hosted copy, its owner removing someone (account.removePerson). Starting it copies
+// the workspace's Stripe subscription out to be cancelled (billingCancels.ts: tried at once and again until Stripe
+// confirms, no refund for the rest of its period), so Stripe stops charging whatever happens to the rest; later
+// webhooks for the customer find no workspace and change nothing (stripe.applySubscription). Then it runs in the
 // background, a step at a time, each safe to run again:
 //   1. revoking: Google revokes CareerBot's Drive tokens, and CareerBot's GitHub App is uninstalled where only this
 //      workspace used the installation. Best effort: an unreachable service doesn't stop the deletion.
@@ -34,10 +40,13 @@ export const PERSON_TABLES: Record<string, { index: string; field: string } | { 
   operators: { index: "by_user", field: "userId" },
   suspensions: { index: "by_user", field: "userId" },
   adminLog: { kept: "operator audit log" },
+  emails: { kept: "the log of email CareerBot sent, naming the operator who sent it" },
+  notices: { kept: "the notices an operator sent, naming the operator who sent each" },
 };
 
-// The workspace's tables in the order they're deleted: jobs first, so no work carries on writing.
-export const ORDER = ["jobs", ...Object.keys(WORKSPACE_TABLES).filter((t) => t !== "jobs").sort()];
+// The workspace's tables in the order they're deleted: jobs first, so no work carries on writing, and adminTotals last
+// so operator reports don't read a deleted total while usage/charges are still being removed.
+export const ORDER = ["jobs", ...Object.keys(WORKSPACE_TABLES).filter((t) => t !== "jobs" && t !== "adminTotals").sort(), "adminTotals"];
 const SHAPES = Object.fromEntries(ORDER.map((t) => [t, shapeOf(schema.tables[t as keyof typeof schema.tables].validator)]));
 
 // Rows deleted per run of a page.
@@ -93,6 +102,7 @@ async function begin(ctx: MutationCtx, userId: Id<"users">, by: Deletion["by"]) 
   if (workspace && (await ctx.db.get(workspace))?.demo) throw new ConvexError("The demo’s account can’t be deleted.");
   const id = await ctx.db.insert("accountDeletions", { userId, workspace, by, step: workspace ? "revoking" : "signingOut", table: 0, deleted: 0, beat: Date.now() });
   if (workspace) {
+    await cancelBillingOf(ctx, workspace);
     await ctx.scheduler.runAfter(0, internal.accountDelete.revoke, { id });
     await ctx.scheduler.runAfter(REVOKE_WAIT_MS, internal.accountDelete.revoked, { id });
   } else await ctx.scheduler.runAfter(by === "self" ? GRACE_MS : 0, internal.accountDelete.finish, { id });
@@ -193,12 +203,14 @@ export const revoke = internalAction({
   },
 });
 
-// Revoking is done (or took too long): on to the rows.
+// Revoking is done (or took too long): on to the rows, the subscription copied out to be cancelled first (again, for a
+// deletion started before that was done at the start; it does nothing the second time).
 export const revoked = internalMutation({
   args: { id: v.id("accountDeletions") },
   handler: async (ctx, { id }) => {
     const row = await ctx.db.get(id);
     if (row?.step !== "revoking") return;
+    if (row.workspace) await cancelBillingOf(ctx, row.workspace);
     await ctx.db.patch(id, { step: "deleting", beat: Date.now() });
     await ctx.scheduler.runAfter(0, internal.accountDelete.purge, { id });
   },
@@ -210,8 +222,10 @@ async function pageOf(ctx: QueryCtx, table: string, workspaceId: Id<"workspaces"
   const index = WORKSPACE_TABLES[table].index;
   const t = table as TableNames;
   if (index) {
-    const page = await ctx.db.query(t).withIndex(index as never, fieldIs("workspaceId", workspaceId)).take(PAGE);
-    return { rows: page, done: page.length < PAGE, cursor: undefined };
+    // Large history pages can hit the read limit long before PAGE rows. Deleted rows are gone on the next pass.
+    const page = await ctx.db.query(t).withIndex(index as never, fieldIs("workspaceId", workspaceId))
+      .paginate({ numItems: PAGE, cursor: null, maximumBytesRead: 4 * 1024 * 1024 });
+    return { rows: page.page, done: page.isDone, cursor: undefined };
   }
   const page = await ctx.db.query(t).paginate({ cursor: cursor ?? null, numItems: PAGE });
   return { rows: page.page.filter((d) => "workspaceId" in d && d.workspaceId === workspaceId), done: page.isDone, cursor: page.continueCursor };
@@ -219,7 +233,8 @@ async function pageOf(ctx: QueryCtx, table: string, workspaceId: Id<"workspaces"
 
 // Whether a workspace still has rows in a table (by its workspace index; false for one without).
 export async function anyLeft(ctx: QueryCtx, table: string, workspaceId: Id<"workspaces">) {
-  return !!WORKSPACE_TABLES[table].index && (await pageOf(ctx, table, workspaceId, undefined)).rows.length > 0;
+  const index = WORKSPACE_TABLES[table].index;
+  return !!index && !!(await ctx.db.query(table as TableNames).withIndex(index as never, fieldIs("workspaceId", workspaceId)).first());
 }
 
 // Deletes one page of a workspace's rows in a table, with the stored files they name: how many went, whether the table
@@ -262,7 +277,8 @@ export const purge = internalMutation({
 });
 
 // The last step: the workspace row, the person's membership, sign-in accounts and sessions, rows naming them, a waitlist
-// entry and an invite for their email (so they can be invited again), and the person.
+// entry and an invite for their email (so they can be invited again), and the person; then an email to the address
+// they had, read before the person goes, that it's done (where email is set up).
 export const finish = internalMutation({
   args: { id: v.id("accountDeletions") },
   handler: async (ctx, { id }) => {
@@ -292,6 +308,7 @@ export const finish = internalMutation({
     }
     if (user) await ctx.db.delete(userId);
     await ctx.db.patch(id, { step: "done", beat: Date.now() });
+    if (email) await sendLater(ctx, { to: email, kind: "deleted", ...deletedEmail(siteUrl(), { email }) });
     await ctx.scheduler.runAfter(KEEP_MS, internal.accountDelete.forget, { id });
   },
 });

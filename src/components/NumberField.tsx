@@ -38,13 +38,11 @@ export function NumberField({
   className?: string;
 }) {
   const format = (n: number) => n.toLocaleString("en-US", currency ? { style: "currency", currency: "USD", minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 6 });
-  const [text, setText] = useState(value === null ? "" : format(value));
-  const [seen, setSeen] = useState(value);
-  const [problem, setProblem] = useState<string>();
-  if (value !== seen) {
-    setSeen(value);
-    setText(value === null ? "" : format(value));
-  }
+  // Keep typed text while editing or waiting for a save. Blur after Enter must not submit it
+  // again or put it back over a later value (for example, when clicking Undo).
+  const [draft, setDraft] = useState<{ from: number | null; text: string; submitted?: boolean; problem?: string }>();
+  if (draft && draft.from !== value) setDraft(undefined);
+  const text = draft?.text ?? (value === null ? "" : format(value));
   // What the text reads as: a number, null for empty, or what's wrong.
   const check = (t: string): { n: number | null } | { problem: string } => {
     if (!t.trim()) return { n: null };
@@ -56,13 +54,14 @@ export function NumberField({
     return { n };
   };
   const commit = (n: number | null) => {
-    setProblem(undefined);
-    setText(n === null ? "" : format(n));
-    if (n !== value) onChange(n);
+    if (n === value) return setDraft(undefined);
+    setDraft({ from: value, text: n === null ? "" : format(n), submitted: true });
+    onChange(n);
   };
   const save = () => {
+    if (!draft || draft.submitted) return;
     const read = check(text);
-    if ("problem" in read) setProblem(read.problem);
+    if ("problem" in read) setDraft({ ...draft, problem: read.problem });
     else commit(read.n);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -75,7 +74,7 @@ export function NumberField({
     commit(Math.min(max ?? Infinity, Math.max(min ?? -Infinity, Number(next.toFixed(6)))));
   };
   return (
-    <Field label={label} hideLabel={hideLabel} className={className} error={problem} hint={hint}>
+    <Field label={label} hideLabel={hideLabel} className={className} error={draft?.problem} hint={hint}>
       {(props) => (
         <Input
           {...props}
@@ -92,9 +91,10 @@ export function NumberField({
           value={text}
           placeholder={placeholder}
           onChange={(e) => {
-            setText(e.target.value);
             // Once it has said what's wrong, it says when it's right again.
-            if (problem && !("problem" in check(e.target.value))) setProblem(undefined);
+            const next = e.target.value;
+            const read = draft?.problem ? check(next) : null;
+            setDraft({ from: value, text: next, problem: read && "problem" in read ? read.problem : undefined });
           }}
           onBlur={save}
           onKeyDown={onKeyDown}

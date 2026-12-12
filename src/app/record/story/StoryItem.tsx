@@ -3,7 +3,7 @@
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { Button } from "@/components/Button";
@@ -26,17 +26,20 @@ import { toast } from "@/components/Toast";
 import { Tooltip } from "@/components/Tooltip";
 import { WritingArea } from "@/components/WritingArea";
 import { aboutUsd } from "../../costs";
-import { useDemo } from "../../demo/demo";
-import { useBar, useCommands } from "../../shell/ShellContext";
+import { useBar, useCommands, useConfirm } from "../../shell/ShellContext";
 import { docsHref, STORY_GUIDE } from "../../today/steps";
 import { Proposals, type Run, useProposals, useRoleNames } from "./Proposals";
+import { StoryUpdate } from "./StoryUpdate";
+import { storyDraft } from "./storyDraft";
 import { Compare, type Pair, type Story, VersionList } from "./Versions";
 import { EXPLAIN, when, wordCount, wordsLabel } from "./words";
+import { factsOn } from "../../../../convex/factsSwitch";
 
-// One story or quick note, open beside the list: written in place (saved when you leave the text, or with ⌘S; each save
+// One story or quick note, open beside the list: written in place (saved on blur, or with ⌘S or Ctrl+S; each save
 // is a version), or talked in with Talk (⇧T; saved when they stop), read with R (the one Amber action), what the read
-// proposed on the Proposals tab, and its details and notes beside it. Versions (⇧V) opens beside it and turns the item
-// into the comparison of two versions.
+// proposed on the Proposals tab, its details and notes beside it, and under Read, what they corrected in its facts
+// since, to write into it (StoryUpdate). Versions (⇧V) opens beside it and turns the item into the comparison of two
+// versions.
 
 export type Third = "versions" | null;
 export type Nav = { at: number; of: number; onMove: (by: number) => void; back: { label: string; onBack: () => void } };
@@ -64,12 +67,14 @@ type Props = {
 export function StoryItem(props: Props) {
   const story = useQuery(api.narratives.get, { id: props.id });
   const run = useQuery(api.extract.runFor, { narrativeId: props.id });
-  if (story === undefined || run === undefined) return null;
+  const current = useQuery(api.workspaces.current);
+  if (!current || story === undefined || run === undefined) return null;
   if (story === null) return <p className="p-8 text-body-sm leading-body-sm text-muted">This story isn’t in your record anymore.</p>;
-  return <Item {...props} story={story} run={run} />;
+  const workspace = current.demo ? null : current.id;
+  return <Item key={workspace} {...props} workspace={workspace} story={story} run={run} />;
 }
 
-function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, onDeleted, story, run }: Props & { story: Story; run: Run }) {
+function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, onDeleted, story, run, workspace }: Props & { story: Story; run: Run; workspace: string | null }) {
   const small = size === "small";
   const note = story.kind === "note";
   const noun = note ? "note" : "story";
@@ -85,33 +90,24 @@ function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, 
   const link = useMutation(api.narratives.link);
   const [deleting, setDeleting] = useState(false);
 
-  // The text as written here; `base` is what was last saved, so a restore elsewhere shows unless they're mid-change.
-  const [draft, setDraft] = useState({ title: story.title, body: story.body });
-  const [base, setBase] = useState({ title: story.title, body: story.body });
-  if (base.title !== story.title || base.body !== story.body) {
-    setBase({ title: story.title, body: story.body });
-    if (draft.title === base.title && draft.body === base.body) setDraft({ title: story.title, body: story.body });
-  }
-  const dirty = draft.body !== story.body || (draft.title.trim() !== "" && draft.title.trim() !== story.title);
-  const [saving, setSaving] = useState(false);
-  // In the demo, leaving a field or the story doesn't save: nothing would be kept, and the refusal would show with no
-  // click. Save and ⌘S still say why.
-  const demo = useDemo();
+  const demo = workspace === null;
+  const ask = useConfirm();
+  const [editor] = useState(() => storyDraft(
+    story,
+    workspace ? { workspace, id } : null,
+    (text, expectedVersion) => save({ id, ...text, expectedVersion }),
+    (error) => failed(error, "Couldn’t save your last changes."),
+  ));
+  const { draft, dirty, saving, recovered, conflict, backupFailed } = useSyncExternalStore(editor.subscribe, editor.snapshot, editor.snapshot);
+  const { edit: setDraft, save: doSave } = editor;
+  useLayoutEffect(() => editor.sync(story), [editor, story]);
+  useEffect(() => editor.flush, [editor]);
   const [again, setAgain] = useState(false);
   // Reject acts at once; Reject with a note (from ⋯) asks why first, and the decision and its reason are saved together once they save or skip it.
   const [rejecting, setRejecting] = useState(false);
   const [comparing, setComparing] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
-
-  // Saves run in order, so a second one while the first is on its way saves what was written since.
-  const doSave = () => {
-    if (!dirty) return;
-    setSaving(true);
-    void save({ id, title: draft.title, body: draft.body })
-      .then(() => setDraft((d) => (d.title.trim() ? d : { ...d, title: story.title })), (e: unknown) => failed(e, "Couldn’t save it."))
-      .finally(() => setSaving(false));
-  };
 
   // Talk: each finished phrase goes into the body; while listening, the words of this time show under what was there
   // (`split`: where they start) and the text above stays editable. Stop saves once the last words are in.
@@ -121,7 +117,10 @@ function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, 
   const [split, setSplit] = useState<number | null>(null);
   const talk = useTalk({
     onStart: () => setSplit(draft.body.replace(/\s+$/, "").length),
-    onWords: (text, first) => setDraft((d) => ({ ...d, body: addSpoken(d.body, text, first) })),
+    onWords: (text, first) => {
+      const d = editor.snapshot().draft;
+      setDraft({ ...d, body: addSpoken(d.body, text, first) });
+    },
     onStopped: () => {
       setSplit(null);
       doSave();
@@ -135,19 +134,7 @@ function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, 
   useTalkKey(talk, !!canTalk && showWriting);
   const spoken = split === null ? "" : draft.body.slice(split).replace(/^\s+/, "");
   // In the demo nothing saves when they stop, so the label says so.
-  const savedLabel = saving ? "Saving…" : dirty ? (demo ? "Not saved in the demo" : "Saves when you stop") : <Saved />;
-  // Leaving the story saves what was written.
-  const latest = useRef({ dirty, draft, save, id, demo });
-  useEffect(() => {
-    latest.current = { dirty, draft, save, id, demo };
-  });
-  useEffect(
-    () => () => {
-      const l = latest.current;
-      if (l.dirty && !l.demo) void l.save({ id: l.id, title: l.draft.title, body: l.draft.body }).catch(() => toast({ message: "Couldn’t save your last changes.", icon: "failed" }));
-    },
-    [],
-  );
+  const savedLabel = saving ? "Saving…" : conflict ? "Unsaved changes" : dirty ? (demo ? "Not saved in the demo" : "Saves when you stop") : <Saved />;
   useEffect(() => {
     if (!fresh) return;
     titleRef.current?.focus();
@@ -161,8 +148,10 @@ function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, 
   const cost = aboutUsd(run?.lastRead ? costs?.readRevision : costs?.read);
   const readReason = story.rejected ? "Restore it first" : empty ? "Write something first" : listening ? "Stop talking first" : dirty ? "Save your changes first" : undefined;
   const readDetail = run?.lastRead
-    ? `Reads what changed since version ${run.lastRead} for new facts and updates to the ones already in your record. What it proposes waits in Review.`
-    : `Reads this ${noun} for roles, facts and context for your record. What it proposes waits in Review.`;
+    ? factsOn()
+      ? `Reads what changed since version ${run.lastRead} for new facts and updates to the ones already in your record. What it proposes waits in Review.`
+      : `Reads what changed since version ${run.lastRead} for roles and context it adds or corrects. What it proposes waits in Review.`
+    : `Reads this ${noun} for ${factsOn() ? "roles, facts and context" : "the roles it covers and context"} for your record. What it proposes waits in Review.`;
   const readNote = cost ?? "Uses your AI budget";
   const canRead = !story.rejected && !thisVersion;
   const read = () => {
@@ -216,13 +205,17 @@ function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, 
     );
   };
   const deleteIt = (choice: { unreviewed: boolean; approved: boolean }) => {
-    latest.current.dirty = false;
+    editor.deleting(true);
     void remove({ id, ...choice }).then(
       ({ facts }) => {
+        editor.deleted();
         toast({ message: `Deleted the ${story.title} ${noun}${facts ? ` and ${facts === 1 ? "1 fact" : `${facts} facts`}` : ""}`, icon: "delete" });
         onDeleted();
       },
-      (e: unknown) => failed(e, "Couldn’t delete it."),
+      (e: unknown) => {
+        editor.deleting(false);
+        failed(e, "Couldn’t delete it.");
+      },
     );
   };
   const toggleVersions = () => {
@@ -271,37 +264,45 @@ function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, 
     },
   ];
 
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.preventDefault();
+      if (!e.repeat) doSave();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.repeat || busyElsewhere(e)) return;
+    if (e.key === "V" && e.shiftKey) {
+      e.preventDefault();
+      toggleVersions();
+    } else if (e.key === "Escape" && versionsOpen && size === "medium") {
+      e.preventDefault();
+      onPair(null);
+    } else if (e.key === "r" && !e.shiftKey && canRead && !small) {
+      e.preventDefault();
+      read();
+    }
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        doSave();
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.repeat || busyElsewhere(e)) return;
-      if (e.key === "V" && e.shiftKey) {
-        e.preventDefault();
-        toggleVersions();
-      } else if (e.key === "Escape" && versionsOpen && size === "medium") {
-        e.preventDefault();
-        onPair(null);
-      } else if (e.key === "r" && !e.shiftKey && canRead && !small) {
-        e.preventDefault();
-        read();
-      }
-    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
 
+  // Palette entries change only when their labels or availability change. Their actions
+  // still use the current read guards, tab and speech session.
+  const actions = { read, toggleVersions, talk, onTab, restoreIt, rejectIt };
+  const latest = useRef(actions);
+  useLayoutEffect(() => {
+    latest.current = actions;
+  });
   const commands = useMemo(
     (): Command[] => [
-      ...(canRead ? [{ id: "story-read", group: story.title, label: `Read ${story.title}`, icon: "tryAgain" as const, keys: "R", onSelect: read }] : []),
-      { id: "story-save", group: story.title, label: "Save", icon: "done", keys: "⌘S", onSelect: doSave },
-      { id: "story-versions", group: story.title, label: "Versions", icon: "time", keys: "⇧V", onSelect: toggleVersions },
+      ...(canRead ? [{ id: "story-read", group: story.title, label: `Read ${story.title}`, icon: "tryAgain" as const, keys: "R", onSelect: () => latest.current.read() }] : []),
+      ...(conflict ? [] : [{ id: "story-save", group: story.title, label: "Save", icon: "done" as const, keys: "⌘S", onSelect: doSave }]),
+      { id: "story-versions", group: story.title, label: "Versions", icon: "time", keys: "⇧V", onSelect: () => latest.current.toggleVersions() },
       ...(canTalk && !versionsOpen
         ? [listening
-            ? { id: "story-talk", group: story.title, label: "Stop talking", icon: "stop" as const, keys: "⇧T", onSelect: talk.stop }
+            ? { id: "story-talk", group: story.title, label: "Stop talking", icon: "stop" as const, keys: "⇧T", onSelect: () => latest.current.talk.stop() }
             : {
                 id: "story-talk",
                 group: story.title,
@@ -309,40 +310,45 @@ function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, 
                 icon: "talk" as const,
                 keys: "⇧T",
                 onSelect: () => {
-                  onTab("story");
-                  talk.start();
+                  latest.current.onTab("story");
+                  latest.current.talk.start();
                 },
               }]
         : []),
-      { id: "story-proposals", group: story.title, label: "What the read proposed", icon: "review", onSelect: () => onTab("proposals") },
+      { id: "story-proposals", group: story.title, label: "What the read proposed", icon: "review", onSelect: () => latest.current.onTab("proposals") },
       ...(againReason ? [] : [{ id: "story-again", group: story.title, label: "Read again…", icon: "tryAgain" as const, onSelect: () => setAgain(true) }]),
       ...(story.rejected
-        ? [{ id: "story-restore", group: story.title, label: `Restore ${story.title}`, icon: "undo" as const, onSelect: restoreIt }]
+        ? [{ id: "story-restore", group: story.title, label: `Restore ${story.title}`, icon: "undo" as const, onSelect: () => latest.current.restoreIt() }]
         : [
-            { id: "story-reject", group: story.title, label: `Reject ${story.title}`, icon: "reject" as const, onSelect: () => rejectIt() },
+            { id: "story-reject", group: story.title, label: `Reject ${story.title}`, icon: "reject" as const, onSelect: () => latest.current.rejectIt() },
             { id: "story-reject-note", group: story.title, label: `Reject ${story.title} with a note…`, icon: "reject" as const, onSelect: () => setRejecting(true) },
           ]),
       { id: "story-delete", group: story.title, label: `Delete ${noun}…`, icon: "delete", onSelect: () => setDeleting(true) },
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [story, canRead, againReason, dirty, draft, third, canTalk, listening, versionsOpen],
+    [story.title, story.rejected, canRead, againReason, conflict, doSave, canTalk, listening, versionsOpen, noun],
   );
   useCommands(commands);
 
   const proposals = useProposals(id, run?.lastRead ?? null);
   const phoneVersions = small && third === "versions";
+  const saveBar = useMemo(() => small ? ({
+    kind: "actions" as const,
+    actions: (
+      <Button size="lg" variant="primary" className="flex-1" loading={saving} loadingLabel="Saving" detail="Saves what you wrote as a new version." note="Free · Earlier versions stay in Versions" onClick={doSave}>
+        Save
+      </Button>
+    ),
+  }) : null, [small, saving, doSave]);
   useBar(
     small && rejecting
       ? { kind: "reason", decision: "Reject", picks: REJECT_PICKS, onDone: ({ reason }) => rejectIt(reason) }
+      : small && !phoneVersions && !listening && dirty
+      ? conflict ? null : saveBar
       : small && !phoneVersions
       ? {
           kind: "actions",
           actions: listening ? (
             <Listening talk={talk} saved={savedLabel} look="bar" />
-          ) : dirty ? (
-            <Button size="lg" variant="primary" className="flex-1" loading={saving} loadingLabel="Saving" detail="Saves what you wrote as a new version." note="Free · Earlier versions stay in Versions" onClick={doSave}>
-              Save
-            </Button>
           ) : (
             <>
               <Button size="lg" iconOnly icon="time" aria-label="Versions" detail={EXPLAIN.versions.detail} note={EXPLAIN.versions.note} onClick={toggleVersions} />
@@ -401,8 +407,8 @@ function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, 
     <span className="text-body-sm leading-body-sm text-muted">Saving…</span>
   ) : dirty ? (
     <span className="flex items-center gap-3 text-body-sm leading-body-sm text-muted">
-      Unsaved changes
-      {!small && (
+      {recovered ? "Recovered draft" : "Unsaved changes"}
+      {!small && !conflict && (
         <KeyHint keys="⌘S" onClick={doSave}>
           Save
         </KeyHint>
@@ -514,6 +520,34 @@ function Item({ id, size, nav, tab, onTab, third, onThird, pair, onPair, fresh, 
           {talkHead}
         </div>
       ) : null}
+      {backupFailed && <p role="alert" className="text-body-sm leading-body-sm text-caution-text">Couldn’t keep a draft on this device. Save before leaving.</p>}
+      {conflict && !versionsOpen && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="alert" className="w-full text-body-sm leading-body-sm text-caution-text">
+            Version {story.version} was saved since this draft. Check Versions before saving.
+          </p>
+          <Button
+            loading={saving}
+            detail="Makes your draft the latest version."
+            note="Free · Earlier versions stay in Versions"
+            onClick={() => editor.saveOver(story.version)}
+          >
+            Save as new version
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={saving}
+            detail="Deletes the unsaved draft on this device and shows the latest saved version."
+            note="Free · Asks first · can’t be undone"
+            onClick={async () => {
+              if (await ask({ title: "Discard draft?", body: "Your unsaved changes will be lost.", confirmLabel: "Discard" })) editor.discard();
+            }}
+          >
+            Discard draft
+          </Button>
+        </div>
+      )}
+      {!versionsOpen && !story.rejected && !rejecting && <StoryUpdate id={id} reason={listening ? "Stop talking first" : dirty ? "Save your changes first" : undefined} />}
     </div>
   );
 
@@ -734,7 +768,7 @@ function ReadAgain({ open, onOpenChange, title, version, cost, onRead }: { open:
       }
     >
       <p className="text-body-sm leading-body-sm text-muted">
-        {title} · version {version} · only new facts are added
+        {title} · version {version} · only {factsOn() ? "new facts are" : "what’s new is"} added
       </p>
       <Field label="What did it miss? (optional)">
         {(props) => <Textarea {...props} rows={2} value={lookFor} onChange={(e) => setLookFor(e.target.value)} placeholder="The plant move, the safety award" />}

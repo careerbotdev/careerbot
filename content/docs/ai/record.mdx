@@ -1,14 +1,13 @@
 ---
 title: Keeping the record clean
-description: "The steps that read across what you approved: insights, skills, duplicates, same work and your GitHub projects."
+description: "The steps that read across your stories and what you approved: insights, skills and your GitHub projects."
 nav: Keeping the record clean
 sources:
   - docs/architecture/model.c4
   - convex/insights.ts
+  - convex/freshLook.ts
   - convex/skills.ts
   - convex/skillNames.ts
-  - convex/duplicates.ts
-  - convex/sameWork.ts
   - convex/projects.ts
   - convex/repoReader.ts
   - src/app/record/roles/actions.ts
@@ -17,9 +16,9 @@ sources:
   - src/app/record/projects/ProjectItem.tsx
 ---
 
-Once you've approved facts, a few steps read across them: to say what's true of you across jobs, to list your skills
-once, to catch facts said twice, and to add your GitHub projects. Each proposes; nothing in your record changes until
-you decide in <Screen id="record" /> or <Screen id="review" />.
+Once your stories are read, a few steps read across them: to say what's true of you across jobs, to list your skills
+once, and to add your GitHub projects. Each proposes; nothing in your record changes until you decide in
+<Screen id="record" /> or <Screen id="review" />.
 
 ## The steps
 
@@ -27,48 +26,30 @@ you decide in <Screen id="record" /> or <Screen id="review" />.
 
 ## Insights
 
-<AiStep id="insights" /> reads across your approved roles, facts, context, directions and projects, the way a career
-editor would, and proposes things that are true of you across jobs that you may never have put into words. Each insight
-cites the approved facts it rests on; an insight left with no approved fact behind it is dropped. A project's facts
-count as evidence just like a role's.
+<AiStep id="insights" /> reads your stories, whole, with your approved roles, context, directions and projects, the way
+a career editor would, and proposes things that are true of you across jobs that you may never have put into words. Each
+insight quotes the words of your stories it rests on; an insight left with no quote that's really in your stories is
+dropped. A project's story counts as evidence just like a job's.
 
-It runs on its own, quietly, once a story or project is fully reviewed: nothing left from it to approve or reject. It
-also runs when you choose **Find new insights**. It needs at least two approved facts. It never brings back an insight
-you rejected, and doesn't repeat one you already have or one waiting for review.
+It runs on its own, quietly, once a story has been read, and when you approve a role or project. It also runs when you
+choose **Find new insights**. It never brings back an insight you rejected, and doesn't repeat one you already have or
+one waiting for review.
 
 ## Skills, tools and certifications
 
-<AiStep id="gatherSkills" /> runs on its own once a story or project has nothing left to review (and again when you
-approve one of the story's roles after that), and when you choose **Gather** on Skills and tools in Record. It reads
-your approved roles' skills and tools, your approved projects' stacks and your approved facts, and proposes each skill,
-tool and certification once, named the way resumes and postings name it, with where your record shows it. Each item is
-one thing: "Radio advertising and media buying" is two skills, unless the joined name is itself one thing, like Mergers
-and Acquisitions. Skills are written in Title Case (Radio Advertising, Customer Onboarding, Go-to-Market Strategy),
-keeping acronyms and brands as they're written (SEO, B2B, iOS, HubSpot); tools and certifications keep their official
-names, and a name you edited stays exactly as you wrote it. A skill still waiting for review that combines two things is
-split into two. Vague ones are flagged as low value, and near-duplicates are offered as merges. It never merges anything
-you approved, and never pairs two items you kept apart. A rejected skill is never proposed again, in any spelling or
-casing.
+<AiStep id="gatherSkills" /> runs on its own once a story has been read and when you approve a role or project, and when
+you choose **Gather** on Skills and tools in Record. It reads your approved roles' skills and tools, your approved
+projects' stacks and your stories, and proposes each skill, tool and certification once, named the way resumes and
+postings name it, with where your record shows it. Certifications, licenses and credentials are found in your stories
+here. Each item is one thing: "Radio advertising and media buying" is two skills, unless the joined name is itself one
+thing, like Mergers and Acquisitions. Skills are written in Title Case (Radio Advertising, Customer Onboarding,
+Go-to-Market Strategy), keeping acronyms and brands as they're written (SEO, B2B, iOS, HubSpot); tools and
+certifications keep their official names, and a name you edited stays exactly as you wrote it. A skill still waiting for
+review that combines two things is split into two. Vague ones are flagged as low value, and near-duplicates are offered
+as merges. It never merges anything you approved, and never pairs two items you kept apart. A rejected skill is never
+proposed again, in any spelling or casing.
 
 Resumes list only the skills you approved here.
-
-## Duplicates
-
-<AiStep id="duplicatesStep" /> runs only when you choose **Find duplicates** in Record, or **Find facts said twice**
-in Review. It looks within each role for facts that say the same thing, often one from each of two stories, and flags
-them. Nothing changes until you choose: **Merge** keeps one wording with both facts' sources, history and notes;
-**Keep both** keeps them apart, and that pair is never flagged again. A new search replaces the last one's flags.
-
-## Same work
-
-When a project is linked to a role, its facts and the role's facts often tell the same work twice: once from the
-repository, once from your story. <AiStep id="sameWorkStep" /> runs when you link a project to a role, and when you
-choose **Find same work**. It reads the approved facts of the project and of that role and suggests pairs that describe
-the same work, the richer one as the lead.
-
-**Connect** links the two facts without touching their words: resumes then write one line for them, from the lead, with
-the other as context. **Keep separate** means that pair is never suggested again. Unlinking or relinking the project
-drops the suggestions still waiting.
 
 ## Reading a project
 
@@ -79,9 +60,10 @@ repository and nothing else.
 
 Secret-looking files, like env files, keys and certificates, are never fetched, and anything that looks like a
 password, key or token inside what is read is redacted before it goes to the AI. A large repository is read in parts,
-then the facts from those parts are merged into at most six.
+and the story is built up part by part.
 
-It proposes the project and facts about it, each citing the files it came from; a fact citing no file it read is
-flagged. It is told to write plainly: you built it, tools are tools, no inflated labels. The project and its facts wait
-in Review. Only approved ones reach insights, directions, role ranking and resumes. **Read again** on a project reads it
-against your record as it is now, and keeps what you approved or wrote.
+It proposes the project, with its summary and stack, and writes the project's story: an account of the work told in
+your voice from what the repository shows. It is told to write plainly: you built it, tools are tools, no inflated
+labels. The story is yours, in Record's Story, to edit like any other; read it and put right what the repository can't
+know. The project waits in Review, and its story counts only while the project is approved. **Read again** on a project
+reads its summary and stack again, and writes its story only if it has none: a story it has stays as you left it.

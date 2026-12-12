@@ -11,7 +11,7 @@ import { DEMO, SELF_HOSTED, WEBSITE } from "../mode";
 // careerbot.dev itself, for links from a build that isn't it: the demo's Leave the demo, Get notified and Privacy.
 export const CAREERBOT_URL = "https://careerbot.dev";
 // The demo's way in (its own deployment and build, mode.ts), from the build's DEMO_URL: the demo's address
-// (https://demo.careerbot.dev), in Infisical dev and prod and inlined by next.config.ts. It's set once the demo is live,
+// (https://demo.careerbot.dev), in Sigillo dev and prod and inlined by next.config.ts. It's set once the demo is live,
 // so careerbot.dev never links to a demo that isn't there: unset, Home has no Open the demo, Questions doesn't offer it
 // and /demo on careerbot.dev isn't sent anywhere (next.config.ts).
 export const DEMO_URL = process.env.DEMO_URL ? new URL("/demo", process.env.DEMO_URL).href : undefined;
@@ -19,6 +19,16 @@ export const DEMO_URL = process.env.DEMO_URL ? new URL("/demo", process.env.DEMO
 export const SOURCE_URL = "https://github.com/careerbotdev/careerbot";
 // Where people on careerbot.dev write for help, or to ask for more AI allowance in the beta (Settings, Budgets).
 export const SUPPORT_EMAIL = "team@careerbot.dev";
+// Problems with CareerBot itself, for a self-hosted copy (whose own owner runs it, so careerbot.dev's email can't help).
+export const ISSUES_URL = `${SOURCE_URL}/issues`;
+// Getting help: the footer's link to the docs' Getting help page (in every build), and ⌘K's Contact support, which
+// writes to careerbot.dev's people (the demo is careerbot.dev's too) or, on a self-hosted copy, opens a GitHub issue.
+export const SUPPORT = {
+  page: { label: "Get help", href: "/docs/getting-help" },
+  contact: SELF_HOSTED
+    ? { label: "Contact support", detail: "Open an issue on GitHub", href: `${ISSUES_URL}/new` }
+    : { label: "Contact support", detail: `Email ${SUPPORT_EMAIL}`, href: `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("Help with CareerBot")}` },
+};
 
 // The headline. The owner picked it (2026-09-30); its last words are marked in amber. The others are kept for a later
 // wording test.
@@ -65,6 +75,11 @@ export const HEADS = {
       "CareerBot is open source under the AGPL-3.0. What you need to run your own copy, what it costs, and how it differs from the hosted version.",
     share: "CareerBot is open source under the AGPL-3.0: what you need to run your own copy, and what it costs.",
   },
+  pricing: {
+    title: "CareerBot pricing",
+    description: "CareerBot with its AI included, on your own OpenRouter key, or free to run yourself from the source. AI pauses at your allowance: never a surprise bill.",
+    share: "What CareerBot costs: AI included, on your own key, or free to run yourself.",
+  },
   questions: {
     title: "Questions about CareerBot",
     description: "How CareerBot differs from a resume builder, whether it gets you a job or makes things up, what it costs, and what happens to your data.",
@@ -85,6 +100,7 @@ export const PAGES: readonly { label: string; href: string }[] = WEBSITE
       { label: "Home", href: "/" },
       { label: "How it works", href: "/how-it-works" },
       { label: "Open source", href: "/open-source" },
+      { label: "Pricing", href: "/pricing" },
       { label: "Questions", href: "/questions" },
       DOCS_PAGE,
     ]
@@ -93,8 +109,8 @@ export const SIGN_IN_LINK = DEMO ? { label: "Open the demo", href: "/demo" } : {
 export const MENU = { open: "Menu", close: "Close" };
 
 // The footer: a line on what CareerBot is for, CareerBot elsewhere (careerbot.dev only: its GitHub, X and LinkedIn,
-// as marks), the links in two groups (Product: the pages, then the changelog and the source), then the licence and
-// Privacy.
+// as marks), the links in three groups (Product: the pages, then the changelog and the source; Account; Help: getting
+// help and, on careerbot.dev, its status), then the licence, Terms and Privacy.
 export const FOOTER = {
   description: "Aim at the right roles, tailor every application and start real conversations.",
   elsewhere: [
@@ -104,10 +120,14 @@ export const FOOTER = {
   ] as const,
   product: "Product",
   account: "Account",
+  help: "Help",
+  // careerbot.dev's incident notes (none on a self-hosted copy or the demo).
+  status: { label: "Status", href: "/status" },
   changelog: { label: "Changelog", href: "/changelog" },
   source: { label: "Source on GitHub", href: SOURCE_URL },
   licence: "© 2026 CareerBot. Open source under the AGPL-3.0.",
-  // careerbot.dev's own page; the demo, which has none, links to it there.
+  // careerbot.dev's own pages; the demo, which has none, links to them there.
+  terms: { label: "Terms", href: DEMO ? `${CAREERBOT_URL}/terms` : "/terms" },
   privacy: { label: "Privacy", href: DEMO ? `${CAREERBOT_URL}/privacy` : "/privacy" },
 };
 
@@ -423,7 +443,7 @@ export const FAQ = [
   },
   {
     q: "What does it cost?",
-    a: "The open-source version is free to run. You pay for the AI and company data you use, and for Convex beyond its free plan. We’ll share pricing for the hosted version before it opens.",
+    a: "The hosted version is $19 a month with its AI included, or $9 a month on your own OpenRouter key; AI pauses at your allowance, so there’s never a surprise bill, and you can top up. The open-source version is free to run: you pay for the AI and company data you use, and for Convex beyond its free plan.",
   },
   {
     q: "What happens to my data?",
@@ -435,6 +455,25 @@ export const FAQ = [
   },
 ];
 export const QUESTIONS = { heading: "Questions", all: "All questions" };
+
+// Pricing (Pricing.tsx): the page's heading, Home's line under it, a price's period, running it yourself, and the notes
+// under the plans.
+export const PRICING = {
+  heading: "Pricing",
+  sub: "No surprise bills.",
+  all: "See pricing",
+  free: "Free",
+  per: { month: "a month", year: "a year" },
+  yourself: {
+    name: "Run it yourself",
+    summary: "The same CareerBot on your own computer or server, from the source on GitHub.",
+    features: ["Your own AI and company data keys", "Everything stays in your own accounts", "Open source under the AGPL-3.0"],
+  },
+  topUps: (amounts: string) => `Need more AI? Top up with ${amounts} from Settings; it lasts until it’s used. Prices are in US dollars; cancel any time.`,
+  invite: "Sign-ups are by invitation for now. Join the waitlist below and we’ll email you when there’s room.",
+  open: "Choose a plan to sign up. You pay through Stripe, and can cancel any time.",
+  choose: (name: string) => `Choose ${name}`,
+};
 // Questions' way to try it (DEMO_URL), before When can I use it?, while the demo is live.
 export const DEMO_QUESTION = {
   q: "Can I try it first?",
@@ -448,6 +487,8 @@ export const CLOSING = { heading: "Stop applying into the void.", cta: "Get noti
 // The sign-in page: the hosted version is invite-only while it's tested.
 export const SIGN_IN = {
   heading: "Sign in",
+  // Under the sign-in buttons on careerbot.dev: signing in accepts the terms (Terms.tsx).
+  agree: { before: "By continuing you agree to the", and: "and", after: "." },
   tag: "Invite only",
   body: "The hosted version of CareerBot is invite-only while we test it. Sign in with the account you were invited with.",
   waitlist: { ask: "Not invited?", link: "Get notified when it opens" },
@@ -457,6 +498,19 @@ export const SIGN_IN = {
     body: "Join the waitlist and we’ll email you when the hosted version opens.",
     other: "Try another account",
   },
+  // Sign-ups by waitlist: anyone may ask in, and is let in by hand.
+  waitlisted: {
+    heading: "CareerBot lets people in from its waitlist",
+    body: "Join it with this email and we’ll write when you’re in.",
+  },
+  // Sign-ups open: anyone may sign up, from the pricing page with a plan chosen (it's paid next, through Stripe).
+  open: {
+    tag: "Open to everyone",
+    heading: "Sign up or sign in",
+    body: "Use Google or GitHub. Your record, stories and resumes stay yours.",
+    plan: (name: string, price: string | null) => (price ? `Your plan: ${name}, ${price}. You pay through Stripe next.` : `Your plan: ${name}, free.`),
+    change: "Change plan",
+  },
 };
 
 // An invite's page (/invite/<token>; InviteScreen): what the beta is, then the ways to sign in. included: what comes
@@ -465,11 +519,14 @@ export const SIGN_IN = {
 export const INVITE = {
   heading: "You’re invited",
   body: (email: string) => `CareerBot’s hosted version is invite-only while we test it. Sign in with the Google or GitHub account for ${email}.`,
-  // Without CareerBot's AI set up here, the AI runs on their own OpenRouter key and OpenRouter bills them for it.
-  included: (allowance: string | null) =>
-    allowance
-      ? [`AI included, up to ${allowance} a month`, "No card and no charge", "Your record, stories and resumes stay yours"]
-      : ["The AI runs on your own OpenRouter key, and OpenRouter bills you for it", "No charge from CareerBot", "Your record, stories and resumes stay yours"],
+  // Without AI included (no CareerBot AI here, or a plan where they bring their own key), it runs on their own OpenRouter
+  // key and OpenRouter bills them for it. price: the plan's ("$19 a month"), paid through Stripe once they're in; null:
+  // free.
+  included: (allowance: string | null, price: string | null = null) => [
+    allowance ? `AI included, up to ${allowance} a month` : "The AI runs on your own OpenRouter key, and OpenRouter bills you for it",
+    price ? `${price}, paid through Stripe once you’re in` : allowance ? "No card and no charge" : "No charge from CareerBot",
+    "Your record, stories and resumes stay yours",
+  ],
   expired: { heading: "This invite has expired", body: "Invites last 14 days. Ask the person who invited you for a new link. Already signed up? Sign in with the account you used." },
   revoked: { heading: "This invite was withdrawn", body: "Ask the person who invited you if you think that’s a mistake. Already signed up? Sign in with the account you used." },
   accepted: { heading: "This invite has been used", body: "Sign in with the account you signed up with." },

@@ -6,7 +6,7 @@ import { ConvexError } from "convex/values";
 import { useMemo } from "react";
 import { api } from "../../../../convex/_generated/api";
 import { duplicatePairs, sameWorkSuggestions } from "../../../../convex/factPairs";
-import { dateLabel, resumeTitle } from "../../../../convex/resumeDoc";
+import { dateLabel, resumeTitle, storyName } from "../../../../convex/resumeDoc";
 import type { BuiltOnSource } from "@/components/BuiltOn";
 import type { IconName } from "@/components/icons";
 import { toast } from "@/components/Toast";
@@ -24,6 +24,8 @@ type Story = FunctionReturnType<typeof api.narratives.list>[number];
 export type Owner = { roleKey: string } | { projectKey: string };
 
 export const FREE_UNDO = "Free · Undo with U";
+// Combining: Undo brings the facts back, but resume lines it made one stay one.
+export const COMBINE_UNDO = "Free · Undo with U brings the facts back; resume lines already made one stay one";
 // A negative decision made with a note (its ⋯ entry asks why first).
 export const NOTED = "Free · Undo with U · Why steers what’s proposed next";
 
@@ -85,12 +87,10 @@ export function useRecord(): RecordData | undefined {
   }, [items, stories]);
 }
 
-// Where a story's words come from, as a source line: "Brightwater Provisions story · version 2", "Note · One more thing about Ironbridge".
+// Where a story's words come from, as a source line (resumeDoc.storyName).
 export function storyLine(r: RecordData, narrativeId: string, version?: number) {
   const s = r.story.get(narrativeId);
-  if (!s) return "A deleted story";
-  const name = s.kind === "note" ? `Note · ${s.title}` : `${s.title} story`;
-  return version ? `${name} · version ${version}` : name;
+  return s ? storyName(s, version) : "A deleted story";
 }
 
 export const projectOf = (r: RecordData, f: Fact) => r.projects.find((p) => p.projectKey === f.projectKey);
@@ -114,11 +114,13 @@ export function sourcesOf(r: RecordData, f: Fact): BuiltOnSource[] {
   return [...quotes, ...notes, ...repo];
 }
 
-// Decisions waiting on the owner's facts, in the order they're shown: rewrites, new facts, same work, duplicates.
+// Decisions waiting on the owner's facts, in the order they're shown: rewrites, new facts, same work, facts that tell
+// one story (on the first of them), duplicates.
 export type Card =
   | { type: "rewrite"; fact: Fact }
   | { type: "fact"; fact: Fact }
   | { type: "sameWork"; fact: Fact; other: Fact; project: Project; role: Role }
+  | { type: "combine"; fact: Fact; others: Fact[]; text: string }
   | { type: "duplicate"; fact: Fact; other: Fact };
 
 export function cardsOf(r: RecordData, owner: Owner): Card[] {
@@ -131,7 +133,12 @@ export function cardsOf(r: RecordData, owner: Owner): Card[] {
     .map((s) => ({ type: "sameWork", ...s }));
   const twins = duplicatePairs(r.facts);
   const dupes: Card[] = facts.flatMap((f) => (twins.has(f.id) ? [{ type: "duplicate" as const, fact: f, other: twins.get(f.id)! }] : []));
-  return [...rewrites, ...fresh, ...same, ...dupes];
+  const stories: Card[] = facts.flatMap((f) => {
+    const c = live(f) ? f.data.combine : undefined;
+    const others = c ? c.ids.map((id) => r.facts.find((x) => x.id === id && live(x))) : [];
+    return c && others.length && others.every((o) => o) ? [{ type: "combine" as const, fact: f, others: others as Fact[], text: c.text }] : [];
+  });
+  return [...rewrites, ...fresh, ...same, ...stories, ...dupes];
 }
 
 // Facts connected as the same work, by fact id: the other fact and where it is ("Palletwise", "Senior Supply Planning Manager · Brightwater Provisions").

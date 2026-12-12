@@ -8,12 +8,12 @@ const nextConfig: NextConfig = {
   output: process.env.BUILD_STANDALONE === "1" ? "standalone" : undefined,
   // Cloudflare Workers has no Next.js image optimizer; serve images as-is (in Docker too, so both serve the same).
   images: { unoptimized: true },
-  // The site's own address (https://dev.careerbot.dev, https://careerbot.dev), from the build's Infisical environment,
+  // The site's own address (https://dev.careerbot.dev, https://careerbot.dev), from the build's Sigillo environment,
   // fixed into the build: the Worker doesn't have it at run time. The head, robots.txt and sitemap use it
   // (src/app/site/meta.ts); unset (local), they use localhost. The Docker image builds with a stand-in that its
   // start script swaps for the container's SITE_URL (docker/web-start.sh). CAREERBOT_MODE=self-hosted builds a copy
   // someone runs themselves, and CAREERBOT_MODE=demo the demo at demo.careerbot.dev (src/app/mode.ts); careerbot.dev's
-  // builds leave it unset. DEMO_URL, the demo's address (https://demo.careerbot.dev), is set in Infisical dev and prod
+  // builds leave it unset. DEMO_URL, the demo's address (https://demo.careerbot.dev), is set in Sigillo dev and prod
   // once the demo is live: only then do careerbot.dev's builds link to it (src/app/site/words.ts). The build's version,
   // package.json's (set by `pnpm release:prepare`), is NEXT_PUBLIC_CAREERBOT_VERSION: What's new compares it with the
   // last version each person saw (src/app/shell/WhatsNew.tsx).

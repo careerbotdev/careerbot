@@ -8,6 +8,10 @@ import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
 
+// Insights, gathers and questions resting on facts: pinned on, the contract for the dormant facts-on code
+// (factsSwitch).
+vi.mock("./factsSwitch", () => ({ factsOn: () => true }));
+
 const modules = import.meta.glob("./**/*.ts");
 const reply = (content: unknown) =>
   Response.json({ choices: [{ message: { content: typeof content === "string" ? content : JSON.stringify(content) } }], usage: { cost: 0.001 } });
@@ -160,6 +164,32 @@ test("finishing a narrative's review gathers skills, tools and certifications; a
   expect(await gathers()).toHaveLength(2);
 });
 
+test("a review during a running gather asks for one more, while a paused gather reads the new record itself", async () => {
+  const { t, asA, add } = await setup();
+  const gathers = () => t.run(async (ctx) => (await ctx.db.query("jobs").collect()).filter((j) => j.kind === "skills"));
+  const approveRole = async (roleKey: string) => {
+    const id = await add("role", "proposed", { employer: roleKey, title: "Analyst" }, roleKey);
+    await asA.mutation(api.extract.review, { id, status: "approved" });
+  };
+  const first = await asA.mutation(api.skills.start, {});
+  await t.mutation(internal.jobs.markStarted, { jobId: first! });
+  await approveRole("acme");
+  await approveRole("globex");
+  await t.mutation(internal.jobs.setState, { jobId: first!, status: "done" });
+  const runs = await gathers();
+  expect(runs).toMatchObject([{ status: "done" }, { status: "queued", origin: "automatic" }]);
+  const jobId = runs[1]._id;
+  await t.mutation(internal.jobs.markStarted, { jobId });
+  await approveRole("northwind");
+  await t.mutation(internal.jobs.setState, { jobId, status: "paused", pausedFor: "openrouter" });
+  await approveRole("beta");
+  expect(await asA.mutation(api.skills.start, {})).toBe(jobId);
+  await asA.mutation(api.jobs.resume, { jobId });
+  await t.mutation(internal.jobs.markStarted, { jobId });
+  await t.mutation(internal.jobs.setState, { jobId, status: "done" });
+  expect((await gathers()).map((job) => job.status)).toEqual(["done", "done"]);
+});
+
 test("what Review and Record say before a decision matches what it starts; changing an approved fact starts nothing", async () => {
   const { t, asA, narrativeId, add, settle } = await setup();
   const role = await add("role", "proposed", { employer: "Acme", title: "Head of CS" });
@@ -261,8 +291,8 @@ test("a revision reaches every fact its story is a source of, not only facts fir
   expect(g).toMatchObject({ data: { noLongerSaid: "Onboarding isn't mentioned anymore" } });
 });
 
-test("an answer about a fact becomes a rewrite suggestion on it; any other answer becomes a note that's read; Not now is never asked again", async () => {
-  const { t, asA, asB, add, settle, stub, sentTo } = await setup();
+test("an answer about a fact becomes a rewrite suggestion on it; one about a role with a story is an addition to that story; Not now is never asked again", async () => {
+  const { t, asA, asB, narrativeId, add, settle, stub, sentTo } = await setup();
   await add("role", "approved", { employer: "Acme", title: "Head of CS" });
   const fact = await add("fact", "approved", { text: "Rebuilt onboarding at Acme." });
   stub({ questions: [
@@ -284,9 +314,9 @@ test("an answer about a fact becomes a rewrite suggestion on it; any other answe
   stub({ roles: [], facts: [], context: [] });
   await asA.mutation(api.followups.answer, { id: q2.id, answer: "A team of six." });
   await settle();
-  const note = (await asA.query(api.narratives.list, {})).find((n) => n.kind === "note")!;
-  expect(note.title).toBe("Follow-up: Head of CS at Acme");
-  expect(await t.run(async (ctx) => (await ctx.db.query("jobs").collect()).some((j) => j.kind === "extract" && j.args.narrativeId === note.id && j.status === "done"))).toBe(true);
+  // The role was read from the Acme story: the answer waits at the end of it, and no note is made or read.
+  expect((await asA.query(api.narratives.list, {})).some((n) => n.kind === "note")).toBe(false);
+  expect((await asA.query(api.storyUpdate.forStory, { id: narrativeId }))?.changes?.map((c) => [c.put, c.add])).toEqual([["A team of six.", true]]);
   await asA.mutation(api.followups.notNow, { id: q3.id });
   const f = stub({ questions: [{ question: "What did you like most?", roleKey: "acme" }] });
   await asA.mutation(api.followups.start, {});
@@ -295,39 +325,43 @@ test("an answer about a fact becomes a rewrite suggestion on it; any other answe
   expect((await asA.query(api.followups.list, {})).open).toEqual([]);
 });
 
-test("the resume is structured, written only from approved facts, bullets cite them, and every version is kept", async () => {
-  const { asA, add, settle, stub, sentTo } = await setup();
+test("the resume is structured, written from their stories with no facts, bullets quote them, and every version is kept", async () => {
+  const { asA, narrativeId, add, settle, stub, sentTo } = await setup();
   await add("role", "approved", { employer: "Acme", title: "Head of CS" });
-  const churn = await add("fact", "approved", { text: "Cut churn by 20% at Acme." });
+  await add("fact", "approved", { text: "Cut churn by 20% at Acme." });
   await add("fact", "proposed", { text: "Unreviewed claim." });
-  await add("fact", "rejected", { text: "Rejected claim." });
-  const doc = (summary: string) => ({ summary, experience: [
-    { employer: "Acme Inc", title: "Chief Everything Officer", roleKey: "acme", bullets: [{ text: "Cut churn by 20%.", factIds: [churn] }, { text: "Invented line.", factIds: ["nope"] }] },
-    { employer: "Made Up Co", title: "CEO", roleKey: "ghost", bullets: [{ text: "Ran it all.", factIds: [churn] }] },
+  const rejected = await asA.mutation(api.narratives.create, { kind: "note", title: "Old note", body: "I ran the whole company at Acme." });
+  await asA.mutation(api.sources.reject, { source: { narrativeId: rejected } });
+  const quote = (q: string) => [{ story: narrativeId, quote: q }];
+  const doc = (summary: string) => ({ summary, summaryQuotes: quote("cut churn by 20%"), experience: [
+    { employer: "Acme Inc", title: "Chief Everything Officer", roleKey: "acme", bullets: [{ text: "Cut churn by 20%.", quotes: quote("cut churn by 20%") }, { text: "Invented line.", quotes: quote("grew revenue tenfold") }] },
+    { employer: "Made Up Co", title: "CEO", roleKey: "ghost", bullets: [{ text: "Ran it all.", quotes: quote("cut churn by 20%") }] },
   ], skills: [] });
   const f = stub(doc("Leader v1"));
   await asA.mutation(api.resume.start, {});
   await settle();
   const sent = sentTo(f);
-  expect(sent).toContain("Cut churn by 20% at Acme.");
+  // The writer gets the story whole, never a fact (approved or not), and never a rejected story.
+  expect(sent).toContain("At Acme I rebuilt onboarding and cut churn by 20%.");
+  expect(sent).not.toContain("Cut churn by 20% at Acme.");
   expect(sent).not.toContain("Unreviewed claim");
-  expect(sent).not.toContain("Rejected claim");
+  expect(sent).not.toContain("I ran the whole company");
   expect(sent).not.toContain("directions");
   stub(doc("Leader v2"));
   await asA.mutation(api.resume.start, {});
   await settle();
-  const { versions, facts } = await asA.query(api.resume.list, {});
+  const { versions } = await asA.query(api.resume.list, {});
   expect(versions.map((v) => v.doc?.summary)).toEqual(["Leader v2", "Leader v1"]);
   // Employer and title come from the approved role; a role not in the record is dropped.
   expect(versions[0].doc!.experience.map((e) => [e.employer, e.title])).toEqual([["Acme", "Head of CS"]]);
-  expect(versions[0].doc!.experience[0].bullets).toEqual([{ text: "Cut churn by 20%.", factIds: [churn] }, { text: "Invented line.", factIds: [], unsourced: true }]);
-  expect(facts[churn]).toBe("Cut churn by 20% at Acme.");
+  // A line whose quote isn't in their story is dropped; the one kept quotes the story's own words.
+  expect(versions[0].doc!.experience[0].bullets).toEqual([{ text: "Cut churn by 20%.", factIds: [], sources: [{ narrativeId, version: 1, quotes: ["cut churn by 20%"] }] }]);
 });
 
 test("a run retried after its results were saved doesn't save them twice or pay again", async () => {
-  const { t, asA, add, settle, stub } = await setup();
+  const { t, asA, add, settle, stub, narrativeId } = await setup();
   await add("fact", "approved", { text: "Cut churn by 20% at Acme." });
-  stub({ summary: "Resume v1", experience: [], skills: [] });
+  stub({ summary: "Resume v1", summaryQuotes: [{ story: narrativeId, quote: "cut churn by 20%" }], experience: [], skills: [] });
   await asA.mutation(api.resume.start, {});
   await settle();
   // As if the run was cut off after saving but before it was marked done.
@@ -336,7 +370,7 @@ test("a run retried after its results were saved doesn't save them twice or pay 
     await ctx.db.patch(j._id, { status: "running", startedAt: 0 });
     return j._id;
   });
-  const f = stub({ summary: "Resume v2", experience: [], skills: [] });
+  const f = stub({ summary: "Resume v2", summaryQuotes: [{ story: narrativeId, quote: "cut churn by 20%" }], experience: [], skills: [] });
   await t.mutation(internal.jobs.recoverStuck, {});
   await settle();
   expect((await asA.query(api.resume.list, {})).versions.map((v) => v.doc?.summary)).toEqual(["Resume v1"]);
@@ -394,8 +428,7 @@ test("directions: a fill-in keeps up to 20 titles, its own industries only, and 
 });
 
 test("tailoring starts from the direction resume and grades requirements honestly", async () => {
-  const { t, asA, w, add, settle, stub, sentTo } = await setup();
-  const fact = await add("fact", "approved", { text: "Cut churn by 20% at Acme." });
+  const { t, asA, w, narrativeId, add, settle, stub, sentTo } = await setup();
   const dir = await t.run((ctx) => ctx.db.insert("items", { workspaceId: w, kind: "direction", status: "approved", data: { name: "Customer Success" }, sources: [], at: 0 }));
   await expect(asA.mutation(api.resume.start, { directionId: dir })).rejects.toThrow("positioning");
   await t.run(async (ctx) => {
@@ -403,13 +436,14 @@ test("tailoring starts from the direction resume and grades requirements honestl
     if (d.kind === "direction") await ctx.db.patch(dir, { data: { ...d.data, detail: { positioning: "P", targetTitles: [], vocabulary: [], carriesOver: [], reframe: [], titleMap: [] }, detailStatus: "approved" } });
   });
   await add("role", "approved", { employer: "Acme", title: "Head of CS" });
-  stub({ summary: "Direction summary", experience: [], skills: [] });
+  stub({ summary: "Direction summary", summaryQuotes: [{ story: narrativeId, quote: "cut churn by 20%" }], experience: [], skills: [] });
   await asA.mutation(api.resume.start, { directionId: dir });
   await settle();
-  const f = stub({ resume: { summary: "Tailored", experience: [], skills: [] }, requirements: [
-    { requirement: "Reduce churn", strength: "strong", factIds: [fact] },
-    { requirement: "Salesforce admin", strength: "strong", factIds: [] },
-    { requirement: "Security clearance", strength: "thin", factIds: [], note: "Nothing in the record" },
+  const f = stub({ resume: { summary: "Tailored", summaryQuotes: [{ story: narrativeId, quote: "cut churn by 20%" }], experience: [], skills: [] }, requirements: [
+    { requirement: "Reduce churn", strength: "strong", quotes: [{ story: narrativeId, quote: "cut churn by 20%" }] },
+    // Strong with no passage of their stories behind it is at most partial.
+    { requirement: "Salesforce admin", strength: "strong", quotes: [{ story: narrativeId, quote: "administered Salesforce" }] },
+    { requirement: "Security clearance", strength: "thin", quotes: [], note: "Nothing in the record" },
   ] });
   await asA.mutation(api.resume.start, { directionId: dir, posting: "VP CS at Beta" });
   await settle();
@@ -418,6 +452,7 @@ test("tailoring starts from the direction resume and grades requirements honestl
   expect(versions.map((v) => v.doc?.summary)).toEqual(["Direction summary"]);
   expect(tailored[0].doc!.summary).toBe("Tailored");
   expect(tailored[0].requirements.map((r) => r.strength)).toEqual(["strong", "partial", "thin"]);
+  expect(tailored[0].requirements[0].sources).toEqual([{ narrativeId, version: 1, quotes: ["cut churn by 20%"] }]);
   expect((await asA.query(api.resume.list, {})).versions).toEqual([]);
 });
 
@@ -526,4 +561,39 @@ test("an insight says where each of its facts lives and which current resumes we
   const [row] = (await asA.query(api.insights.list, {})).insights;
   expect(row.basedOn.map((b) => [b.id, b.roleKey, b.projectKey])).toEqual([[fact, "acme", null]]);
   expect(row.usedIn).toEqual([{ resume: dir, name: "Customer Success", at: 3 }]);
+});
+
+test("a review finishing while insights are being read looks again once that run ends, once; asking while one waits or reads is that run", async () => {
+  const { t, asA, add, settle, stub } = await setup();
+  await add("fact", "approved", { text: "Rebuilt onboarding." });
+  await add("fact", "approved", { text: "Cut churn by 20%." });
+  const runs = () => t.run(async (ctx) => (await ctx.db.query("jobs").collect()).filter((j) => j.kind === "insights"));
+  // A fact from another story, approved last: its story is then fully reviewed, which asks for a look.
+  const reviewed = async () => {
+    const nid = await asA.mutation(api.narratives.create, { kind: "career", title: "Globex", body: "At Globex I ran 40 implementations." });
+    const f = await add("fact", "proposed", { text: "Ran 40 implementations." }, "globex", nid);
+    await asA.mutation(api.extract.review, { id: f, status: "approved" });
+  };
+  const first = await asA.mutation(api.insights.start, {});
+  expect(await asA.mutation(api.insights.start, {})).toBe(first);
+  await t.run((ctx) => ctx.db.patch(first!, { status: "running" }));
+  // Asking again while it reads is that run; a review finishing (twice) marks it to look again, once.
+  expect(await asA.mutation(api.insights.start, {})).toBe(first);
+  expect((await runs()).find((j) => j._id === first)?.args.again).toBeUndefined();
+  await reviewed();
+  await reviewed();
+  // It saved; then it's marked done, and that starts the next look.
+  await t.mutation(internal.jobs.setState, { jobId: first!, status: "done" });
+  const after = await runs();
+  expect(after.map((j) => [j.status, j.args.again])).toEqual([["done", undefined], ["queued", undefined]]);
+  const f = stub({ insights: [] });
+  await settle();
+  expect((await runs()).map((j) => j.status)).toEqual(["done", "done"]);
+  expect(f.mock.calls.length).toBe(1);
+  // Paused instead (it starts over, reading afresh): no second look.
+  const last = (await runs())[1]._id;
+  await t.run((ctx) => ctx.db.patch(last, { status: "running" }));
+  await reviewed();
+  await t.mutation(internal.jobs.setState, { jobId: last, status: "paused", pausedFor: "openrouter", error: "Budget reached" });
+  expect((await runs()).map((j) => [j.status, j.args.again])).toEqual([["done", undefined], ["paused", undefined]]);
 });

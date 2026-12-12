@@ -6,7 +6,7 @@ import Link from "next/link";
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { BuiltOnChip } from "@/components/BuiltOn";
+import { BuiltOnChip, SourceQuote } from "@/components/BuiltOn";
 import { Button, type ButtonSize, buttonLook } from "@/components/Button";
 import { Textarea } from "@/components/Field";
 import { Icons } from "@/components/icons";
@@ -117,7 +117,7 @@ export function InsightItem({
             { label: "Change the reason", icon: "edit" as const, onSelect: () => setReasonAgain(true), detail: "Changes why you rejected it.", note: EXPLAIN.reason.note },
           ]
         : []),
-    { label: peek ? "Hide story quotes" : "Show with story quotes", icon: "thirdPane", onSelect: () => onPeek(!peek), ...EXPLAIN.quotes(peek) },
+    { label: peek ? "Hide story quotes" : "Show with story quotes", icon: "thirdPane", onSelect: () => onPeek(!peek), ...EXPLAIN.quotes(peek, i.basedOn.length > 0) },
     { label: "Copy the insight", icon: "copy", onSelect: copy, detail: "Copies the insight’s words.", note: "Free" },
     ...(status === "approved"
       ? [
@@ -218,7 +218,7 @@ export function InsightItem({
   };
 
   const toggle = (
-    <Button variant={peek ? "outline" : "ghost"} iconOnly icon="thirdPane" aria-label={peek ? "Hide story quotes" : "Show with story quotes"} aria-pressed={peek} detail={EXPLAIN.quotes(peek).detail} note="Free" onClick={() => onPeek(!peek)} />
+    <Button variant={peek ? "outline" : "ghost"} iconOnly icon="thirdPane" aria-label={peek ? "Hide story quotes" : "Show with story quotes"} aria-pressed={peek} detail={EXPLAIN.quotes(peek, i.basedOn.length > 0).detail} note="Free" onClick={() => onPeek(!peek)} />
   );
 
   return (
@@ -248,7 +248,7 @@ export function InsightItem({
               <Heading>{claim}</Heading>
             )}
             <div className="flex flex-wrap items-center gap-2 pt-2">
-              <BuiltOnChip count={i.basedOn.length} pressed={peek} onClick={() => onPeek(!peek)} />
+              <BuiltOnChip count={i.basedOn.length || i.quotes.length} pressed={peek} onClick={() => onPeek(!peek)} />
               {status === "approved" ? <StatusTag tone="good">Approved</StatusTag> : <StatusTag tone="neutral">{status === "rejected" ? "Rejected" : "Waiting in Review"}</StatusTag>}
               {status === "approved" && i.data.edited && <Text size="sm" muted as="span">Your wording</Text>}
               {status === "rejected" && !rejecting.open && reason && (
@@ -278,7 +278,7 @@ export function InsightItem({
               {rest}
             </Text>
           )}
-          <BuiltOnFacts insight={i} owners={owners} peek={peek} onPeek={onPeek} lit={lit} onLight={onLight} />
+          {i.basedOn.length ? <BuiltOnFacts insight={i} owners={owners} peek={peek} onPeek={onPeek} lit={lit} onLight={onLight} /> : <BuiltOnQuotes insight={i} />}
           <div className={peek ? "" : "lg:hidden"}>
             <Details insight={i} owners={owners} status={status} columns={small ? 1 : 2} />
           </div>
@@ -341,6 +341,22 @@ function BuiltOnFacts({ insight: i, owners, peek, onPeek, lit, onLight }: { insi
           );
         })}
       </ul>
+    </section>
+  );
+}
+
+// With no facts (read from the stories while facts are off), the words of their stories it rests on, each with the
+// story and its version.
+function BuiltOnQuotes({ insight: i }: { insight: Insight }) {
+  return (
+    <section aria-label="Built on" data-tour="record.builton" className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <h3 className="text-label leading-label font-medium text-text">Built on</h3>
+        <span className="text-label leading-label text-muted tabular-nums">{i.quotes.length}</span>
+      </div>
+      {i.quotes.map((q) => (
+        <SourceQuote key={`${q.narrativeId}:${q.text}`} text={q.text} source={q.from} />
+      ))}
     </section>
   );
 }

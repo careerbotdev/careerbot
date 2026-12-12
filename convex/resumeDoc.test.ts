@@ -1,5 +1,14 @@
 import { expect, test } from "vitest";
-import { type ResumeDoc, arrange, cleanDoc, gaps, present, recordDoc, resumeTitle, suggestTitle, toHtml, toMarkdown, toPlain, toRtf } from "./resumeDoc";
+import { type ResumeDoc, arrange, cleanDoc, gaps, present, recordDoc, resumeTitle, shownLines, suggestTitle, toHtml, toMarkdown, toPlain, toRtf } from "./resumeDoc";
+import { resumeDocx } from "./docxFiles";
+import { Packer } from "docx";
+import { citedIn } from "./recordContext";
+import type { Id } from "./_generated/dataModel";
+
+// One story the model quotes; a bullet whose quote isn't in it is dropped.
+const story = { id: "n1" as Id<"narratives">, version: 2, body: "I cut churn at Acme, grew accounts at Globex, built courses, ran the line schedule and built map search." };
+const cite = (q: unknown) => citedIn([story], q);
+const q = (quote: string) => [{ story: "n1", quote }];
 
 const bullet = (text: string) => ({ text, factIds: [] });
 // Most recent first: Brightwater (current), Ironbridge, a career break, Globex.
@@ -101,15 +110,16 @@ test("a career break needs no employer or bullets, and one the model left out is
     { roleKey: "globex", employer: "Globex", title: "Planner", start: "2016-01", end: "2019-05" },
   ];
   const out = cleanDoc(
-    { summary: "S", experience: [{ roleKey: "acme", bullets: [{ text: "Cut churn", factIds: [] }] }, { roleKey: "globex", bullets: [{ text: "Grew accounts", factIds: [] }] }] },
-    new Map(),
+    { summary: "S", experience: [{ roleKey: "acme", bullets: [{ text: "Cut churn", quotes: q("cut churn") }] }, { roleKey: "globex", bullets: [{ text: "Grew accounts", quotes: q("grew accounts") }, { text: "Invented", quotes: q("not in the story") }] }] },
+    cite,
     roles,
   );
-  expect(out!.experience.map((e) => [e.roleKey, e.employer, e.title, e.break ?? false, e.reason ?? null])).toEqual([
-    ["acme", "Acme", "Head of CS", false, null],
-    ["break-2019-06", "", "Career break", true, "Study"],
-    ["globex", "Globex", "Planner", false, null],
+  expect(out!.experience.map((e) => [e.roleKey, e.employer, e.title, e.break ?? false, e.reason ?? null, e.bullets.length])).toEqual([
+    ["acme", "Acme", "Head of CS", false, null, 1],
+    ["break-2019-06", "", "Career break", true, "Study", 0],
+    ["globex", "Globex", "Planner", false, null, 1],
   ]);
+  expect(out!.experience[0].bullets[0]).toEqual({ text: "Cut churn", factIds: [], sources: [{ narrativeId: "n1", version: 2, quotes: ["cut churn"] }] });
 });
 
 test("a role with no official title stays on the resume under its best other title, and only one with no title at all is left off", () => {
@@ -118,8 +128,8 @@ test("a role with no official title stays on the resume under its best other tit
     { roleKey: "globex", employer: "Globex", title: "", alternateTitles: [], start: "2016-01", end: "2019-05" },
   ];
   const out = cleanDoc(
-    { summary: "S", experience: [{ roleKey: "acme", bullets: [{ text: "Built courses", factIds: [] }] }, { roleKey: "globex", bullets: [{ text: "Grew accounts", factIds: [] }] }] },
-    new Map(),
+    { summary: "S", experience: [{ roleKey: "acme", bullets: [{ text: "Built courses", quotes: q("built courses") }] }, { roleKey: "globex", bullets: [{ text: "Grew accounts", quotes: q("grew accounts") }] }] },
+    cite,
     roles,
   );
   expect(out!.experience.map((e) => [e.roleKey, e.title])).toEqual([["acme", "Learning Designer"]]);
@@ -165,7 +175,7 @@ test("a hidden bullet never shows; a pinned one always does, even when its role 
 
 test("a resume lists only approved skills, each once, and at most the strongest twenty", () => {
   const skills = new Map(Array.from({ length: 25 }, (_, i) => [`k${i}`, `Skill ${i}`]));
-  const out = cleanDoc({ summary: "S", experience: [], skills: [{ group: "Tools", items: [...skills.keys(), "k0", "skill 1", "Made up"] }] }, new Map(), [], [], new Map(), skills);
+  const out = cleanDoc({ summary: "S", experience: [], skills: [{ group: "Tools", items: [...skills.keys(), "k0", "skill 1", "Made up"] }] }, cite, [], [], skills);
   expect(out!.skills[0].keys).toEqual(Array.from({ length: 20 }, (_, i) => `k${i}`));
 });
 
@@ -224,13 +234,80 @@ test("a linked project left out is gone; with its role left out it shows under P
 test("a written project keeps the role it's linked to, and that role keeps its entry for it", () => {
   const roles = [{ roleKey: "bw", employer: "Brightwater", title: "Planning Manager", start: "2022-01" }, { roleKey: "globex", employer: "Globex", title: "Production Planner", start: "2017-04", end: "2020-01" }];
   const out = cleanDoc(
-    { summary: "S", experience: [{ roleKey: "globex", bullets: [{ text: "Ran the line schedule", factIds: ["g1"] }] }], projects: [{ projectKey: "trail", bullets: [{ text: "Built map search", factIds: ["t1"] }] }], skills: [] },
-    new Map([["g1", "globex"]]),
+    { summary: "S", experience: [{ roleKey: "globex", bullets: [{ text: "Ran the line schedule", quotes: q("ran the line schedule") }] }], projects: [{ projectKey: "trail", bullets: [{ text: "Built map search", quotes: q("built map search") }] }], skills: [] },
+    cite,
     roles,
     [{ projectKey: "trail", name: "Trail", roleKey: "bw" }],
-    new Map([["t1", "trail"]]),
   );
   expect(out!.experience.map((e) => [e.roleKey, e.bullets.length])).toEqual([["bw", 0], ["globex", 1]]);
-  expect(out!.projects).toEqual([{ projectKey: "trail", name: "Trail", roleKey: "bw", bullets: [{ text: "Built map search", factIds: ["t1"] }] }]);
+  expect(out!.projects).toEqual([{ projectKey: "trail", name: "Trail", roleKey: "bw", bullets: [{ text: "Built map search", factIds: [], sources: [{ narrativeId: "n1", version: 2, quotes: ["built map search"] }] }] }]);
   expect(inside(present(out!))[0]).toEqual([["bw", [["Trail", ["Built map search"]]]], ["globex", []]]);
+});
+
+test("a skill added from the record shows in its group; a project set to one line shows its first line with that line's facts", () => {
+  const shown = arrange(withProjects, { roles: [], projects: [{ projectKey: "kiln", condensed: true }], skills: [{ key: "x1", hidden: false, name: "Glazing", group: "Tools" }, { key: "x2", hidden: false, name: "Throwing", group: "Craft" }] });
+  const kiln = shown.doc.experience.flatMap((e) => e.projects ?? []).find((p) => p.projectKey === "kiln")!;
+  expect(kiln.bullets).toEqual([withProjects.projects![1].bullets[0]]);
+  expect(shown.doc.skills.find((g) => g.group === "Craft")).toEqual({ group: "Craft", items: ["Throwing"], keys: ["x2"] });
+  expect(shown.doc.skills.flatMap((g) => g.items)).toContain("Glazing");
+});
+
+test("Highlights and Education are cleaned, toggled by layout, counted in shownLines, and rendered in every export format", async () => {
+  const roles = [{ roleKey: "acme", employer: "Acme", title: "Head of CS", start: "2021-01" }];
+  const education = [
+    { educationKey: "ed1", school: "University of Michigan", degree: "B.S.", field: "Industrial Engineering", location: "Ann Arbor, MI", start: "2012", end: "2016", honors: "Magna Cum Laude" },
+    { educationKey: "ed2", school: "Ross School of Business", degree: "M.B.A.", end: "2020" },
+  ];
+  const out = cleanDoc(
+    {
+      summary: "Ops leader.",
+      highlights: [
+        { text: "Cut churn at Acme.", quotes: q("cut churn at Acme") },
+        { text: "Invented highlight.", quotes: q("not in story") },
+      ],
+      experience: [{ roleKey: "acme", bullets: [{ text: "Grew accounts at Globex.", quotes: q("grew accounts at Globex") }] }],
+      skills: [],
+    },
+    cite,
+    roles,
+    [],
+    new Map(),
+    education,
+  )!;
+  expect(out.highlights?.map((b) => b.text)).toEqual(["Cut churn at Acme."]);
+  // Education sorted most recent first.
+  expect(out.education?.map((e) => e.school)).toEqual(["Ross School of Business", "University of Michigan"]);
+  expect(shownLines(out)).toBe(2);
+
+  // Scoped layout controls: hide Highlights, hide one Education entry, hide whole Education section, reword a Highlight.
+  const reworded = present(out, { roles: [], words: [{ text: "Cut churn at Acme.", to: "Cut enterprise churn at Acme.", highlights: true }] });
+  expect(reworded.highlights?.[0].text).toBe("Cut enterprise churn at Acme.");
+  expect(present(out, { roles: [], hideHighlights: true }).highlights).toBeUndefined();
+  expect(present(out, { roles: [], education: [{ educationKey: "ed1", hidden: true }] }).education?.map((e) => e.school)).toEqual(["Ross School of Business"]);
+  expect(present(out, { roles: [], hideEducation: true }).education).toBeUndefined();
+
+  // Plain, Markdown, HTML, RTF and Word all include Highlights (under Summary) and Education (after Experience/Projects).
+  const plain = toPlain(out);
+  expect(plain).toContain("HIGHLIGHTS\n- Cut churn at Acme.");
+  expect(plain).toContain("EDUCATION\n\nRoss School of Business");
+  expect(plain.indexOf("HIGHLIGHTS")).toBeLessThan(plain.indexOf("EXPERIENCE"));
+  expect(plain.indexOf("EXPERIENCE")).toBeLessThan(plain.indexOf("EDUCATION"));
+
+  const md = toMarkdown(out);
+  expect(md).toContain("## Highlights\n\n- Cut churn at Acme.");
+  expect(md).toContain("## Education\n\n### Ross School of Business");
+
+  const html = toHtml(out);
+  expect(html).toContain("HIGHLIGHTS");
+  expect(html).toContain("Cut churn at Acme.");
+  expect(html).toContain("EDUCATION");
+  expect(html).toContain("University of Michigan");
+
+  const rtf = toRtf(out);
+  expect(rtf).toContain("HIGHLIGHTS");
+  expect(rtf).toContain("EDUCATION");
+  expect(rtf).toContain("Ross School of Business");
+
+  const docxBuf = await Packer.toBuffer(resumeDocx(out, { name: "Wren", links: [] }));
+  expect(docxBuf.byteLength).toBeGreaterThan(1000);
 });

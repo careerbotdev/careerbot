@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
-import { userEvent, within } from "storybook/test";
+import { userEvent } from "storybook/test";
+import { inPane } from "../../../../.storybook/storyPane";
 import { RecordStory } from "../RecordStory";
 import { SKILL_IDS, skillsFixture } from "./fixtures";
 import { Skills } from "./Skills";
@@ -22,15 +23,14 @@ const meta = { title: "Screens/Certifications", parameters: { layout: "fullscree
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const page = () => within(document.body);
 const open = `item=${SKILL_IDS.cpim}`;
 
 export const Review: Story = { render: () => <Fixture query={open} /> };
 
 export const Edit: Story = {
   render: () => <Fixture query={open} />,
-  play: async () => {
-    await page().findByRole("heading", { name: "ASCM CPIM Certification" });
+  play: async ({ canvasElement }) => {
+    await inPane(canvasElement).findByRole("heading", { name: "ASCM CPIM Certification" });
     await userEvent.keyboard("e");
   },
 };
@@ -38,8 +38,8 @@ export const Edit: Story = {
 export const GatheredAgain: Story = {
   name: "Gathered again, nothing new",
   render: () => <Fixture query={open} />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Gather again" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Gather again" }));
   },
 };
 

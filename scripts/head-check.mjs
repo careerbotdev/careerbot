@@ -1,6 +1,6 @@
 // Checks the built site's head against the site it's built for (SITE_URL, else localhost), after `pnpm build`:
 //   SITE_URL=https://dev.careerbot.dev node scripts/head-check.mjs
-// Home, How it works, Open source, Questions and Privacy name themselves (canonical, og:url) and the share card with
+// Home, How it works, Open source, Questions, Privacy and Status name themselves (canonical, og:url) and the share card with
 // its alt text, all at this site's address; only careerbot.dev may be indexed. The demo's build (CAREERBOT_MODE=demo,
 // demo.careerbot.dev) has none of the website's pages, so only its Home (the demo's entry) is checked, and it's never
 // indexed. The deploy runs it on the build it's about to ship.
@@ -26,6 +26,8 @@ const WEBSITE_PAGES = [
   ["open-source.html", "/open-source"],
   ["questions.html", "/questions"],
   ["privacy.html", "/privacy"],
+  ["terms.html", "/terms"],
+  ["status.html", "/status"],
 ];
 const PAGES = [["index.html", "/"], ...(process.env.CAREERBOT_MODE === "demo" ? [] : WEBSITE_PAGES)];
 for (const [file, path] of PAGES) {

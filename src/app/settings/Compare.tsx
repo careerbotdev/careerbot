@@ -1,11 +1,12 @@
 "use client";
 
 import { ConvexError } from "convex/values";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import type { AiTask } from "../../../convex/aiTasks";
 import { dates, type ResumeDoc } from "../../../convex/resumeDoc";
 import { Button } from "@/components/Button";
 import { Combobox, type ComboboxOption } from "@/components/Combobox";
@@ -30,7 +31,7 @@ import { GroupHead, monthDay, saved, SettingsPane } from "./ui";
 // phone one model at a time, switched by tabs) with what each cost and took, and Use this model. Past comparisons below.
 // Nothing a comparison writes goes into the record or resumes.
 
-type Task = "extract" | "resume" | "insights";
+type Task = "extract" | "resume" | "insights" | "sort" | "fit";
 type Contender = { model: string; reasoning: ReasoningOption };
 type Comparison = NonNullable<FunctionReturnType<typeof api.compare.get>>;
 type Run = Comparison["contenders"][number];
@@ -40,15 +41,21 @@ const TASKS: { value: Task; label: string; line: string; subject: string }[] = [
   { value: "extract", label: "Read a story", line: "Each model reads the story fresh, as a first read without your record.", subject: "Reading" },
   { value: "resume", label: "Base resume", line: "Each model writes your base resume from your approved record.", subject: "Base resume" },
   { value: "insights", label: "Insights", line: "Each model looks across your approved record for insights.", subject: "Insights" },
+  { value: "sort", label: "Sorting roles", line: "Each model sorts the same 30 ranked roles into your directions, scored on the strong and some fits it keeps. Chat or decision models.", subject: "Sorting roles" },
+  { value: "fit", label: "Role fit", line: "Each model judges the same 30 ranked roles, scored on how often it gives the level they have now.", subject: "Role fit" },
 ];
-const TASK_OF: Record<Task, (typeof TASKS)[number]> = { extract: TASKS[0], resume: TASKS[1], insights: TASKS[2] };
+const TASK_OF: Record<Task, (typeof TASKS)[number]> = { extract: TASKS[0], resume: TASKS[1], insights: TASKS[2], sort: TASKS[3], fit: TASKS[4] };
+// The AI task each comparison is of (Use this model sets it): judging role fit is Screening companies' model.
+const AI_TASK: Record<Task, AiTask> = { extract: "extract", resume: "resume", insights: "insights", sort: "roleSort", fit: "companies" };
+// Sorting and role fit set their own task's model; a decision model is never the main one.
+const OWN_ONLY: Partial<Record<Task, true>> = { sort: true, fit: true };
 const REASONING_LABELS = REASONING_OPTIONS.map((o) => ({ value: o.value, label: o.value === "default" ? "Default reasoning" : o.value === "none" ? "No reasoning" : `${o.label} reasoning` }));
 
 export function Compare({ size, recommended }: { size: ScreenSize; recommended: { data?: Recommendations; error?: string } }) {
   const small = size === "small";
   const stories = useQuery(api.narratives.list);
   const tasks = useQuery(api.aiSettings.list);
-  const past = useQuery(api.compare.list);
+  const { results: past, status, loadMore } = usePaginatedQuery(api.compare.list, {}, { initialNumItems: 8 });
   const start = useMutation(api.compare.start);
   const { models: catalog, error: catalogError } = useModelCatalog();
   const [task, setTask] = useState<Task>("extract");
@@ -65,12 +72,12 @@ export function Compare({ size, recommended }: { size: ScreenSize; recommended: 
   const estimate = useQuery(api.compare.estimate, { task, narrativeId: task === "extract" ? story : undefined });
 
   // Starts with the model the task uses now.
-  const using = tasks?.find((t) => t.task === task)?.choice;
+  const using = tasks?.find((t) => t.task === AI_TASK[task])?.choice;
   const contenders = picked ?? (using ? [{ model: using.model, reasoning: (using.reasoning ?? "default") as ReasoningOption }] : []);
   const update = (i: number, patch: Partial<Contender>) => setPicked(contenders.map((c, j) => (j === i ? { ...c, ...patch } : c)));
 
   // Recommended models first, then every OpenRouter model that answers in JSON.
-  const all = modelOptions(catalog, true);
+  const all = modelOptions(catalog, true, task === "sort");
   const options: ComboboxOption[] = [
     ...listed.map((m) => ({ ...(all.find((o) => o.value === m.id) ?? { value: m.id }), label: shortName(m.name), note: "Recommended" })),
     ...all.filter((o) => !listed.some((m) => m.id === o.value)),
@@ -192,7 +199,7 @@ export function Compare({ size, recommended }: { size: ScreenSize; recommended: 
 
       {shown && <Results id={shown} small={small} name={name} tasks={tasks} />}
 
-      {past && past.length > 0 && (
+      {(past.length > 0 || status === "CanLoadMore") && (
         <section aria-label="Past comparisons" className="flex max-w-160 flex-col">
           <GroupHead label="Past comparisons" count={past.length} />
           <List label="Past comparisons" className="-mx-2">
@@ -207,6 +214,7 @@ export function Compare({ size, recommended }: { size: ScreenSize; recommended: 
               />
             ))}
           </List>
+          {status === "CanLoadMore" && <Button detail="Load the previous eight comparisons." note="Free" variant="ghost" size="sm" onClick={() => loadMore(8)}>Earlier comparisons</Button>}
         </section>
       )}
     </SettingsPane>
@@ -222,12 +230,16 @@ function Results({ id, small, name, tasks }: { id: Id<"comparisons">; small: boo
   if (!c) return null;
   const about = TASK_OF[c.task];
   const title = c.narrativeTitle ? `Reading “${c.narrativeTitle}”` : about.subject;
-  const line = [
-    monthDay(c.at),
-    c.task === "extract" ? "A first read, without your record" : "From your approved record as it was then",
-    c.task === "resume" ? "not saved to your resumes" : "not added to your record",
-  ].join(" · ");
-  const column = (x: Run, i: number) => <Column key={i} run={x} task={c.task} small={small} name={name} tasks={tasks} />;
+  const line = (
+    c.roles !== null
+      ? [monthDay(c.at), `${c.roles} ranked roles, scored against their verdicts when it started`, "your roles don’t change"]
+      : [
+          monthDay(c.at),
+          c.task === "extract" ? "A first read, without your record" : "From your approved record as it was then",
+          c.task === "resume" ? "not saved to your resumes" : "not added to your record",
+        ]
+  ).join(" · ");
+  const column = (x: Run, i: number) => <Column key={i} run={x} task={c.task} roles={c.roles} small={small} name={name} tasks={tasks} />;
   return (
     <section aria-label="Results" className="flex flex-col">
       <GroupHead label={title} line={line} />
@@ -248,31 +260,37 @@ function Results({ id, small, name, tasks }: { id: Id<"comparisons">; small: boo
   );
 }
 
-const TASK_WORDS: Record<Task, string> = { extract: "Reading stories", resume: "Writing resumes", insights: "Finding insights" };
+const TASK_WORDS: Record<Task, string> = { extract: "Reading stories", resume: "Writing resumes", insights: "Finding insights", sort: "Sorting roles", fit: "Screening companies" };
 
 // A model's run: its name, what it cost and took, Use this model, then what it wrote.
-function Column({ run: x, task, small, name, tasks }: { run: Run; task: Task; small: boolean; name: (id: string) => string; tasks: Tasks }) {
+function Column({ run: x, task, roles, small, name, tasks }: { run: Run; task: Task; roles: number | null; small: boolean; name: (id: string) => string; tasks: Tasks }) {
   const main = useQuery(api.aiSettings.defaultChoice);
   const setDefault = useMutation(api.aiSettings.setDefault);
   const set = useMutation(api.aiSettings.set);
   const [raw, setRaw] = useState(false);
-  const row = tasks?.find((t) => t.task === task);
-  // A task with its own model (Advanced) changes that; otherwise the main model does.
-  const own = row?.own ?? false;
+  const row = tasks?.find((t) => t.task === AI_TASK[task]);
+  // A task with its own model (Advanced) changes that; otherwise the main model does (sorting and role fit always set
+  // their own).
+  const own = (row?.own ?? false) || !!OWN_ONLY[task];
   const current = own ? row?.choice : main;
   const reasoning = x.reasoning ?? undefined;
   const inUse = current?.model === x.model && (current?.reasoning ?? undefined) === reasoning;
   const use = () => {
     const before = current;
     const choice = { model: x.model, reasoning };
-    void (own ? set({ task, ...choice }) : setDefault(choice)).then(() =>
+    void (own ? set({ task: AI_TASK[task], ...choice }) : setDefault(choice)).then(() =>
       saved(own ? `${row?.label ?? TASK_WORDS[task]} now uses ${name(x.model)}` : `Every task now uses ${name(x.model)}`, () => {
-        if (before) void (own ? set({ task, ...before }) : setDefault(before));
+        if (before) void (own ? set({ task: AI_TASK[task], ...before }) : setDefault(before));
       }),
     );
   };
   const out = (x.output ?? {}) as Output;
-  const meta = x.status === "done" ? [`$${(x.costUsd ?? 0).toFixed(4)}`, `${x.seconds ?? 0} seconds`, `${(x.inputTokens ?? 0).toLocaleString()} in · ${(x.outputTokens ?? 0).toLocaleString()} out`] : [];
+  const meta =
+    x.status !== "done"
+      ? []
+      : roles
+        ? [`$${(x.costUsd ?? 0).toFixed(4)}`, `about $${(((x.costUsd ?? 0) / roles) * 1000).toFixed(2)} per 1,000 roles`, `${x.seconds ?? 0} seconds`]
+        : [`$${(x.costUsd ?? 0).toFixed(4)}`, `${x.seconds ?? 0} seconds`, `${(x.inputTokens ?? 0).toLocaleString()} in · ${(x.outputTokens ?? 0).toLocaleString()} out`];
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -321,6 +339,7 @@ function Column({ run: x, task, small, name, tasks }: { run: Run; task: Task; sm
       {x.status === "done" && task === "extract" && <Reading out={out} />}
       {x.status === "done" && task === "resume" && out.doc && <Page doc={out.doc} small />}
       {x.status === "done" && task === "insights" && <Insights insights={out.insights ?? []} />}
+      {x.status === "done" && (task === "sort" || task === "fit") && out.score && <Scores task={task} score={out.score} />}
     </div>
   );
 }
@@ -333,7 +352,41 @@ type Output = {
   context?: { text: string }[];
   doc?: ResumeDoc;
   insights?: { text: string; facts: string[] }[];
+  // Sorting and role fit: each score as [right, of].
+  score?: Record<string, [number, number]>;
 };
+
+const SCORE_WORDS: Record<"sort" | "fit", [string, string][]> = {
+  sort: [
+    ["strong", "Strong fits kept"],
+    ["fit", "Strong and some fits kept"],
+    ["passed", "Roles sent on to judging"],
+  ],
+  fit: [
+    ["same", "Same level as now"],
+    ["near", "Within one level"],
+    ["strong", "Strong fits found strong"],
+  ],
+};
+
+// How a sorting or role-fit run did against the roles' verdicts: each score as a share and a count.
+function Scores({ task, score }: { task: "sort" | "fit"; score: Record<string, [number, number]> }) {
+  return (
+    <ul className="flex flex-col border-b">
+      {SCORE_WORDS[task].map(([key, label]) => {
+        const [k, n] = score[key] ?? [0, 0];
+        return (
+          <li key={key} className="flex items-baseline justify-between gap-3 border-t py-2 text-body-sm leading-body-sm">
+            <span className="text-text">{label}</span>
+            <span className="text-muted tabular-nums">
+              <span className="font-medium text-text">{n ? `${Math.round((100 * k) / n)}%` : "—"}</span> {k} of {n}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 

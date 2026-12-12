@@ -20,6 +20,10 @@ export const BOARD_PROVIDERS = [
   "jazzhr",
   "dover",
   "eightfold",
+  // A DirectEmployers career site (the National Labor Exchange's), a company's own or its group's.
+  "directemployers",
+  // A company's own career site, read from its sitemap and job pages' markup.
+  "careersite",
   "apollo",
 ] as const;
 export type BoardProvider = (typeof BOARD_PROVIDERS)[number];

@@ -28,15 +28,14 @@ export function placementOf(roles: RoleIn[], ...layers: Layer[]): Placed[] {
 type WriterRecord = {
   roles: { roleKey?: string }[];
   projects: { projectKey: string; roleKey?: string }[];
-  facts: { roleKey?: string; projectKey?: string }[];
   context: { roleKey?: string; projectKey?: string }[];
 };
 
 // The record as the writer reads it under a placement: a role left out, or folded with its lines left out, gives none
-// of its own facts or context; its title and dates stay, so the dates of the role it folds into still read right. A
-// folded role whose lines are kept is told it belongs to the role it folds into, so its facts are written as part of
-// that entry. Projects keep their own visibility: a project's facts and context go unless the project itself is
-// hidden on this resume (`hiddenProjects`), whatever its linked role's placement.
+// of its own context, and the writer is told to write nothing for it (the shown resume widens the dates of the role it
+// folds into; resumeDoc.arrange). Their stories are whole, so the writer relies on that note for them. A folded role
+// whose lines are kept is written under its own roleKey, and the shown resume moves its lines into the role it folds
+// into. A project hidden on this resume (`hiddenProjects`) is left out whole, its summary and stack too.
 export function writerRecord<R extends WriterRecord>(
   record: R,
   placement: Placed[],
@@ -48,18 +47,16 @@ export function writerRecord<R extends WriterRecord>(
   const note = (p: Placed | undefined) =>
     !p
       ? undefined
-      : p.how === "out"
-        ? "Left out of this resume: write nothing for it."
-        : p.lines === "drop"
-          ? `Folded into ${p.into}: only its title and dates show, inside that role's entry; write no lines for it.`
-          : `Folded into ${p.into}: write its facts as lines of that role's entry.`;
+      : p.how === "out" || p.lines === "drop"
+        ? "Not on this resume: write nothing for it, and never name it, its employer or its title in any other entry's lines."
+        : `Shown inside ${p.into}'s entry: write its lines under its own roleKey; they appear inside that entry.`;
   return {
     ...record,
     roles: record.roles.map((r) => {
       const n = note(r.roleKey ? by.get(r.roleKey) : undefined);
       return n ? { ...r, onResumes: n } : r;
     }),
-    facts: record.facts.filter(keeps),
+    projects: record.projects.filter((p) => !hiddenProjects.includes(p.projectKey)),
     context: record.context.filter(keeps),
   };
 }

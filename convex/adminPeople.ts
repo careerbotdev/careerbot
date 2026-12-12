@@ -1,12 +1,20 @@
+import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { type MutationCtx, query, type QueryCtx } from "./_generated/server";
-import { aiSpentThisMonth, monthStart } from "./budgets";
-import { mutation } from "./functions";
-import { inviteFor, normalEmail, openInvite, stateOf } from "./invites";
+import { type ActionCtx, internalAction, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
+import { money } from "./adminTotals";
+import { monthStart } from "./budgets";
+import { stillToCancel } from "./billingCancels";
+import { sendEmail, siteUrl } from "./email";
+import { inviteEmail } from "./emailMessages";
+import { action, mutation } from "./functions";
+import { hasAccount, INVITE_DAYS, inviteFor, normalEmail, offerOf, openInvite, stateOf } from "./invites";
 import { requireOperator } from "./operators";
-import { allowanceOf, setAllowance as savePlanAllowance } from "./plan";
+import { allowanceOf, platformMonth, setAllowance as savePlanAllowance, setPlan as savePlan } from "./plan";
+import { FUNNEL_STEPS } from "./schema";
 import { suspended } from "./suspensions";
+import { failedLabel } from "./activity";
 
 // The admin screen's functions (/admin), careerbot.dev's operators only: every one starts with requireOperator, and
 // every change is written to the log (adminLog). They read who someone is, their invite, when they were last active
@@ -19,14 +27,27 @@ async function workspaceOf(ctx: QueryCtx, userId: Id<"users">) {
   return (await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", userId)).first())?.workspaceId ?? null;
 }
 
-// The people with a workspace, less the demo's made-up one.
-async function members(ctx: QueryCtx) {
-  const found: { user: Doc<"users">; workspaceId: Id<"workspaces"> }[] = [];
-  for (const user of await ctx.db.query("users").collect()) {
-    const workspaceId = await workspaceOf(ctx, user._id);
-    if (workspaceId && !(await ctx.db.get(workspaceId))?.demo) found.push({ user, workspaceId });
-  }
-  return found;
+// Only the first membership in each direction counts. Duplicate rows can't double a person or a workspace,
+// even when they straddle pages. An orphan or the demo never gets into either report.
+async function owner(ctx: QueryCtx, workspace: Doc<"workspaces">) {
+  if (workspace.demo) return null;
+  const member = await ctx.db.query("memberships").withIndex("by_workspace", (q) => q.eq("workspaceId", workspace._id)).first();
+  if (!member || (await workspaceOf(ctx, member.userId)) !== workspace._id) return null;
+  return ctx.db.get(member.userId);
+}
+
+async function account(ctx: QueryCtx, workspaceId: Id<"workspaces">, month: number) {
+  const current = await money(ctx, workspaceId, month);
+  if (!current) return null;
+  let ready = true;
+  const plan = await allowanceOf(ctx, workspaceId, {
+    platformSpent: async (at: number) => {
+      const prior = at === month ? current : await money(ctx, workspaceId, at);
+      if (!prior) ready = false;
+      return prior?.platformUsd ?? 0;
+    },
+  });
+  return ready ? { ...current, plan } : null;
 }
 
 // Last active: their last sign-in, or the newest work their workspace started, whichever is later.
@@ -35,52 +56,48 @@ async function lastActive(ctx: QueryCtx, user: Doc<"users">, workspaceId: Id<"wo
   return Math.max(user.lastSignInAt ?? 0, job?._creationTime ?? 0) || null;
 }
 
-// Everyone with a workspace or an invite: who they are, where their invite stands (with its link while it's open),
-// when they were last active, and their AI spent this month against their allowance.
+export type Margin = { paidCents: number; aiCents: number; feeCents: number; marginCents: number };
+
+// Members and invitations have independent cursors. An accepted invite is history, and an account supersedes
+// any unused invite for its email, even if the account hasn't been loaded yet.
 export const people = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { invites: v.boolean(), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { invites, paginationOpts }) => {
     await requireOperator(ctx);
-    const now = Date.now();
-    const seen = new Set<string>();
+    const opts = { ...paginationOpts, numItems: Math.min(25, paginationOpts.numItems), maximumRowsRead: 50 };
+    const page = invites
+      ? await ctx.db.query("invites").order("desc").paginate(opts)
+      : await ctx.db.query("workspaces").order("desc").paginate(opts);
+    const month = monthStart();
     const rows = [];
-    for (const { user, workspaceId } of await members(ctx)) {
-      const invite = user.email ? await inviteFor(ctx, user.email) : null;
-      if (user.email) seen.add(normalEmail(user.email));
-      rows.push({
-        key: user._id as string,
-        userId: user._id,
-        name: user.name ?? null,
-        email: user.email ?? null,
-        status: ((await suspended(ctx, user._id)) ? "suspended" : "active") as PersonStatus,
-        invitedAt: invite?._creationTime ?? null,
-        expiresAt: null,
-        link: null,
-        lastActive: await lastActive(ctx, user, workspaceId),
-        spentUsd: await aiSpentThisMonth(ctx, workspaceId),
-        plan: await allowanceOf(ctx, workspaceId),
-      });
+    for (const row of page.page) {
+      if ("token" in row) {
+        const state = stateOf(row);
+        let accountExists = false;
+        if (state !== "accepted") {
+          try { accountExists = await hasAccount(ctx, row.email); } catch { accountExists = false; }
+        }
+        if (state === "accepted" || accountExists) continue;
+        rows.push({
+          key: row._id as string, userId: null, name: null, email: row.email,
+          status: (state === "open" ? "invited" : state) as PersonStatus,
+          invitedAt: row._creationTime, expiresAt: row.expiresAt, link: state === "open" ? `/invite/${row.token}` : null,
+          lastActive: null, spentUsd: null, platformUsd: null, margin: null, plan: null, invitePlan: (await offerOf(ctx, row)).planName,
+        });
+      } else {
+        const user = await owner(ctx, row);
+        if (!user) continue;
+        const invite = user.email ? await inviteFor(ctx, user.email) : null;
+        const info = await account(ctx, row._id, month);
+        rows.push({
+          key: user._id as string, userId: user._id, name: user.name ?? null, email: user.email ?? null,
+          status: ((await suspended(ctx, user._id)) ? "suspended" : "active") as PersonStatus,
+          invitedAt: invite?._creationTime ?? null, expiresAt: null, link: null, lastActive: await lastActive(ctx, user, row._id),
+          spentUsd: info?.spentUsd ?? null, platformUsd: info?.platformUsd ?? null, margin: info?.margin ?? null, plan: info?.plan ?? null, invitePlan: null,
+        });
+      }
     }
-    for (const invite of await ctx.db.query("invites").collect()) {
-      if (seen.has(invite.email)) continue;
-      const state = stateOf(invite, now);
-      // A used invite whose person has gone (deleted their account) is history, not someone to list.
-      if (state === "accepted") continue;
-      rows.push({
-        key: invite._id as string,
-        userId: null,
-        name: null,
-        email: invite.email,
-        status: (state === "open" ? "invited" : state) as PersonStatus,
-        invitedAt: invite._creationTime,
-        expiresAt: invite.expiresAt,
-        link: state === "open" ? `/invite/${invite.token}` : null,
-        lastActive: null,
-        spentUsd: null,
-        plan: null,
-      });
-    }
-    return rows.sort((a, b) => (b.lastActive ?? b.invitedAt ?? 0) - (a.lastActive ?? a.invitedAt ?? 0));
+    return { ...page, page: rows };
   },
 });
 
@@ -90,48 +107,242 @@ export function percentile(sorted: number[], p: number) {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))];
 }
 
-// This month's AI cost by step, across people: for each step (a task in spendTotals), how many people's AI it ran,
-// the median and 95th percentile of what it cost each of them, and the total; and the same for each person's whole
-// month. Only people who spent anything count.
-export const costByStep = query({
-  args: {},
-  handler: async (ctx) => {
+const cursorArg = v.union(v.string(), v.null());
+const pending = "Spending totals aren’t ready yet. Finish the spending backfill and refresh.";
+const pageSize = 50;
+
+// Never expose raw usage, job arguments, workspace contents or keys. Each read rechecks the operator,
+// including on subsequent pages. A single busy workspace can span any number of model pages.
+export const accountsPage = internalQuery({
+  args: { cursor: cursorArg, month: v.number() },
+  handler: async (ctx, { cursor, month }) => {
     await requireOperator(ctx);
+    const page = await ctx.db.query("workspaces").paginate({ cursor, numItems: pageSize });
+    const rows = [];
+    for (const workspace of page.page) {
+      const user = await owner(ctx, workspace);
+      if (!user) continue;
+      const info = await account(ctx, workspace._id, month);
+      if (!info) throw new ConvexError(pending);
+      const { plan, margin, platformUsd } = info;
+      rows.push({
+        id: workspace._id, userId: user._id, name: user.name ?? user.email ?? "Someone", margin, platformUsd,
+        spentUsd: info.spentUsd, calls: info.calls,
+        plan: plan?.planName ?? "No plan", allowanceUsd: plan?.source === "platform" ? plan.allowanceUsd : 0,
+      });
+    }
+    return { rows, cursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+export const stepsPage = internalQuery({
+  args: { cursor: cursorArg, month: v.number() },
+  handler: async (ctx, { cursor, month }) => {
+    await requireOperator(ctx);
+    const page = await ctx.db.query("adminTotals").withIndex("by_month", (q) => q.eq("month", month).gt("task", undefined))
+      .paginate({ cursor, numItems: 300, maximumBytesRead: 2 * 1024 * 1024 });
+    return {
+      rows: page.page.map(({ workspaceId, task, model, usd, platformUsd, calls, settledUsd }) => ({ workspaceId, task, model, usd, platformUsd, calls, settledUsd })),
+      cursor: page.isDone ? null : page.continueCursor,
+    };
+  },
+});
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const FAILED_SHOWN = 50;
+const NEAR = 0.8;
+export const failedPage = internalQuery({
+  args: { cursor: cursorArg, since: v.number() },
+  handler: async (ctx, { cursor, since }) => {
+    await requireOperator(ctx);
+    const page = await ctx.db.query("jobs").withIndex("by_status_cleared", (q) => q.eq("status", "failed").eq("clearedAt", undefined).gte("_creationTime", since))
+      .order("desc").paginate({ cursor, numItems: FAILED_SHOWN, maximumBytesRead: 2 * 1024 * 1024 });
+    return {
+      rows: page.page.map((j) => ({ id: j._id, workspaceId: j.workspaceId, kind: j.kind, label: failedLabel(j.kind), at: j.startedAt ?? j._creationTime })),
+      cursor: page.isDone ? null : page.continueCursor,
+    };
+  },
+});
+
+export const overview = internalQuery({
+  args: { month: v.number() },
+  handler: async (ctx, { month }) => {
+    await requireOperator(ctx);
+    const { spentUsd, limitUsd } = await platformMonth(ctx, month);
+    return { spentUsd, limitUsd, cancels: await stillToCancel(ctx) };
+  },
+});
+
+// Start from zero only once. In particular, never round a shard, compute a percentile of percentiles or
+// take a page's top steps before combining the rest.
+type Cursor = string | null;
+async function* pages<T>(fetch: (cursor: Cursor) => Promise<{ rows: T[]; cursor: Cursor }>) {
+  let cursor: Cursor = null;
+  do {
+    const page: { rows: T[]; cursor: Cursor } = await fetch(cursor);
+    yield* page.rows;
+    cursor = page.cursor;
+  } while (cursor);
+}
+
+const accounts = (ctx: ActionCtx, month: number) => pages((cursor) => ctx.runQuery(internal.adminPeople.accountsPage, { cursor, month }));
+const steps = (ctx: ActionCtx, month: number) => pages((cursor) => ctx.runQuery(internal.adminPeople.stepsPage, { cursor, month }));
+
+type Distribution = { people: number; medianUsd: number; p95Usd: number; totalUsd: number };
+// Settled AI only. Group all calls for a workspace and task before taking the nearest rank.
+export const costByStep = action({
+  args: {},
+  handler: async (ctx): Promise<{ month: number; person: Distribution; steps: ({ step: string } & Distribution)[] }> => {
     const month = monthStart();
-    const perStep: Record<string, number[]> = {};
+    const people = new Set<Id<"workspaces">>();
+    for await (const r of accounts(ctx, month)) people.add(r.id);
+    const perTask = new Map<string, Map<Id<"workspaces">, number>>();
     const perPerson: number[] = [];
-    for (const { workspaceId } of await members(ctx)) {
-      const byTask: Record<string, number> = {};
-      const totals = await ctx.db.query("spendTotals").withIndex("by_key", (q) => q.eq("workspaceId", workspaceId).eq("month", month)).collect();
-      for (const t of totals) if (t.service === "openrouter") byTask[t.task] = (byTask[t.task] ?? 0) + t.usd;
-      const spent = Object.values(byTask).reduce((n, usd) => n + usd, 0);
-      if (spent <= 0) continue;
-      perPerson.push(spent);
-      for (const [task, usd] of Object.entries(byTask)) if (usd > 0) (perStep[task] ??= []).push(usd);
+    for await (const r of steps(ctx, month)) {
+      if (r.task === undefined || !people.has(r.workspaceId) || !r.settledUsd) continue;
+      let costs = perTask.get(r.task);
+      if (!costs) perTask.set(r.task, costs = new Map());
+      costs.set(r.workspaceId, (costs.get(r.workspaceId) ?? 0) + r.settledUsd);
     }
     const summary = (costs: number[]) => {
-      const sorted = [...costs].sort((a, b) => a - b);
-      return { people: sorted.length, medianUsd: percentile(sorted, 0.5), p95Usd: percentile(sorted, 0.95), totalUsd: sorted.reduce((n, x) => n + x, 0) };
+      costs.sort((a, b) => a - b);
+      return { people: costs.length, medianUsd: percentile(costs, 0.5), p95Usd: percentile(costs, 0.95), totalUsd: costs.reduce((n, x) => n + x, 0) };
     };
-    return {
-      month,
-      person: summary(perPerson),
-      steps: Object.entries(perStep)
-        .map(([step, costs]) => ({ step, ...summary(costs) }))
-        .sort((a, b) => b.totalUsd - a.totalUsd),
-    };
+    const totals = new Map<Id<"workspaces">, number>();
+    const result = [];
+    for (const [step, costs] of perTask) {
+      for (const [id, cost] of costs) totals.set(id, (totals.get(id) ?? 0) + cost);
+      result.push({ step, ...summary([...costs.values()]) });
+    }
+    for (const total of totals.values()) if (total > 0) perPerson.push(total);
+    return { month, person: summary(perPerson), steps: result.sort((a, b) => b.totalUsd - a.totalUsd) };
   },
 });
 
 // The log of operator actions, newest first, with who did each.
 export const log = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { paginationOpts }) => {
+    await requireOperator(ctx);
+    const page = await ctx.db.query("adminLog").withIndex("by_at").order("desc")
+      .paginate({ ...paginationOpts, numItems: Math.min(pageSize, paginationOpts.numItems), maximumRowsRead: 100 });
+    const names: Record<string, string | null> = {};
+    for (const r of page.page) if (r.by && !(r.by in names)) names[r.by] = (await ctx.db.get(r.by))?.name ?? null;
+    return { ...page, page: page.page.map((r) => ({ id: r._id, at: r.at, action: r.action, email: r.email, detail: r.detail ?? null, amountUsd: r.amountUsd ?? null, by: r.by ? (names[r.by] ?? "An operator") : null })) };
+  },
+});
+
+export const funnelPage = internalQuery({
+  args: { cursor: cursorArg, since: v.number() },
+  handler: async (ctx, { cursor, since }) => {
+    await requireOperator(ctx);
+    const page = await ctx.db.query("funnel").withIndex("by_workspace_step").paginate({ cursor, numItems: 300 });
+    const steps = FUNNEL_STEPS.map((step) => ({ step, all: 0, recent: 0 }));
+    const signups = new Map<Id<"workspaces">, number>();
+    let first: number | null = null;
+    for (const row of page.page) {
+      let signup = signups.get(row.workspaceId);
+      if (signup === undefined) {
+        signup = (await ctx.db.query("funnel").withIndex("by_workspace_step", (q) => q.eq("workspaceId", row.workspaceId).eq("step", "signedUp")).first())?.at ?? 0;
+        signups.set(row.workspaceId, signup);
+      }
+      const counts = steps.find((s) => s.step === row.step)!;
+      counts.all++;
+      if (signup >= since) counts.recent++;
+      if (row.step === "signedUp") first = Math.min(first ?? row.at, row.at);
+    }
+    return { steps, first, cursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+export const funnel = action({
   args: {},
   handler: async (ctx) => {
-    await requireOperator(ctx);
-    const rows = await ctx.db.query("adminLog").withIndex("by_at").order("desc").take(200);
-    const names: Record<string, string | null> = {};
-    for (const r of rows) if (r.by && !(r.by in names)) names[r.by] = (await ctx.db.get(r.by))?.name ?? null;
-    return rows.map((r) => ({ id: r._id, at: r.at, action: r.action, email: r.email, amountUsd: r.amountUsd ?? null, by: r.by ? (names[r.by] ?? "An operator") : null }));
+    const steps = FUNNEL_STEPS.map((step) => ({ step, all: 0, recent: 0 }));
+    const cutoff = Date.now() - 30 * 86_400_000;
+    let since: number | null = null;
+    let cursor: Cursor = null;
+    do {
+      const page: { steps: typeof steps; first: number | null; cursor: Cursor } = await ctx.runQuery(internal.adminPeople.funnelPage, { cursor, since: cutoff });
+      for (const [i, row] of page.steps.entries()) {
+        steps[i].all += row.all;
+        steps[i].recent += row.recent;
+      }
+      if (page.first !== null) since = Math.min(since ?? page.first, page.first);
+      cursor = page.cursor;
+    } while (cursor);
+    return { since, steps };
+  },
+});
+
+// Settings, Spending. The platform limit includes every workspace, even after deletion. Margin and steps
+// describe current accounts only. A person's own key never burns their platform allowance or reduces margin.
+export type SpendingReport = {
+  month: number;
+  spentUsd: number;
+  limitUsd: number | null;
+  margin: Margin;
+  byPlan: ({ plan: string; people: number } & Margin)[];
+  byStep: { step: string; model: string; usd: number; calls: number }[];
+  failed: { id: Id<"jobs">; kind: Doc<"jobs">["kind"]; label: string; name: string; at: number }[];
+  near: { userId: Id<"users">; name: string; spentUsd: number; allowanceUsd: number }[];
+  cancels: { count: number; more: boolean; since: number; error: string | null } | null;
+};
+export const spending = action({
+  args: {},
+  handler: async (ctx): Promise<SpendingReport> => {
+    const month = monthStart();
+    const platform = await ctx.runQuery(internal.adminPeople.overview, { month });
+    const byPlan = new Map<string, { plan: string; people: number } & Margin>();
+    const total: Margin = { paidCents: 0, aiCents: 0, feeCents: 0, marginCents: 0 };
+    const near = [];
+    const totals = new Map<Id<"workspaces">, { name: string; calls: number; usd: number; platformUsd: number }>();
+    for await (const { id, userId, name, plan, margin, platformUsd, allowanceUsd, calls, spentUsd } of accounts(ctx, month)) {
+      totals.set(id, { name, calls, usd: spentUsd, platformUsd });
+      const row = byPlan.get(plan) ?? { plan, people: 0, paidCents: 0, aiCents: 0, feeCents: 0, marginCents: 0 };
+      row.people++;
+      for (const k of ["paidCents", "aiCents", "feeCents", "marginCents"] as const) {
+        row[k] += margin[k];
+        total[k] += margin[k];
+      }
+      byPlan.set(plan, row);
+      if (allowanceUsd > 0 && platformUsd >= NEAR * allowanceUsd) near.push({ userId, name, spentUsd: platformUsd, allowanceUsd });
+    }
+    const byStep = new Map<string, SpendingReport["byStep"][number]>();
+    for await (const r of steps(ctx, month)) {
+      const check = totals.get(r.workspaceId);
+      if (r.task === undefined || !check) continue;
+      check.calls -= r.calls;
+      check.usd -= r.usd;
+      check.platformUsd -= r.platformUsd;
+      const key = JSON.stringify([r.task, r.model]);
+      const row = byStep.get(key) ?? { step: r.task, model: r.model ?? "", usd: 0, calls: 0 };
+      row.usd += r.usd;
+      row.calls += r.calls;
+      byStep.set(key, row);
+    }
+    // The account and model pages are separate transactions. A settlement between them can make both
+    // individually correct but the breakdown stale. Don't present that as a reconciled report.
+    for (const t of totals.values()) {
+      if (t.calls || Math.abs(t.usd) > 0.000001 || Math.abs(t.platformUsd) > 0.000001) {
+        throw new ConvexError("Spending changed while the report was being read. Refresh to see the latest totals.");
+      }
+    }
+    const since = Date.now() - WEEK_MS;
+    const failed = [];
+    for await (const { workspaceId, ...job } of pages((cursor) => ctx.runQuery(internal.adminPeople.failedPage, { cursor, since }))) {
+      const name = totals.get(workspaceId)?.name;
+      if (name === undefined) continue;
+      failed.push({ ...job, name });
+      if (failed.length === FAILED_SHOWN) break;
+    }
+    return {
+      month, ...platform, margin: total,
+      byPlan: [...byPlan.values()].sort((a, b) => b.paidCents - a.paidCents || b.aiCents - a.aiCents),
+      byStep: [...byStep.values()].sort((a, b) => b.usd - a.usd),
+      failed,
+      near: near.sort((a, b) => b.spentUsd / b.allowanceUsd - a.spentUsd / a.allowanceUsd),
+    };
   },
 });
 
@@ -139,17 +350,39 @@ type Action = Doc<"adminLog">["action"];
 const record = (ctx: MutationCtx, by: Id<"users">, action: Action, email: string, extra: { userId?: Id<"users">; amountUsd?: number | null } = {}) =>
   ctx.db.insert("adminLog", { at: Date.now(), by, action, email, ...extra });
 
-// Invites an email: a link good for 14 days, to send them. Inviting an email again (not used yet) sends a new link.
+// Invites an email on a plan (unset: the one new people start on), maybe with an allowance for them alone: a link good
+// for 14 days, emailed to them when `send`. Inviting an email again (not used yet) makes a new link.
 export const invite = mutation({
-  args: { email: v.string() },
-  handler: async (ctx, { email }) => {
+  args: { email: v.string(), planId: v.optional(v.id("plans")), allowanceUsd: v.optional(v.number()), send: v.optional(v.boolean()) },
+  handler: async (ctx, { email, planId, allowanceUsd, send }) => {
     const { userId } = await requireOperator(ctx);
     const address = normalEmail(email);
-    const member = await ctx.db.query("users").withIndex("email", (q) => q.eq("email", address)).first();
-    if (member && (await workspaceOf(ctx, member._id))) throw new ConvexError(`${address} already has an account.`);
-    const { token, again } = await openInvite(ctx, address, userId);
+    if (await hasAccount(ctx, address)) throw new ConvexError(`${address} already has an account.`);
+    if (planId && (await ctx.db.get(planId))?.archived) throw new ConvexError("That plan is no longer on offer.");
+    const { token, again } = await openInvite(ctx, address, userId, { planId, allowanceUsd });
     await record(ctx, userId, again ? "inviteResent" : "invited", address);
+    if (send) await ctx.scheduler.runAfter(0, internal.adminPeople.emailInvite, { email: address, token, by: userId });
     return { link: `/invite/${token}` };
+  },
+});
+
+export const inviteMail = internalQuery({
+  args: { email: v.string() },
+  handler: async (ctx, { email }) => {
+    const invite = await inviteFor(ctx, email);
+    return invite ? { offer: await offerOf(ctx, invite), expiresAt: invite.expiresAt } : null;
+  },
+});
+
+// The invite email: what's included, and the link.
+export const emailInvite = internalAction({
+  args: { email: v.string(), token: v.string(), by: v.id("users") },
+  handler: async (ctx, { email, token, by }) => {
+    const found = await ctx.runQuery(internal.adminPeople.inviteMail, { email });
+    if (!found) return;
+    const { offer } = found;
+    const message = inviteEmail(siteUrl(), { email, token, planName: offer.planName, allowanceUsd: offer.allowanceUsd ?? 0, price: offer.price, days: INVITE_DAYS });
+    await sendEmail(ctx, { to: email, kind: "invite", by, ...message });
   },
 });
 
@@ -189,6 +422,19 @@ async function personOf(ctx: QueryCtx, userId: Id<"users">) {
   if (!user || !workspaceId) throw new ConvexError("No such person.");
   return { user, workspaceId, email: user.email ?? user.name ?? "" };
 }
+
+// Moves a person to another plan; an allowance set for them alone stays.
+export const setPlan = mutation({
+  args: { userId: v.id("users"), planId: v.id("plans") },
+  handler: async (ctx, { userId: person, planId }) => {
+    const { userId } = await requireOperator(ctx);
+    const plan = await ctx.db.get(planId);
+    if (!plan || plan.archived) throw new ConvexError("Choose a plan that’s on offer.");
+    const { workspaceId, email } = await personOf(ctx, person);
+    await savePlan(ctx, workspaceId, planId);
+    await ctx.db.insert("adminLog", { at: Date.now(), by: userId, action: "planChanged", email, userId: person, detail: plan.name });
+  },
+});
 
 // Sets a person's monthly AI allowance on CareerBot's AI, or puts it back to the default (null).
 export const setAllowance = mutation({

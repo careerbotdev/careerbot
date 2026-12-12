@@ -1,12 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { CompanySort } from "../../../convex/companySets";
 import { Avatar } from "@/components/Avatar";
 import { BulkBar } from "@/components/BulkBar";
 import { Button } from "@/components/Button";
 import type { Command } from "@/components/CommandPalette";
+import { rateCompanies } from "@/components/companyRatings";
 import { EmptyState } from "@/components/EmptyState";
 import { FilterBar, FilterOptions, type Filter } from "@/components/FilterBar";
 import { ListFold } from "@/components/ListFold";
@@ -21,11 +22,12 @@ import { TabPanel, Tabs } from "@/components/Tabs";
 import { toast } from "@/components/Toast";
 import { Tooltip } from "@/components/Tooltip";
 import { selectEntries, useSelection } from "@/components/useSelection";
+import { useWindowKey } from "@/components/useWindowKey";
 import { useBar, useCommands } from "../shell/ShellContext";
 import { useTour } from "../shell/useTour";
 import { COMPANIES_TOUR } from "../tours/companies";
 import { checkNote, COMPANY_REASONS, CompanyItem, coverageText, type EditField, editFieldFor, failed, type Rating, WORDS } from "./Company";
-import { type CompaniesData, type Company, type Tab, TABS, useCompaniesEnv } from "./env";
+import { type CompaniesData, type Company, type Coverage, type Tab, TABS, useCompaniesEnv } from "./env";
 import { ASIDE, type AsideKind, archivedFrom, asideKind, companySets, tabOf } from "./sets";
 import { findEstimate, rowLine, totalCost } from "./findPlan";
 import { SearchSettingsDialog, SearchSettingsScreen } from "./SearchSettings";
@@ -86,6 +88,8 @@ function Screen({ data }: { data: CompaniesData }) {
   const [dialog, setDialog] = useState<"find" | null>(null);
   const [editing, setEditing] = useState<{ id: string; field: EditField } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const ratingBusy = useRef(false);
+  const ratingItems = useRef(new Set<string>());
 
   // The directions companies were judged for, to filter by.
   const directions = useMemo(() => {
@@ -107,6 +111,8 @@ function Screen({ data }: { data: CompaniesData }) {
   // rows a Shift-click's range runs over.
   const rendered = tab === "aside" ? groups.flatMap((g) => (folds[g.kind] ? g.list : [])) : unrankedOpen ? shown : ranked;
   const renderedIds = rendered.map((c) => c.id);
+  const demo = env.useDemo();
+  const coverage = env.useCoverage(!demo && (tab === "targets" || tab === "maybe") && rendered.length > 0);
 
   const chosen = opened ?? (small ? undefined : shown[0]);
   const at = chosen ? shown.findIndex((c) => c.id === chosen.id) : -1;
@@ -130,7 +136,9 @@ function Screen({ data }: { data: CompaniesData }) {
     open(shown[i + 1]?.id ?? shown[i - 1]?.id ?? null, true);
   };
 
-  const rate = (c: Company, value: Rating | null, why?: string) => {
+  const rateHandler = (c: Company, value: Rating | null, why?: string) => () => {
+    if (ratingItems.current.has(c.id)) return;
+    ratingItems.current.add(c.id);
     const before = { value: c.rating, reason: c.ratingReason ?? undefined };
     if (value !== c.rating) leave(c);
     const message =
@@ -144,7 +152,8 @@ function Screen({ data }: { data: CompaniesData }) {
           action: { label: "Undo", key: "U", run: () => void act.rate({ id: c.id, value: before.value, ...(before.reason ? { reason: before.reason } : {}) }).catch(failed) },
         }),
       )
-      .catch(failed);
+      .catch(failed)
+      .finally(() => { ratingItems.current.delete(c.id); });
   };
   const keep = (c: Company, on: boolean) => {
     if (on) leave(c);
@@ -198,26 +207,39 @@ function Screen({ data }: { data: CompaniesData }) {
       .catch(failed);
   };
   // The checked companies rated at once, with Undo putting back each one's own rating.
-  const rateAll = (list: Company[], value: Rating) => {
+  const rateAll = async (list: Company[], value: Rating) => {
+    if (ratingBusy.current) return;
     const rateable = list.filter((c) => c.screened?.employer !== false && c.rating !== value);
-    if (!rateable.length) return;
-    leaveAll(rateable);
-    const one = rateable.length === 1;
-    const named = namesOf(rateable);
-    const message = value === "excited" ? `${named} ${one ? "is a Target" : "are Targets"}` : value === "maybe" ? `${named} ${one ? "is a Maybe" : "are Maybes"}` : `Not for me: ${named}`;
-    Promise.all(rateable.map((c) => act.rate({ id: c.id, value })))
-      .then(() =>
-        toast({
-          message: short(message),
-          icon: value === "excited" ? "approve" : value === "no" ? "reject" : "companies",
-          action: {
-            label: "Undo",
-            key: "U",
-            run: () => void Promise.all(rateable.map((c) => act.rate({ id: c.id, value: c.rating, ...(c.ratingReason ? { reason: c.ratingReason } : {}) }))).catch(failed),
+    if (!rateable.length) return toast({ message: "No selected employers need that rating", icon: "companies" });
+    if (rateable.some((c) => ratingItems.current.has(c.id))) return toast({ message: "Selected companies are still saving", icon: "running" });
+    ratingBusy.current = true;
+    for (const c of rateable) ratingItems.current.add(c.id);
+    try {
+      const { before, error } = await rateCompanies(act.rateMany, rateable.map((c) => ({ id: c.id, value })));
+      if (error) failed(error);
+      if (!before.length) return;
+      sel.done();
+      leaveAll(rateable.filter((c) => before.some((b) => b.id === c.id)));
+      toast({
+        message: `${before.length} selected companies → ${value === "excited" ? "Target" : value === "maybe" ? "Maybe" : "Not for me"}${error ? " · remaining unchanged" : ""}`,
+        icon: value === "no" ? "reject" : "approve",
+        action: {
+          label: "Undo", key: "U",
+          run: () => {
+            if (ratingBusy.current) return;
+            ratingBusy.current = true;
+            for (const c of before) ratingItems.current.add(c.id);
+            void rateCompanies(act.rateMany, before).then(({ error }) => { if (error) failed(error); }).finally(() => {
+              ratingBusy.current = false;
+              for (const c of before) ratingItems.current.delete(c.id);
+            });
           },
-        }),
-      )
-      .catch(failed);
+        },
+      });
+    } finally {
+      ratingBusy.current = false;
+      for (const c of rateable) ratingItems.current.delete(c.id);
+    }
   };
 
   const unfilled = useMemo(() => sets.found.filter((c) => !c.details && c.domain), [sets]);
@@ -239,49 +261,44 @@ function Screen({ data }: { data: CompaniesData }) {
   const rateKey = (c: Company, key: "t" | "m" | "r") => {
     if (c.screened?.employer === false) return;
     const value = key === "t" ? "excited" : key === "m" ? "maybe" : "no";
-    rate(c, c.rating === value ? null : value);
+    rateHandler(c, c.rating === value ? null : value)();
   };
-  // The screen's keys, bound again after each render so they act on what's shown now.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || busyElsewhere(e) || why) return;
-      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (key === "j" || key === "k") {
+  useWindowKey((e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.defaultPrevented || busyElsewhere(e) || why || document.querySelector("[role=menu], [role=listbox], [role=dialog], [role=alertdialog]")) return;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (key === "j" || key === "k") {
+      e.preventDefault();
+      move(key === "j" ? 1 : -1);
+    } else if (key === "t" || key === "m" || key === "r") {
+      const checkedNow = sel.on ? shown.filter((c) => sel.checked.has(c.id)) : [];
+      if (checkedNow.length) {
         e.preventDefault();
-        move(key === "j" ? 1 : -1);
-      } else if (key === "t" || key === "m" || key === "r") {
-        const checkedNow = shown.filter((c) => sel.checked.has(c.id));
-        if (sel.on && checkedNow.length) {
-          e.preventDefault();
-          rateAll(checkedNow, key === "t" ? "excited" : key === "m" ? "maybe" : "no");
-          sel.done();
-          return;
-        }
-        const target = underHand() ?? chosen;
-        if (!target) return;
-        e.preventDefault();
-        rateKey(target, key);
-      } else if (key === "a") {
-        const list = sel.on ? shown.filter((c) => sel.checked.has(c.id)) : [underHand() ?? chosen].filter((c) => c !== undefined);
-        if (!list.length) return;
-        e.preventDefault();
-        archive(list, !list[0].archived);
-        if (sel.on) sel.done();
-      } else if (key === "e" && chosen) {
-        e.preventDefault();
-        setEditing({ id: chosen.id, field: editFieldFor(chosen) });
-      } else if (key === "Escape") {
-        if (sel.on) {
-          e.preventDefault();
-          sel.done();
-        } else if (companyParam) {
-          e.preventDefault();
-          open(null);
-        }
+        rateAll(checkedNow, key === "t" ? "excited" : key === "m" ? "maybe" : "no");
+        return;
       }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+      const target = underHand() ?? chosen;
+      if (!target) return;
+      e.preventDefault();
+      rateKey(target, key);
+    } else if (key === "a") {
+      const list = sel.on ? shown.filter((c) => sel.checked.has(c.id)) : [underHand() ?? chosen].filter((c) => c !== undefined);
+      if (!list.length) return;
+      e.preventDefault();
+      if (ratingBusy.current) return;
+      archive(list, !list[0].archived);
+      if (sel.on) sel.done();
+    } else if (key === "e" && chosen) {
+      e.preventDefault();
+      setEditing({ id: chosen.id, field: editFieldFor(chosen) });
+    } else if (key === "Escape") {
+      if (sel.on) {
+        e.preventDefault();
+        sel.done();
+      } else if (companyParam) {
+        e.preventDefault();
+        open(null);
+      }
+    }
   });
 
   // The popover opens once the menu or palette it was chosen from has closed and handed focus back; opened sooner, that
@@ -328,6 +345,9 @@ function Screen({ data }: { data: CompaniesData }) {
     const out = c.screened?.employer === false;
     const kind = asideKind(sets, c.id);
     const watched = (c.rating === "excited" || c.rating === "maybe") && !out;
+    const target = rateHandler(c, c.rating === "excited" ? null : "excited");
+    const maybe = rateHandler(c, c.rating === "maybe" ? null : "maybe");
+    const decline = rateHandler(c, c.rating === "no" ? null : "no");
     const edit: MenuEntry = {
       label: "Edit website and job board",
       icon: "edit",
@@ -345,9 +365,9 @@ function Screen({ data }: { data: CompaniesData }) {
       ...(out
         ? []
         : ([
-            { label: "Target", keys: "T", checked: c.rating === "excited", onSelect: () => rate(c, c.rating === "excited" ? null : "excited") },
-            { label: "Maybe", keys: "M", checked: c.rating === "maybe", onSelect: () => rate(c, c.rating === "maybe" ? null : "maybe") },
-            { label: "Not for me", keys: "R", checked: c.rating === "no", onSelect: () => rate(c, c.rating === "no" ? null : "no") },
+            { label: "Target", keys: "T", checked: c.rating === "excited", onSelect: target },
+            { label: "Maybe", keys: "M", checked: c.rating === "maybe", onSelect: maybe },
+            { label: "Not for me", keys: "R", checked: c.rating === "no", onSelect: decline },
             c.rating === "no"
               ? { label: "Change the reason", icon: "edit", detail: WORDS.reason.detail, note: WORDS.reason.note, onSelect: () => setWhy({ id: c.id, where: small ? "item" : where }) }
               : { label: "Not for me with a note", icon: "reject", detail: WORDS.noNote.detail, note: WORDS.noNote.note, onSelect: () => setWhy({ id: c.id, where: small ? "item" : where }) },
@@ -390,11 +410,15 @@ function Screen({ data }: { data: CompaniesData }) {
   const checkedRows = shown.filter((c) => sel.checked.has(c.id));
   const chosenIds = checkedRows.map((c) => c.id);
   const checkAgain = { detail: WORDS.check, note: checkNote(checkedRows, data.apolloJobs), reason: chosenIds.length ? undefined : "None selected" };
-  const bulk = (run: () => void) => () => (run(), sel.done());
+  const bulk = (run: () => void) => () => {
+    if (ratingBusy.current) return;
+    run();
+    sel.done();
+  };
   const whyFor = why ? data.companies.find((c) => c.id === why.id) : undefined;
   const finishWhy = (reason?: string) => {
     setWhy(null);
-    if (whyFor) rate(whyFor, "no", reason);
+    if (whyFor) rateHandler(whyFor, "no", reason)();
   };
   useBar(
     small
@@ -412,12 +436,19 @@ function Screen({ data }: { data: CompaniesData }) {
                   </Button>
                 ) : (
                   <>
-                    <Button size="lg" className="flex-1" detail={WORDS.archive.detail} note={WORDS.archive.note} onClick={bulk(() => archive(checkedRows, true))}>
-                      Archive
+                    <Button size="lg" className="flex-1" detail={`Rates only the ${chosenIds.length} selected companies that are employers and need this rating. ${WORDS.no.detail}`} note={WORDS.no.note} reason={chosenIds.length ? undefined : "None selected"} onClick={() => void rateAll(checkedRows, "no")}>
+                      Not for me
                     </Button>
-                    <Button size="lg" variant="primary" className="flex-1" detail={WORDS.excited.detail} note={WORDS.excited.note} onClick={bulk(() => rateAll(checkedRows, "excited"))}>
+                    <Button size="lg" className="flex-1" detail={`Rates only the ${chosenIds.length} selected companies that are employers and need this rating. ${WORDS.maybe.detail}`} note={WORDS.maybe.note} reason={chosenIds.length ? undefined : "None selected"} onClick={() => void rateAll(checkedRows, "maybe")}>
+                      Maybe
+                    </Button>
+                    <Button size="lg" variant="primary" className="flex-1" detail={`Rates only the ${chosenIds.length} selected companies that are employers and need this rating. ${WORDS.excited.detail}`} note={WORDS.excited.note} reason={chosenIds.length ? undefined : "None selected"} onClick={() => void rateAll(checkedRows, "excited")}>
                       Target
                     </Button>
+                    <Menu label="More for selected companies" items={[
+                      { label: "Archive", icon: "archive", ...WORDS.archive, onSelect: bulk(() => archive(checkedRows, true)) },
+                      { label: "Check again", icon: "tryAgain", ...checkAgain, onSelect: bulk(() => recheck(chosenIds)) },
+                    ]} trigger={<Button size="lg" iconOnly icon="more" aria-label="More for selected companies" reason={chosenIds.length ? undefined : "None selected"} />} />
                   </>
                 ),
             }
@@ -438,13 +469,13 @@ function Screen({ data }: { data: CompaniesData }) {
                     ) : (
                       <>
                         {/* Three ratings fit from 390 wide; narrower, Maybe is in More (where all three are). */}
-                        <Button size="lg" className="flex-1" icon={opened.rating === "no" ? "approve" : undefined} detail={WORDS[opened.rating === "no" ? "unrate" : "no"].detail} note={WORDS.no.note} onClick={() => rate(opened, opened.rating === "no" ? null : "no")}>
+                        <Button size="lg" className="flex-1" icon={opened.rating === "no" ? "approve" : undefined} detail={WORDS[opened.rating === "no" ? "unrate" : "no"].detail} note={WORDS.no.note} onClick={rateHandler(opened, opened.rating === "no" ? null : "no")}>
                           Not for me
                         </Button>
-                        <Button size="lg" className="flex-1 max-[390px]:hidden" icon={opened.rating === "maybe" ? "approve" : undefined} detail={WORDS[opened.rating === "maybe" ? "unrate" : "maybe"].detail} note={WORDS.maybe.note} onClick={() => rate(opened, opened.rating === "maybe" ? null : "maybe")}>
+                        <Button size="lg" className="flex-1 max-[390px]:hidden" icon={opened.rating === "maybe" ? "approve" : undefined} detail={WORDS[opened.rating === "maybe" ? "unrate" : "maybe"].detail} note={WORDS.maybe.note} onClick={rateHandler(opened, opened.rating === "maybe" ? null : "maybe")}>
                           Maybe
                         </Button>
-                        <Button size="lg" variant="primary" className="flex-1" icon={opened.rating === "excited" ? "approve" : undefined} detail={WORDS[opened.rating === "excited" ? "unrate" : "excited"].detail} note={WORDS.excited.note} onClick={() => rate(opened, opened.rating === "excited" ? null : "excited")}>
+                        <Button size="lg" variant="primary" className="flex-1" icon={opened.rating === "excited" ? "approve" : undefined} detail={WORDS[opened.rating === "excited" ? "unrate" : "excited"].detail} note={WORDS.excited.note} onClick={rateHandler(opened, opened.rating === "excited" ? null : "excited")}>
                           Target
                         </Button>
                       </>
@@ -469,6 +500,7 @@ function Screen({ data }: { data: CompaniesData }) {
             ? (c.ratingReason ?? "No reason given")
             : c.screened?.kind && c.screened.kind[0].toUpperCase() + c.screened.kind.slice(1)
         : rowLine(c);
+    const watched = coverage?.get(c.id);
     const tag =
       tab === "found" || tab === "archived" ? (
         fit ? (
@@ -476,8 +508,8 @@ function Screen({ data }: { data: CompaniesData }) {
         ) : !c.details ? (
           <span className="text-body-sm leading-body-sm text-muted">Not filled in</span>
         ) : undefined
-      ) : tab === "targets" || tab === "maybe" ? (
-        <RolesTag company={c} />
+      ) : watched ? (
+        <RolesTag coverage={watched} />
       ) : undefined;
     return (
       <ListRow
@@ -536,7 +568,7 @@ function Screen({ data }: { data: CompaniesData }) {
         ];
 
   const empty = {
-    targets: { title: "No targets yet", body: "Rate a company Target to read its roles and rank them first.", action: <Button detail="Shows the companies found for you." note="Free" onClick={() => pickTab("found")}>Open Found</Button> },
+    targets: { title: "No targets yet", body: "Rate a company Target when you actively want to work there; Maybe keeps other possibilities watched.", action: <Button detail="Shows the companies found for you." note="Free" onClick={() => pickTab("found")}>Open Found</Button> },
     maybe: { title: "No maybes", body: "Companies you rate Maybe have their roles read too.", action: <Button detail="Shows the companies found for you." note="Free" onClick={() => pickTab("found")}>Open Found</Button> },
     found: {
       title: "Nothing waiting",
@@ -651,16 +683,16 @@ function Screen({ data }: { data: CompaniesData }) {
               tab === "archived"
                 ? [{ label: "Restore", keys: "A", primary: true, detail: WORDS.unarchive.detail, note: WORDS.unarchive.note, onSelect: bulk(() => archive(checkedRows, false)) }]
                 : [
-                    { label: "Target", keys: "T", primary: true, detail: WORDS.excited.detail, note: WORDS.excited.note, onSelect: bulk(() => rateAll(checkedRows, "excited")) },
-                    { label: "Archive", keys: "A", detail: WORDS.archive.detail, note: WORDS.archive.note, onSelect: bulk(() => archive(checkedRows, true)) },
+                    { label: "Target", keys: "T", primary: true, detail: `Rates only selected employers; non-employers and companies already at this rating stay unchanged. ${WORDS.excited.detail}`, note: WORDS.excited.note, onSelect: () => void rateAll(checkedRows, "excited") },
+                    { label: "Maybe", keys: "M", detail: `Rates only the ${chosenIds.length} selected companies that are employers and need this rating. ${WORDS.maybe.detail}`, note: WORDS.maybe.note, onSelect: () => void rateAll(checkedRows, "maybe") },
+                    { label: "Not for me", keys: "R", detail: `Rates only the ${chosenIds.length} selected companies that are employers and need this rating. ${WORDS.no.detail}`, note: WORDS.no.note, onSelect: () => void rateAll(checkedRows, "no") },
                   ]
             }
             more={[
               ...(tab === "archived"
                 ? []
                 : ([
-                    { label: "Maybe", keys: "M", detail: WORDS.maybe.detail, note: WORDS.maybe.note, onSelect: bulk(() => rateAll(checkedRows, "maybe")) },
-                    { label: "Not for me", keys: "R", detail: WORDS.no.detail, note: WORDS.no.note, onSelect: bulk(() => rateAll(checkedRows, "no")) },
+                    { label: "Archive", keys: "A", detail: WORDS.archive.detail, note: WORDS.archive.note, onSelect: bulk(() => archive(checkedRows, true)) },
                     "separator",
                   ] satisfies MenuEntry[])),
               { label: "Check again", icon: "tryAgain", ...checkAgain, onSelect: bulk(() => recheck(chosenIds)) },
@@ -684,7 +716,7 @@ function Screen({ data }: { data: CompaniesData }) {
       size={size}
       why={why?.where === "item" && why.id === chosen.id}
       onWhy={(o) => setWhy(o ? { id: chosen.id, where: "item" } : null)}
-      onRate={(v, r) => rate(chosen, v, r)}
+      onRate={(v, r) => rateHandler(chosen, v, r)()}
       onKeep={(on) => keep(chosen, on)}
       onEmployer={(on) => employer(chosen, on)}
       menu={itemMenu(chosen, "item")}
@@ -709,11 +741,7 @@ function Screen({ data }: { data: CompaniesData }) {
 
 // A watched company's roles at a glance: how many were read, or that no board was found. The demo reads no boards: no
 // tag there.
-function RolesTag({ company: c }: { company: Company }) {
-  const env = useCompaniesEnv();
-  const coverage = env.useCoverage(c.id, true);
-  const demo = env.useDemo();
-  if (!coverage || demo) return null;
+function RolesTag({ coverage }: { coverage: Coverage }) {
   if (!coverage.board) return <span className="text-body-sm leading-body-sm text-caution-text">No board found</span>;
   const covered = coverageText(coverage);
   return (

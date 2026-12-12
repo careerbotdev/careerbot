@@ -8,6 +8,9 @@ import {
   type ResumeLength,
   inOrder,
   orderFor,
+  bulletKey,
+  wordsFor,
+  scopedWords,
   present,
 } from "../../../convex/resumeDoc";
 import type { Voice } from "../../../convex/writingGuides";
@@ -38,6 +41,16 @@ const dir = {
   consulting: "dir-consulting" as Id<"items">,
   plant: "dir-plant" as Id<"items">,
 };
+
+// Their stories by id, as the server names them for Built on, and the passages the lines quote.
+export const STORY_NAMES: Record<string, { title: string; kind: string }> = {
+  "n-bw": { title: "Brightwater Provisions", kind: "career" },
+  "n-ironbridge": { title: "Ironbridge Logistics", kind: "career" },
+  "n-pantry": { title: "Three Rivers Pantry Network", kind: "career" },
+  "n-kc": { title: "Kettle & Crane Brewing", kind: "career" },
+  "n-side": { title: "Things I build on the side", kind: "note" },
+};
+const quoted = (narrativeId: string, version: number, ...quotes: string[]) => [{ narrativeId: narrativeId as Id<"narratives">, version, quotes }];
 
 const FACTS: Record<string, string> = {
   f1: "Lead supply planning for 640 SKUs made at two plants and two co-packers, about $210 million a year in cost of goods.",
@@ -99,6 +112,34 @@ const EXTRA = [
   },
 ];
 
+// The passage of their stories each line's subject comes from (keyed as the record's ids, which `places` and the
+// line jobs still use), and a line's citation of them: stories are the record, so a line quotes, citing no facts.
+const QUOTES: Record<string, [string, number, string]> = {
+  f1: ["n-bw", 3, "I run supply planning for 640 SKUs across our two plants and two co-packers"],
+  f2: ["n-bw", 3, "we went from 41 days of supply to 29 and service never dipped"],
+  f3: ["n-bw", 3, "When the allergen recall hit, we traced every lot through both plants and the co-packers in 36 hours"],
+  f4: ["n-bw", 3, "they named me Operator of the Year for getting us out of the old plant without missing a retail order"],
+  f5: ["n-bw", 3, "I rebuilt the monthly S&OP meeting so finance, sales and both plants sign up to one demand number"],
+  f6: ["n-ironbridge", 2, "every quarter I sat down with our 30 biggest carriers and went through on-time and claims"],
+  f7: ["n-ironbridge", 2, "I led the move to the new TMS for about 180 dispatchers and planners at four terminals"],
+  f8: ["n-pantry", 1, "I worked out the weekend routes for 14 partner pantries and about 60 volunteer drivers"],
+  f9: ["n-kc", 2, "I planned the capacity for the second brewhouse, which took us from 38,000 to 70,000 barrels a year"],
+  f10: ["n-side", 1, "Palletwise packs mixed pallets into a 53-foot trailer and draws the load in 3D"],
+  f11: ["n-side", 1, "Brewlog reads gravity and temperature off Raspberry Pi sensors every five minutes"],
+  f12: ["n-bw", 3, "I wrote the onboarding guide for our co-packers: forecasts, minimum runs, quality holds, schedule changes"],
+  f13: ["n-bw", 3, "I threw out the 40-tab forecast spreadsheet for a Python model we rerun every Monday, and accuracy went from 61% to 74%"],
+  f14: ["n-ironbridge", 2, "pairing backhauls between the four terminals took empty miles from 18% to 12%"],
+  f15: ["n-ironbridge", 2, "the Columbus cross-dock took two days off deliveries into Ohio and western Pennsylvania"],
+  f16: ["n-ironbridge", 2, "I built the weekly on-time report the terminals still run"],
+  f17: ["n-ironbridge", 2, "we hired and trained 12 load planners during the system move"],
+  f18: ["n-ironbridge", 2, "I renegotiated fuel surcharges with our 10 largest carriers, about $400,000 a year"],
+  f19: ["n-kc", 2, "I moved materials planning off spreadsheets and onto the ERP’s MRP, about 300 ingredients and packaging items"],
+  f20: ["n-kc", 2, "by the second year we went from about one hop or malt stockout a month to none"],
+  f21: ["n-kc", 2, "I planned the seasonal release calendar with sales and the taproom"],
+  "f-old": ["n-bw", 2, "we never missed a retail delivery window"],
+};
+const cites = (...ids: string[]) => ({ factIds: [] as string[], sources: ids.flatMap((id) => (QUOTES[id] ? quoted(...QUOTES[id]) : [])) });
+
 // Where each fact goes on a resume.
 const PLACES: Record<string, { roleKey?: string; projectKey?: string }> = {
   ...Object.fromEntries(
@@ -128,23 +169,25 @@ const baseDoc = (): ResumeDoc => ({
       bullets: [
         {
           text: "Lead supply planning for 640 SKUs made at two plants and two co-packers, about $210 million a year in cost of goods, from the weekly production schedule to the annual capacity plan.",
-          factIds: ["f1"],
+          factIds: [],
+          sources: quoted("n-bw", 3, "I run supply planning for 640 SKUs across our two plants and two co-packers", "about $210 million a year in cost of goods"),
         },
         {
           text: "Took finished-goods inventory from 41 to 29 days of supply without lowering service, freeing about $9 million in working capital for the business.",
-          factIds: ["f2"],
+          factIds: [],
+          sources: quoted("n-bw", 3, "we went from 41 days of supply to 29 and service never dipped", "That freed up about $9 million"),
         },
         {
           text: "Contained a supplier’s allergen recall in 36 hours by tracing every affected lot through both plants and the co-packers.",
-          factIds: ["f3"],
+          ...cites("f3"),
         },
         {
           text: "Named Operator of the Year for 2025 after moving production out of a closing plant without missing a retail order.",
-          factIds: ["f4"],
+          ...cites("f4"),
         },
         {
           text: "Rebuilt the monthly sales and operations planning meeting so finance, sales and both plants commit to one demand number.",
-          factIds: ["f5"],
+          ...cites("f5"),
         },
       ],
     },
@@ -157,7 +200,7 @@ const baseDoc = (): ResumeDoc => ({
       bullets: [
         {
           text: "Designed the weekend delivery routes for 14 partner pantries and scheduled the roughly 60 volunteer drivers who run them.",
-          factIds: ["f8"],
+          ...cites("f8"),
         },
       ],
     },
@@ -170,11 +213,11 @@ const baseDoc = (): ResumeDoc => ({
       bullets: [
         {
           text: "Ran quarterly scorecard reviews with the network’s 30 largest carriers and reset rates each spring from on-time and claims data.",
-          factIds: ["f6"],
+          ...cites("f6"),
         },
         {
           text: "Led about 180 dispatchers and planners at four terminals onto a new transportation management system.",
-          factIds: ["f7"],
+          ...cites("f7"),
         },
       ],
     },
@@ -188,7 +231,7 @@ const baseDoc = (): ResumeDoc => ({
       bullets: [
         {
           text: "Planned capacity for a second brewhouse that took annual output from 38,000 to 70,000 barrels.",
-          factIds: ["f9"],
+          ...cites("f9"),
         },
       ],
     },
@@ -223,7 +266,7 @@ const baseDoc = (): ResumeDoc => ({
       bullets: [
         {
           text: "Built a SvelteKit load planner that packs mixed pallets into a 53-foot trailer and draws the plan in 3D with Three.js.",
-          factIds: ["f10"],
+          ...cites("f10"),
         },
       ],
     },
@@ -260,7 +303,7 @@ const directionDoc = (): ResumeDoc => {
             bullets: [
               {
                 text: "Replaced a 40-tab spreadsheet forecast with a Python model the demand team reruns every Monday, lifting forecast accuracy from 61% to 74%.",
-                factIds: ["f13"],
+                ...cites("f13"),
               },
             ],
           }
@@ -286,15 +329,15 @@ const directionDoc = (): ResumeDoc => {
 const WAITING_BW = {
   pace: {
     text: "Took finished-goods inventory from 41 to 29 days of supply, freeing about $9 million in working capital.",
-    factIds: ["f2"],
+    ...cites("f2"),
   },
   forecast: {
     text: "Replaced a 40-tab spreadsheet forecast with a Python model the demand team reruns every Monday, lifting accuracy from 61% to 74%.",
-    factIds: ["f13"],
+    ...cites("f13"),
   },
   meeting: {
     text: "Rebuilt the monthly sales and operations planning meeting around one demand number.",
-    factIds: ["f5"],
+    ...cites("f5"),
   },
 };
 
@@ -313,6 +356,7 @@ const SETTINGS: ResumeData["settings"] = {
     },
   ],
   projects: [],
+  education: [],
   skills: [],
 };
 
@@ -338,7 +382,8 @@ export function resumesFixtures({
   writing = [],
   placement = false,
   voiceChanged = false,
-}: { additions?: boolean; empty?: boolean; noContact?: boolean; checked?: boolean; extra?: number; length?: ResumeLength; writing?: string[]; placement?: boolean; voiceChanged?: boolean } = {}): Answers {
+  historicalWording = false,
+}: { additions?: boolean; empty?: boolean; noContact?: boolean; checked?: boolean; extra?: number; length?: ResumeLength; writing?: string[]; placement?: boolean; voiceChanged?: boolean; historicalWording?: boolean } = {}): Answers {
   let contact: { name: string; email: string | undefined; phone: string | undefined; location: string | undefined; links: string[] } | null = noContact ? null : { name: "Wren Castellano", email: "wren@example.com", phone: "(412) 555-0137", location: "Pittsburgh, Pennsylvania", links: [] };
   const bw = baseDoc().experience[0].bullets;
   const layouts: Record<string, ResumeLayout> = {
@@ -390,13 +435,13 @@ export function resumesFixtures({
         {
           text: WAITING_BW.forecast.text,
           state: "pinned",
-          factIds: ["f13"],
+          ...cites("f13"),
           kept: true,
         },
         {
           text: WAITING_BW.meeting.text,
           state: "hidden",
-          factIds: ["f5"],
+          ...cites("f5"),
           kept: true,
         },
       ],
@@ -433,7 +478,7 @@ export function resumesFixtures({
           ...e.bullets,
           ...more
             .filter((f) => f.roleKey === e.roleKey)
-            .map((f) => ({ text: f.text, factIds: [f.id] })),
+            .map((f) => ({ text: f.text, ...cites(f.id) })),
         ],
       })),
     },
@@ -447,7 +492,7 @@ export function resumesFixtures({
                 ...e.bullets.slice(0, 1),
                 {
                   text: "Never missed a retail delivery window since joining Brightwater.",
-                  factIds: ["f-old"],
+                  ...cites("f-old"),
                 },
                 e.bullets[3],
               ],
@@ -481,7 +526,7 @@ export function resumesFixtures({
           bullets: [
             {
               text: "Built a fermentation monitor that reads gravity and temperature from Raspberry Pi sensors every five minutes and flags a stalled batch.",
-              factIds: ["f11"],
+              ...cites("f11"),
             },
           ],
         },
@@ -491,31 +536,31 @@ export function resumesFixtures({
     "t-loadstar-2": directionDoc(),
     "t-loadstar-1": directionDoc(),
   };
-  const counts = { roles: 7, facts: 99, insights: 10 };
+  const counts = { roles: 7, facts: 0, insights: 10 };
   let state = {
     product: {
       state: "changed" as const,
       summary:
-        "3 new facts at Brightwater Provisions, 1 new project (Brewlog), 1 reworded fact at Ironbridge Logistics",
+        "Your Brightwater Provisions story changed, 1 new project (Brewlog), your Ironbridge Logistics story reworded",
       additions: additions
         ? [
             {
               text: "Wrote the co-packer onboarding guide covering forecast sharing, minimum runs, quality holds and schedule-change approvals.",
-              factIds: ["f12"],
+              ...cites("f12"),
               roleKey: "bw",
               state: null as "added" | "skipped" | null,
               reason: null as string | null,
             },
             {
               text: "Traced every lot of a supplier’s recalled ingredient through both plants and the co-packers in a day and a half.",
-              factIds: ["f3"],
+              ...cites("f3"),
               roleKey: "bw",
               state: "skipped" as "added" | "skipped" | null,
               reason: "Already covered" as string | null,
             },
             {
               text: "Built a load planner that packs mixed pallets into a trailer and draws the plan in 3D for the shipping docks.",
-              factIds: ["f10"],
+              ...cites("f10"),
               roleKey: "bw",
               state: null as "added" | "skipped" | null,
               reason: null as string | null,
@@ -550,7 +595,7 @@ export function resumesFixtures({
       : row("base", "Base resume", null, voiceChanged ? "changed" : "upToDate", at(1), voiceRow);
     const directions = [
       row(dir.product, "Supply Chain Product", dir.product, state.product.additions ? "changed" : state.product.state, at(5), { summary: state.product.summary }),
-      row(dir.solutions, "Solutions Consulting", dir.solutions, state.solutions.waiting ? "review" : voiceChanged ? "changed" : "upToDate", at(1), state.solutions.waiting ? { versionId: rid("v-solutions-2"), summary: "1 new project (Brewlog), 1 removed fact at Brightwater Provisions" } : voiceRow),
+      row(dir.solutions, "Solutions Consulting", dir.solutions, state.solutions.waiting ? "review" : voiceChanged ? "changed" : "upToDate", at(1), state.solutions.waiting ? { versionId: rid("v-solutions-2"), summary: "1 new project (Brewlog), a line left out at Brightwater Provisions" } : voiceRow),
       row(dir.planning, "Supply Planning", dir.planning, "notWritten", null),
       row(
         dir.logistics,
@@ -633,19 +678,19 @@ export function resumesFixtures({
       requirement:
         "Turn planners’ daily problems into product requirements and a roadmap",
       strength: "strong" as const,
-      factIds: ["f1", "f13", "f10", "f6"],
+      ...cites("f1", "f13", "f10", "f6"),
     },
     {
       requirement:
         "Explain inventory and service trade-offs to engineers and customers with real operating data",
       strength: "strong" as const,
-      factIds: ["f2"],
+      ...cites("f2"),
     },
     {
       requirement:
         "8+ years of product management for supply chain or logistics software",
       strength: "partial" as const,
-      factIds: ["f9"],
+      ...cites("f9"),
       note: "About 15 years running supply chain operations; the software you built was for your own teams.",
     },
     {
@@ -655,18 +700,37 @@ export function resumesFixtures({
       note: "Nothing in your record speaks to this yet.",
     },
   ];
-  const tailored = (): ResumeData["tailored"] => [
+  const tailoring = new Set<string>();
+  const tailored = (): ResumeData["tailored"] => ([
     { id: rid("t-meridian"), doc: docs["t-meridian"], layout: null, postingTitles: { bw: "Supply Planning Lead" }, posting: "Product Manager, Cold Chain Planning at Meridian Coldchain\n\n…", role: { id: "post-meridian" as Id<"postings">, title: "Product Manager, Cold Chain Planning", company: "Meridian Coldchain", url: "https://jobs.example.com/meridian-coldchain/4417" }, requirements: REQS, at: at(2), note: "Use the posting’s words for forecasting" },
     { id: rid("t-loadstar-2"), doc: docs["t-loadstar-2"], layout: null, postingTitles: {}, posting: "Senior Product Manager at Loadstar Systems\n\nLoadstar Systems is looking for a Senior Product Manager to own load planning in its transportation management software.", role: null, requirements: REQS.slice(0, 3), at: at(5, 2), note: null },
     { id: rid("t-loadstar-1"), doc: docs["t-loadstar-1"], layout: null, postingTitles: {}, posting: "Senior Product Manager at Loadstar Systems\n\n…", role: null, requirements: REQS.slice(0, 2), at: at(5, 3), note: null },
-  ];
+  ] as Omit<ResumeData["tailored"][number], "tailoring" | "lastTry">[]).map((t) => ({ ...t, tailoring: tailoring.has(t.role?.id ?? t.posting), lastTry: null }));
   const list = (directionId?: Id<"items">): ResumeData => {
     const key = directionId ?? "base";
     const common = {
+      stories: STORY_NAMES,
       facts,
       places,
+      projects: [],
+      education: [],
+      // The record's skills: the eight written, and more to add (Choose skills), with what each was gathered from.
+      skills: [
+        ["s1", "Demand forecasting", "Supply planning", ["f1"]],
+        ["s2", "Sales and operations planning", "Supply planning", ["f1"]],
+        ["s3", "Inventory optimization", "Supply planning", ["f2"]],
+        ["s4", "Capacity planning", "Supply planning", []],
+        ["s5", "NetSuite", "Tools", []],
+        ["s6", "SAP IBP", "Tools", []],
+        ["s7", "Power BI", "Tools", []],
+        ["s8", "Python", "Tools", []],
+        ["s9", "Recall management", "Supply planning", ["f3"]],
+        ["s10", "SQL", "Tools", []],
+      ].map(([id, name, group, f]) => ({ id: id as string, name: name as string, group: group as string, from: { facts: [], roles: (f as string[]).length ? ["bw"] : [], projects: [] } })) as ResumeData["skills"],
       writingLines: lineJobs.map((factId) => ({ resumeId: rid("v-base-3"), factId })),
       last: null,
+      tailor: null,
+      tailoring: 0,
       lines: null,
       settings: SETTINGS,
       length: { own: null, record: length },
@@ -702,13 +766,13 @@ export function resumesFixtures({
   };
   const HISTORY: History = {
     versions: [
-      { id: rid("v-base-3"), at: at(1), current: true, plain: false, facts: 99, kept: { pins: 1, hidden: 1, order: true }, restoredFrom: null, note: "Lead with the Palletwise launch", changes: [
-        { kind: "added", text: "Palletwise", where: null, factIds: ["f10"], note: null },
+      { id: rid("v-base-3"), at: at(1), current: true, plain: false, facts: null, stories: 5, kept: { pins: 1, hidden: 1, order: true }, restoredFrom: null, note: "Lead with the Palletwise launch", changes: [
+        { kind: "added", text: "Palletwise", where: null, ...cites("f10"), note: null },
         { kind: "changed", text: "Brightwater Provisions title to Supply Chain Planning and S&OP Leadership", where: "Brightwater Provisions", factIds: [], note: null },
-        { kind: "dropped", text: "Never missed a retail delivery window since joining Brightwater.", where: "Brightwater Provisions", factIds: ["f-old"], note: "fact rejected" },
+        { kind: "dropped", text: "Never missed a retail delivery window since joining Brightwater.", where: "Brightwater Provisions", ...cites("f-old"), note: "story rejected" },
       ] },
-      { id: rid("v-base-2"), at: at(4, 5), current: false, plain: false, facts: 99, kept: null, restoredFrom: null, note: "Less about the brewery", changes: [] },
-      { id: rid("v-base-1"), at: at(5, 8), current: false, plain: true, facts: null, kept: null, restoredFrom: null, note: null, changes: [] },
+      { id: rid("v-base-2"), at: at(4, 5), current: false, plain: false, facts: null, stories: 4, kept: null, restoredFrom: null, note: "Less about the brewery", changes: [] },
+      { id: rid("v-base-1"), at: at(5, 8), current: false, plain: true, facts: null, stories: null, kept: null, restoredFrom: null, note: null, changes: [] },
     ],
   };
   const one = (id: Id<"resumes">): VersionOne => ({
@@ -725,6 +789,7 @@ export function resumesFixtures({
     doc: docs[id] ? present(docs[id], SETTINGS, layouts[id]) : null,
     written: docs[id] ?? null,
     layout: layouts[id] ?? { roles: [] },
+    stories: STORY_NAMES,
     flags:
       id === "v-base-2"
         ? {
@@ -737,12 +802,55 @@ export function resumesFixtures({
   const setLayout = (id: string, f: (l: ResumeLayout) => ResumeLayout) => {
     layouts[id] = f(layouts[id] ?? { roles: [] });
   };
+  const wording: Record<string, NonNullable<FunctionReturnType<typeof api.resume.partReview>>> = {};
+  const requested: Record<string, { text?: string; roleKey?: string; projectKey?: string }> = {};
+  if (historicalWording) {
+    requested["v-base-2"] = {};
+    wording["v-base-2"] = { history: [], last: { status: "done", error: null }, draft: {
+      runId: "job-historical-wording" as Id<"jobs">, before: "fixture", summary: true,
+      original: docs["v-base-2"].summary, text: "Supply chain leader who builds practical planning tools for operations teams.",
+      marks: [], model: "example/resume", at: NOW, stale: true,
+    } };
+  }
   return {
+    ...answer(api.resume.partReview, ({ id }) => wording[id] ?? { draft: null, history: [], last: null }),
+    ...answer(api.resume.rewritePart, ({ id, note, ...target }) => {
+      const doc = docs[id];
+      const original = target.text === undefined ? present(doc, layouts[id]).summary : wordsFor(layouts[id]?.words, target.text, target)?.to ?? target.text;
+      requested[id] = target;
+      const summary = target.text === undefined;
+      wording[id] = { history: wording[id]?.history ?? [], last: { status: "done", error: null }, draft: {
+        runId: "job-wording" as Id<"jobs">, before: "fixture", original, summary, ...target,
+        text: summary ? "Supply planner for 640 SKUs across two plants and two co-packers. Part of the team that reduced days of supply from 41 to 29." : "Run supply planning across 640 SKUs, two plants and two co-packers.",
+        sources: (summary ? cites("f1", "f2") : cites("f1")).sources, stale: false, changedClaim: summary,
+        marks: [], model: "example/resume", ...(note ? { note } : {}), at: Date.now(),
+      } };
+      return "job-wording" as Id<"jobs">;
+    }),
+    ...answer(api.resume.decidePart, ({ id, keep }) => {
+      const data = wording[id];
+      const draft = data?.draft;
+      if (!draft) return;
+      const target = requested[id];
+      const before = draft.summary ? { summary: layouts[id]?.summary, summarySources: layouts[id]?.summarySources } : { word: wordsFor(layouts[id]?.words, target.text!, target) };
+      if (keep) setLayout(id, (layout) => draft.summary ? { ...layout, summary: draft.text, summarySources: draft.sources } : { ...layout, words: [...scopedWords(docs[id], layout.words).filter((w) => bulletKey(w, w.text) !== bulletKey(target, target.text!)), { text: target.text!, to: draft.text, sources: draft.sources, ...(draft.roleKey ? { roleKey: draft.roleKey } : {}), ...(draft.projectKey ? { projectKey: draft.projectKey } : {}) }] });
+      const { runId: _runId, before: _revision, ...history } = draft;
+      const after = draft.summary ? { summary: layouts[id]?.summary, summarySources: layouts[id]?.summarySources } : { word: wordsFor(layouts[id]?.words, target.text!, target) };
+      wording[id] = { ...data, draft: null, history: [...data.history, { ...history, state: keep ? "kept" : "discarded", ...(target.text ? { sourceText: target.text } : {}), before, after, revision: "fixture" }] };
+    }),
+    ...answer(api.resume.restorePart, ({ id, at }) => {
+      const data = wording[id];
+      const h = data?.history.find((h) => h.at === at);
+      if (!h) return;
+      setLayout(id, (layout) => h.summary ? { ...layout, summary: h.before.summary, summarySources: h.before.summarySources } : { ...layout, words: [...scopedWords(docs[id], layout.words).filter((w) => bulletKey(w, w.text) !== bulletKey(h, h.sourceText!)), ...(h.before.word ? [h.before.word] : [])] });
+      wording[id] = { ...data, history: data.history.map((row) => row.at === at ? { ...row, state: "restored" } : row) };
+    }),
     ...answer(api.resume.overview, overview),
     ...answer(api.resume.list, ({ directionId }) => list(directionId)),
     ...answer(api.resume.history, () => HISTORY),
     ...answer(api.resume.version, ({ id }) => one(id)),
     ...answer(api.resume.compare, ({ to }) => ({
+      stories: STORY_NAMES,
       changes:
         to === "v-solutions-2"
           ? [
@@ -750,14 +858,14 @@ export function resumesFixtures({
                 kind: "added" as const,
                 text: "Brewlog",
                 where: null,
-                factIds: ["f11"],
+                ...cites("f11"),
                 note: null,
               },
               {
                 kind: "dropped" as const,
                 text: "Contained a supplier’s allergen recall in 36 hours by tracing every affected lot through both plants and the co-packers.",
                 where: "Brightwater Provisions",
-                factIds: ["f3"],
+                ...cites("f3"),
                 note: null,
               },
             ]
@@ -773,7 +881,8 @@ export function resumesFixtures({
         links: a.links.map((l) => l.trim()).filter(Boolean),
       };
     }),
-    ...answer(api.estimates.costs, () => ({ followUp: 0.01, outreach: 0.01, letter: 0.02, ask: 0.01, tailor: 0.04, rankPerRole: 0.0001, scoreRole: 0.01, read: 0.05, readRevision: 0.03, rewrite: 0.01, disagreements: 0.02, duplicates: 0.02, sameWork: 0.02, skills: 0.03, insights: 0.05, repository: 0.02, resume: 0.04, directionResume: 0.04, resumeLines: 0.01, resumeLine: 0.01, voiceExample: 0.01, goals: 0.03, limitRule: 0.01, directionDetail: 0.02, suggestDirections: 0.03, lineCheck: 0.002, lineUpdate: 0.01, findRelevant: 0.03, findHiringNow: 0.02})),
+    ...answer(api.estimates.costs, () => ({ followUp: 0.01, outreach: 0.01, letter: 0.02, ask: 0.01, tailor: 0.04, rankPerRole: 0.0001, scoreRole: 0.01, read: 0.05, readRevision: 0.03, storyUpdate: 0.02, rewrite: 0.01, disagreements: 0.02, duplicates: 0.02, sameWork: 0.02, skills: 0.03, insights: 0.05, repository: 0.02, resume: 0.04, directionResume: 0.04, resumeRevise: 0.04, resumeLines: 0.01, resumeLine: 0.01, resumeSummaryRewrite: 0.01, resumeBulletRewrite: 0.01, voiceExample: 0.01, goals: 0.03, limitRule: 0.01, directionDetail: 0.02, suggestDirections: 0.03, lineCheck: 0.002, lineUpdate: 0.01, findRelevant: 0.03, findHiringNow: 0.02})),
+    ...answer(api.reviseResume.conversation, () => ({ messages: [], waitingId: null, last: null })),
     ...answer(api.lineCheck.checking, () => checking),
     ...answer(api.lineCheck.check, ({ line }) => {
       checking =
@@ -843,13 +952,13 @@ export function resumesFixtures({
           ...own.filter((o) => o.roleKey !== entry.roleKey),
           {
             roleKey: entry.roleKey,
-            lines: next.map((b) => ({ text: b.text, factIds: b.factIds })),
+            lines: next.map((b) => ({ text: b.text, factIds: b.factIds, sources: b.sources })),
           },
         ],
       }));
       return from;
     }),
-    // A fact put on as written, at the end of its role, marked added.
+    // A line put on as written, at the end of its role, marked added.
     ...answer(api.resume.addLine, ({ id, factId }) => {
       const text = facts[factId];
       docs[id] = {
@@ -860,7 +969,7 @@ export function resumesFixtures({
                 ...e,
                 bullets: [
                   ...e.bullets,
-                  { text, factIds: [factId], added: true },
+                  { text, ...cites(factId), added: true },
                 ],
               }
             : e,
@@ -868,12 +977,12 @@ export function resumesFixtures({
       };
       return text;
     }),
-    ...answer(api.resume.removeLine, ({ id, text }) => {
+    ...answer(api.resume.removeLine, ({ id, text, roleKey }) => {
       docs[id] = {
         ...docs[id],
         experience: docs[id].experience.map((e) => ({
           ...e,
-          bullets: e.bullets.filter((b) => !(b.added && b.text === text)),
+          bullets: roleKey && e.roleKey !== roleKey ? e.bullets : e.bullets.filter((b) => !(b.added && b.text === text)),
         })),
       };
     }),
@@ -881,12 +990,12 @@ export function resumesFixtures({
       lineJobs = [...lineJobs, factId];
       return "job-line" as Id<"jobs">;
     }),
-    ...answer(api.resume.setWords, ({ id, text, to }) =>
+    ...answer(api.resume.setWords, ({ id, text, to, ...at }) =>
       setLayout(id, (l) => ({
         ...l,
         words: [
-          ...(l.words ?? []).filter((w) => w.text !== text),
-          ...(to && to !== text ? [{ text, to }] : []),
+          ...scopedWords(docs[id], l.words).filter((w) => bulletKey(w, w.text) !== bulletKey(at, text)),
+          ...(to && to !== text ? [{ text, to, ...at }] : []),
         ],
       })),
     ),
@@ -895,6 +1004,7 @@ export function resumesFixtures({
         const rest = { ...l };
         delete rest.summary;
         delete rest.summaryCheck;
+        delete rest.summarySources;
         return text ? { ...rest, summary: text } : rest;
       }),
     ),
@@ -942,7 +1052,7 @@ export function resumesFixtures({
           additions: [
             {
               text: "Wrote the co-packer onboarding guide covering forecast sharing, minimum runs, quality holds and schedule-change approvals.",
-              factIds: ["f12"],
+              ...cites("f12"),
               roleKey: "bw",
               state: null,
               reason: null,
@@ -966,7 +1076,14 @@ export function resumesFixtures({
       state.product = { ...state.product, state: "changed", additions: null };
     }),
     ...answer(api.resume.rewrite, () => "job-1" as Id<"jobs">),
-    ...answer(api.resume.start, () => "job-2" as Id<"jobs">),
+    ...answer(api.resume.start, ({ directionId, postingId, posting }) => {
+      const target = postingId ?? posting;
+      if (directionId === dir.product && target) {
+        if (tailoring.has(target)) return null;
+        tailoring.add(target);
+      }
+      return "job-2" as Id<"jobs">;
+    }),
     ...answer(api.resume.setRecordVoice, ({ voice: v }) => {
       voice = { ...voice, record: v };
     }),

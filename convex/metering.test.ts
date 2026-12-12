@@ -3,8 +3,9 @@ import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { HELD_BY_RUNNING, HELD_BY_UNSETTLED } from "./budgets";
+import { budgetStatus, HELD_BY_RUNNING, HELD_BY_UNSETTLED } from "./budgets";
 import { apollo, chat, chatJson, type Decision, decide, isConflict, LONG_REPLY_TOKENS, retryConflicts, spendingFor } from "./metering";
+import { priceOf } from "./modelPrices";
 import { seedModelPrices, TEST_PRICE } from "./modelPrices.testing";
 import schema from "./schema";
 import { seal } from "./secretBox";
@@ -46,6 +47,26 @@ test("a successful AI call uses the workspace key and records its real cost", as
   expect(new Headers((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("Authorization")).toBe("Bearer sk-or-test");
   const [row] = await t.run((ctx) => ctx.db.query("usage").collect());
   expect(row).toMatchObject({ workspaceId, service: "openrouter", purpose: "test", inputTokens: 10, outputTokens: 2, costUsd: 0.0042, ok: true });
+});
+
+test("a decision model asked to write isn't called: the call is refused with why, and nothing is spent or recorded", async () => {
+  const { t, workspaceId } = await workspaceWithKey();
+  const fetchMock = vi.fn(async () => Response.json({}));
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(t.action(async (ctx) => chat(ctx, { workspaceId, purpose: "test", model: "typesafe/jev-1.13", messages: [{ role: "user", content: "hello" }] }))).rejects.toThrow("is a decision model");
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(await t.run((ctx) => ctx.db.query("usage").collect())).toEqual([]);
+});
+
+test("a model's kind is read with its price: OpenRouter's outputs say decisions for a decision model", async () => {
+  const { t } = await workspaceWithKey();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ data: { architecture: { output_modalities: ["decisions"] }, endpoints: [{ pricing: { prompt: "0.00000002", completion: "0" }, context_length: 65_536 }] } }),
+  );
+  await t.action(async (ctx) => {
+    await priceOf(ctx, "liquid/d1.1");
+  });
+  expect(await t.run((ctx) => ctx.db.query("modelPrices").withIndex("by_model", (q) => q.eq("model", "liquid/d1.1")).unique())).toMatchObject({ decisions: true, context: 65_536 });
 });
 
 test("an AI call names CareerBot to OpenRouter: the deployment's address, or careerbot.dev without one", async () => {
@@ -278,7 +299,7 @@ test("an answer that doesn't say what it cost keeps what it held until the daily
   await t.action(async (ctx) => chat(ctx, { workspaceId, purpose: "unsure", model: "m/x", messages: hello }));
   await expect(t.action(async (ctx) => chat(ctx, { workspaceId, purpose: "next", model: "m/x", messages: hello }))).rejects.toMatchObject({ data: { message: HELD_BY_UNSETTLED } });
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("generation?id=gen-9") ? Response.json({ data: { total_cost: 0.02 } }) : costs(0.01))));
-  await t.action(internal.metering.reconcile, {});
+  await t.action(internal.metering.reconcileOne, { workspaceId });
   await t.action(async (ctx) => chat(ctx, { workspaceId, purpose: "next", model: "m/x", messages: hello }));
   expect((await t.run((ctx) => ctx.db.query("usage").collect())).map((r) => [r.purpose, r.state, r.costUsd, r.reservedUsd])).toEqual([
     ["unsure", "settled", 0.02, undefined],
@@ -339,7 +360,7 @@ test("an alias is priced as the model it points at, the call goes to that model,
   const alias = "~vendor/fast-latest";
   const aliasEndpoints = "https://openrouter.ai/api/v1/models/~vendor/fast-latest/endpoints";
   const targetEndpoints = "https://openrouter.ai/api/v1/models/vendor/fast-2/endpoints";
-  const models = "https://openrouter.ai/api/v1/models";
+  const models = "https://openrouter.ai/api/v1/models?output_modalities=all";
   const sent: string[] = [];
   let held = 0;
   // What OpenRouter answers for an alias: no providers of its own; its model list says what it points at.
@@ -369,13 +390,13 @@ test("an alias is priced as the model it points at, the call goes to that model,
 test("a router with no single model to point at (no providers, no alias target) still refuses the call unsent", async () => {
   const { t, workspaceId } = await workspaceWithKey();
   const fetchMock = vi.fn(async (url: string) =>
-    url === "https://openrouter.ai/api/v1/models"
+    url === "https://openrouter.ai/api/v1/models?output_modalities=all"
       ? Response.json({ data: [{ id: "vendor/auto", alias_target: null }] })
       : Response.json({ data: { id: "vendor/auto", endpoints: [] } }),
   );
   vi.stubGlobal("fetch", fetchMock);
   await expect(t.action(async (ctx) => chat(ctx, { workspaceId, purpose: "test", model: "vendor/auto", messages: hello }))).rejects.toThrow("Couldn't read vendor/auto's current prices");
-  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["https://openrouter.ai/api/v1/models/vendor/auto/endpoints", "https://openrouter.ai/api/v1/models"]);
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["https://openrouter.ai/api/v1/models/vendor/auto/endpoints", "https://openrouter.ai/api/v1/models?output_modalities=all"]);
   expect(await t.run((ctx) => ctx.db.query("usage").collect())).toHaveLength(0);
 });
 
@@ -386,7 +407,7 @@ test("the hourly refresh follows an alias to the model it points at now", async 
     "fetch",
     vi.fn(async (url: string) => {
       if (url === "https://openrouter.ai/api/v1/models/~vendor/fast-latest/endpoints") return Response.json({ data: { endpoints: [] } });
-      if (url === "https://openrouter.ai/api/v1/models") return Response.json({ data: [{ id: "~vendor/fast-latest", alias_target: { slug: "vendor/fast-3" } }] });
+      if (url === "https://openrouter.ai/api/v1/models?output_modalities=all") return Response.json({ data: [{ id: "~vendor/fast-latest", alias_target: { slug: "vendor/fast-3" } }] });
       if (url === "https://openrouter.ai/api/v1/models/vendor/fast-3/endpoints") return Response.json({ data: { endpoints: [{ pricing: { prompt: "0.000004", completion: "0.000008" }, context_length: 300_000 }] } });
       // Every other kept price can't be read just now, so it stays as it is.
       return new Response("", { status: 503 });
@@ -429,7 +450,10 @@ test("a busy decision is sent again after the wait OpenRouter asks for", async (
   const out = await t.action(async (ctx) => decide(ctx, { workspaceId, purpose: "role sort", model: "typesafe/jev-1.13", decisions: [decision("a")] }));
   expect(out.answers).toEqual([{ fits: { type: "noul", noul: 0.7 } }]);
   expect(fetchMock).toHaveBeenCalledTimes(2);
-  expect(await t.run((ctx) => ctx.db.query("usage").collect())).toMatchObject([{ ok: true, costUsd: 0.000001 }]);
+  expect(await usageRows(t)).toMatchObject([
+    { ok: false, state: "settled", costUsd: 0 },
+    { ok: true, state: "settled", costUsd: 0.000001 },
+  ]);
 });
 
 test("a reply missing an answer fails the group once every decision is back, with what was charged recorded", async () => {
@@ -449,13 +473,84 @@ test("a reply missing an answer fails the group once every decision is back, wit
   expect(row.costUsd).toBeCloseTo(0.000005, 10);
 });
 
-test("with this month's AI budget used up, no decision is sent", async () => {
+test("with this month's AI budget used up, not even a decision model's price is requested", async () => {
   const { t, workspaceId } = await workspaceWithKey();
   await t.run((ctx) => ctx.db.insert("usage", { workspaceId, service: "openrouter", purpose: "earlier", costUsd: 5, ok: true, state: "settled", at: Date.now() }));
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
-  await expect(t.action(async (ctx) => decide(ctx, { workspaceId, purpose: "role sort", model: "typesafe/jev-1.13", decisions: [decision("a")] }))).rejects.toThrow();
+  await expect(t.action(async (ctx) => decide(ctx, { workspaceId, purpose: "role sort", model: "vendor/uncached", decisions: [decision("a")] }))).rejects.toMatchObject({ data: { code: "BUDGET_REACHED" } });
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test("a reduced budget stops a decision that fits the worker's previous lease", async () => {
+  const { t, workspaceId } = await workspaceWithKey();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ answers: { fits: { type: "noul", noul: 0.5 } }, usage: { cost: 0.0001 } })));
+  const call = () => t.action((ctx) => decide(spendingFor(ctx, {}, "worker"), { workspaceId, purpose: "role sort", model: "typesafe/jev-1.13", decisions: [decision("a")] }));
+  await call();
+  await setAiBudget(t, workspaceId, 0.001);
+  await expect(call()).rejects.toMatchObject({ data: { code: "BUDGET_REACHED" } });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await t.run((ctx) => ctx.db.query("aiLeases").collect())).toEqual([]);
+  expect(await usageRows(t)).toMatchObject([{ costUsd: 0.0001, state: "settled" }]);
+});
+
+test("a dropped decision keeps its authorization, so a retry that would exceed the budget isn't sent", async () => {
+  vi.useFakeTimers();
+  const { t, workspaceId } = await workspaceWithKey();
+  await setAiBudget(t, workspaceId, 0.003);
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("connection dropped"); }));
+  const call = t.action((ctx) => decide(ctx, { workspaceId, purpose: "role sort", model: "typesafe/jev-1.13", decisions: [decision("a")] })).catch((e: unknown) => e);
+  await vi.waitFor(async () => expect(await usageRows(t)).toMatchObject([{ state: "indeterminate", unseen: 1, reservedUsd: expect.closeTo(0.00168, 10) }]));
+  await vi.advanceTimersByTimeAsync(3100);
+  expect(await call).toMatchObject({ data: { message: HELD_BY_UNSETTLED } });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await t.action(internal.metering.reconcileOne, { workspaceId });
+  expect(await usageRows(t)).toMatchObject([{ state: "unresolved", costUsd: 0 }]);
+  expect((await usageRows(t))[0].reservedUsd).toBeUndefined();
+});
+
+test("a mixed decision group retries only the timed-out request and reconciles it independently of the retry", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-09-20T12:00:00Z"));
+  const { t, workspaceId } = await workspaceWithKey();
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith("generation?id=gen-late")) return Response.json({ data: { total_cost: 0.0002 } });
+    const post = JSON.parse(String(init.body)).state.post as string;
+    sent.push(post);
+    if (post === "a" && sent.length === 1) return Response.json({ id: "gen-late" }, { status: 504 });
+    return Response.json({ answers: { fits: { type: "noul", noul: post === "a" ? 0.9 : 0.1 } }, usage: { cost: post === "a" ? 0.0004 : 0.0003 } });
+  }));
+  const call = t.action((ctx) => decide(spendingFor(ctx, {}, "worker"), { workspaceId, purpose: "role sort", model: "typesafe/jev-1.13", decisions: [decision("a"), decision("b")] }));
+  await vi.waitFor(async () => expect(await usageRows(t)).toMatchObject([{ state: "indeterminate", lookup: ["gen-late"], costUsd: 0.0003, reservedUsd: expect.closeTo(0.00168, 10) }]));
+  await vi.advanceTimersByTimeAsync(3100);
+  expect(await call).toMatchObject({ answers: [{ fits: { noul: 0.9 } }, { fits: { noul: 0.1 } }], costUsd: expect.closeTo(0.0007, 10) });
+  expect(sent).toEqual(["a", "b", "a"]);
+  await t.mutation(internal.budgets.giveBack, { workspaceId, holder: "worker" });
+  const totals = () => t.run(async (ctx) => {
+    const rows = await ctx.db.query("aiSpend").collect();
+    return { settled: rows.reduce((n, r) => n + r.usd, 0), held: rows.reduce((n, r) => n + (r.held ?? 0), 0) };
+  });
+  expect(await totals()).toEqual({ settled: expect.closeTo(0.0007, 10), held: expect.closeTo(0.00168, 10) });
+  await t.action(internal.metering.reconcileOne, { workspaceId });
+  expect(await usageRows(t)).toMatchObject([
+    { ok: false, state: "settled", costUsd: expect.closeTo(0.0005, 10) },
+    { ok: true, state: "settled", costUsd: 0.0004 },
+  ]);
+  expect(await totals()).toEqual({ settled: expect.closeTo(0.0009, 10), held: expect.closeTo(0, 10) });
+});
+
+test("a chat timeout without a price holds its share, but a definitive refusal gives it back", async () => {
+  const { t, workspaceId } = await workspaceWithKey();
+  await setAiBudget(t, workspaceId, 0.1);
+  const responses = [Response.json({}, { status: 400 }), Response.json({}, { status: 408 })];
+  vi.stubGlobal("fetch", vi.fn(async () => responses.shift()!));
+  const call = () => t.action((ctx) => chat(ctx, { workspaceId, purpose: "test", model: "m/x", messages: hello }));
+  await expect(call()).rejects.toMatchObject({ status: 400 });
+  await expect(call()).rejects.toMatchObject({ status: 408 });
+  await expect(call()).rejects.toMatchObject({ data: { message: HELD_BY_UNSETTLED } });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(await usageRows(t)).toMatchObject([{ state: "settled", costUsd: 0 }, { state: "indeterminate", unseen: 1, reservedUsd: expect.any(Number) }]);
 });
 
 test("a group of decisions holds each one's most, its context at the model's price, and is refused unsent when that doesn't fit", async () => {
@@ -513,7 +608,7 @@ test("an answer that doesn't say what it cost is left unsure, then settled from 
   await t.action(async (ctx) => chat(ctx, { workspaceId, purpose: "test", model: "m/x", messages: [] }));
   expect(await usageRows(t)).toMatchObject([{ state: "indeterminate", lookup: ["gen-1"], costUsd: 0 }]);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("generation?id=gen-1") ? Response.json({ data: { total_cost: 0.02 } }) : new Response("", { status: 500 }))));
-  await t.action(internal.metering.reconcile, {});
+  await t.action(internal.metering.reconcileOne, { workspaceId });
   const [row] = await usageRows(t);
   expect(row).toMatchObject({ state: "settled", costUsd: 0.02, inTotals: true });
   expect(row.lookup).toBeUndefined();
@@ -529,10 +624,10 @@ test("a generation OpenRouter doesn't know yet is asked about again, and after a
   await t.action(async (ctx) => chat(ctx, { workspaceId, purpose: "test", model: "m/x", messages: [] }));
   vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
   vi.setSystemTime(Date.parse("2026-09-20T16:00:00Z"));
-  await t.action(internal.metering.reconcile, {});
+  await t.action(internal.metering.reconcileOne, { workspaceId });
   expect(await usageRows(t)).toMatchObject([{ state: "indeterminate" }]);
   vi.setSystemTime(Date.parse("2026-09-21T16:00:00Z"));
-  await t.action(internal.metering.reconcile, {});
+  await t.action(internal.metering.reconcileOne, { workspaceId });
   expect(await usageRows(t)).toMatchObject([{ state: "settled", costUsd: 0 }]);
 });
 
@@ -550,9 +645,122 @@ test("a call that got no answer at all, or was cut off mid-run, can't be looked 
   });
   const lookups = vi.fn();
   vi.stubGlobal("fetch", lookups);
-  await t.action(internal.metering.reconcile, {});
+  await t.action(internal.metering.reconcileOne, { workspaceId });
   expect(lookups).not.toHaveBeenCalled();
   expect((await usageRows(t)).map((r) => [r.purpose, r.state])).toEqual([["test", "unresolved"], ["cut off", "unresolved"], ["running", "reserved"]]);
+});
+
+test("the daily check reaches every workspace however many there are, a page at a time, and never the demo", async () => {
+  vi.useFakeTimers();
+  const t = convexTest(schema, modules);
+  const at = Date.now() - 2 * 60 * 60 * 1000;
+  // More workspaces than a page holds, each with a call cut off mid-run; the demo's is left alone.
+  const [demo, ...others] = await t.run(async (ctx) => {
+    const ids = [await ctx.db.insert("workspaces", { name: "Demo", demo: true })];
+    for (let i = 0; i < 250; i++) ids.push(await ctx.db.insert("workspaces", { name: `W${i}` }));
+    for (const workspaceId of ids) await ctx.db.insert("usage", { workspaceId, service: "openrouter", purpose: "cut off", costUsd: 0, ok: false, state: "reserved", at });
+    return ids;
+  });
+  vi.stubGlobal("fetch", vi.fn());
+  await t.mutation(internal.metering.reconcile, {});
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  const rows = await usageRows(t);
+  expect(rows.filter((r) => r.state === "unresolved").map((r) => r.workspaceId).sort()).toEqual([...others].sort());
+  expect(rows.find((r) => r.workspaceId === demo)?.state).toBe("reserved");
+});
+
+async function apolloWorkspace() {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.parse("2026-09-20T12:00:00Z"));
+  const { t, workspaceId } = await workspaceWithKey();
+  const sealed = await seal("apollo-key");
+  await t.run((ctx) => ctx.db.insert("apiKeys", { workspaceId, service: "apollo", sealed, last4: "-key", setAt: 0 }));
+  const search = () => t.action((ctx) => apollo(ctx, { workspaceId, purpose: "enrich", endpoint: "organizations/enrich", automated: true, params: {} }));
+  const status = () => t.run((ctx) => budgetStatus(ctx, workspaceId, Date.now()));
+  return { t, workspaceId, search, status };
+}
+
+const report = (left: number, count = true) => Response.json({
+  credit_usage_stats: { lead_credit: { limit: 100, consumed: count ? 100 - left : undefined, left_over: left } },
+  current_credit_cycle: { start_date: "2026-09-05" },
+});
+
+test.each(["success", "lost", "timeout"])("simultaneous Apollo balance reads don't restore a debit after %s", async (outcome) => {
+  const { search, status } = await apolloWorkspace();
+  const firstRead = Promise.withResolvers<void>();
+  const stale = Promise.withResolvers<Response>();
+  let reads = 0, sent = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("credit_usage_stats")) {
+      if (++reads > 1) return report(1);
+      firstRead.resolve();
+      return stale.promise;
+    }
+    sent++;
+    if (outcome === "lost") throw new TypeError("lost");
+    if (outcome === "timeout") return new Response("", { status: 504 });
+    return Response.json({});
+  }));
+  const delayed = search();
+  await firstRead.promise;
+  if (outcome === "success") await search();
+  else await expect(search()).rejects.toThrow(outcome === "lost" ? "lost" : "504");
+  stale.resolve(report(1));
+  await expect(delayed).rejects.toThrow("enough credits");
+  expect(sent).toBe(1);
+  expect(await status()).toMatchObject({ apolloSpentCredits: outcome === "success" ? 1 : 0, apolloHeldCredits: outcome === "success" ? 0 : 1 });
+});
+
+test("Apollo's reported debit overlaps a lost call once, and its local cap still holds through reconciliation", async () => {
+  const { t, workspaceId, search, status } = await apolloWorkspace();
+  const budget = (await t.run((ctx) => ctx.db.query("budgets").unique()))!;
+  await t.run((ctx) => ctx.db.patch(budget._id, { apolloMonthlyCredits: 2 }));
+  let left = 2, sent = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("credit_usage_stats")) return report(left);
+    left--;
+    if (++sent === 1) throw new TypeError("lost");
+    return Response.json({});
+  }));
+  await expect(search()).rejects.toThrow("lost");
+  await search();
+  expect(await status()).toMatchObject({ apolloSpentCredits: 1, apolloHeldCredits: 1 });
+  await expect(search()).rejects.toThrow("enough credits");
+  await t.action(internal.metering.reconcileOne, { workspaceId });
+  expect(await status()).toMatchObject({ apolloSpentCredits: 2, apolloHeldCredits: 0 });
+  expect(sent).toBe(2);
+});
+
+test("Apollo reconciliation needs a count and a quiet snapshot; it returns an uncharged hold without charging earlier outside usage", async () => {
+  const { t, workspaceId, search, status } = await apolloWorkspace();
+  const budget = (await t.run((ctx) => ctx.db.query("budgets").unique()))!;
+  await t.run((ctx) => ctx.db.patch(budget._id, { apolloMonthlyCredits: 2 }));
+  const pending = Promise.withResolvers<Response>();
+  const reading = Promise.withResolvers<void>();
+  let reads = 0, sent = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("credit_usage_stats")) {
+      if (++reads === 2) return report(10, false);
+      if (reads === 3) { reading.resolve(); return pending.promise; }
+      return report(10);
+    }
+    if (++sent <= 2) throw new TypeError("lost");
+    return Response.json({});
+  }));
+  await expect(search()).rejects.toThrow("lost");
+  await t.action(internal.metering.reconcileOne, { workspaceId });
+  expect(await status()).toMatchObject({ apolloSpentCredits: 0, apolloHeldCredits: 1 });
+  const stale = t.action(internal.metering.reconcileOne, { workspaceId });
+  await reading.promise;
+  await expect(search()).rejects.toThrow("lost");
+  pending.resolve(report(10));
+  await stale;
+  await expect(search()).rejects.toThrow("set aside");
+  expect(await status()).toMatchObject({ apolloSpentCredits: 0, apolloHeldCredits: 2 });
+  await t.action(internal.metering.reconcileOne, { workspaceId });
+  expect(await status()).toMatchObject({ apolloSpentCredits: 0, apolloHeldCredits: 0 });
+  await search();
+  expect(sent).toBe(3);
 });
 
 test("Apollo calls that failed on their way are charged as far as Apollo's own count of the cycle goes, oldest first", async () => {
@@ -568,14 +776,15 @@ test("Apollo calls that failed on their way are charged as far as Apollo's own c
         ? Response.json({ credit_usage_stats: { lead_credit: { limit: 100, consumed, left_over: 100 - consumed } }, current_credit_cycle: { start_date: "2026-09-05", end_date: "2026-10-05" } })
         : Promise.reject(new TypeError("connection reset")),
     );
-  vi.stubGlobal("fetch", credits(3));
+  vi.stubGlobal("fetch", credits(2));
   await t.run((ctx) => ctx.db.insert("usage", { workspaceId, service: "apollo", purpose: "earlier", credits: 2, ok: true, state: "settled", at: Date.parse("2026-09-10") }));
   const search = (purpose: string) => t.action(async (ctx) => apollo(ctx, { workspaceId, purpose, endpoint: "mixed_companies/search", automated: false, params: { page: 1 } }));
   await expect(search("first")).rejects.toThrow("connection reset");
+  vi.stubGlobal("fetch", credits(3));
   await expect(search("second")).rejects.toThrow("connection reset");
   await t.run((ctx) => ctx.db.insert("usage", { workspaceId, service: "apollo", purpose: "last cycle", credits: 1, ok: false, state: "indeterminate", at: Date.parse("2026-09-01") }));
   expect((await usageRows(t)).filter((r) => r.state === "indeterminate")).toHaveLength(3);
-  await t.action(internal.metering.reconcile, {});
+  await t.action(internal.metering.reconcileOne, { workspaceId });
   const by = Object.fromEntries((await usageRows(t)).map((r) => [r.purpose, [r.state, r.credits]]));
   expect(by).toMatchObject({ first: ["settled", 1], second: ["settled", 0], "last cycle": ["unresolved", 1] });
 });

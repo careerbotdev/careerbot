@@ -8,10 +8,16 @@ import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
 
+// Where the record shows a skill counts its facts, a fact feature: those tests switch facts on (factsSwitch); the
+// rest run as shipped, with facts off.
+const facts = vi.hoisted(() => ({ on: false }));
+vi.mock("./factsSwitch", () => ({ factsOn: () => facts.on }));
+
 const modules = import.meta.glob("./**/*.ts");
 const reply = (content: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(content) } }], usage: { cost: 0.001 } });
 
 beforeEach(() => {
+  facts.on = false;
   process.env.MASTER_KEY_V1 = "88".repeat(32);
   vi.useFakeTimers();
 });
@@ -61,7 +67,10 @@ async function setup() {
   };
   const list = async () => (await asA.query(api.skills.list, {})).items;
   const byName = async (name: string) => (await list()).find((i) => i.name === name)!;
-  return { t, asA, asB, w, run, list, byName, ...ids };
+  // A resume is written from their story: its one line quotes it.
+  const story = await t.run((ctx) => ctx.db.insert("narratives", { workspaceId: w, kind: "career", title: "Acme", body: "At Acme I cut churn by 20%.", version: 1, updatedAt: 0 }));
+  const churnLine = { text: "Cut churn by 20%.", quotes: [{ story, quote: "cut churn by 20%" }] };
+  return { t, asA, asB, w, run, list, byName, churnLine, ...ids };
 }
 
 test("a role's skills and tools become proposed items once, one per name, from approved roles only", async () => {
@@ -80,6 +89,7 @@ test("a role's skills and tools become proposed items once, one per name, from a
 });
 
 test("gathering names each skill once with where the record shows it, flags vague ones and near-duplicates, and never brings back a rejected one", async () => {
+  facts.on = true;
   const { t, asA, asB, run, list, byName, roleFact, trailFact, excel } = await setup();
   await t.mutation(internal.skills.migrate, {});
   const onboarding = await byName("Onboarding");
@@ -187,13 +197,13 @@ test("a certification says who issued it and when it was earned; filing one unde
 });
 
 test("each one says how many resumes show it, which ones, and what it waits on while its sources are rejected", async () => {
-  const { t, asA, asB, w, run, byName, roleFact } = await setup();
+  const { t, asA, asB, w, run, byName, churnLine } = await setup();
   await t.mutation(internal.skills.migrate, {});
   const sfdc = await byName("SFDC");
   await asA.mutation(api.extract.review, { id: sfdc.id, status: "approved" });
   expect(await asA.query(api.skills.onResumes, { id: sfdc.id })).toEqual([]);
   await asA.mutation(api.resume.start, {});
-  await run({ summary: "S", experience: [{ roleKey: "acme", bullets: [{ text: "Cut churn by 20%.", factIds: [roleFact] }] }], skills: [{ group: "Tools", items: [sfdc.id] }] });
+  await run({ summary: "S", summaryQuotes: churnLine.quotes, experience: [{ roleKey: "acme", bullets: [churnLine] }], skills: [{ group: "Tools", items: [sfdc.id] }] });
   expect((await byName("SFDC")).resumes).toBe(1);
   const [base] = await asA.query(api.skills.onResumes, { id: sfdc.id });
   expect(base).toMatchObject({ key: "base", kind: "base", name: "Base resume", state: "upToDate", shown: true, skills: [{ group: "Tools", items: [{ text: "SFDC", key: sfdc.id }] }] });
@@ -214,14 +224,14 @@ test("each one says how many resumes show it, which ones, and what it waits on w
 });
 
 test("resumes list only approved skills, each shown or left out on the record and per resume", async () => {
-  const { t, asA, asB, w, run, byName, roleFact } = await setup();
+  const { t, asA, asB, w, run, byName, churnLine } = await setup();
   await t.mutation(internal.skills.migrate, {});
   for (const name of ["Onboarding", "SFDC"]) await asA.mutation(api.extract.review, { id: (await byName(name)).id, status: "approved" });
   const [onboarding, sfdc, dashboards] = [await byName("Onboarding"), await byName("SFDC"), await byName("Dashboards")];
   await asA.mutation(api.resume.start, {});
   const [sent] = await run({
-    summary: "S",
-    experience: [{ roleKey: "acme", bullets: [{ text: "Cut churn by 20%.", factIds: [roleFact] }] }],
+    summary: "S", summaryQuotes: churnLine.quotes,
+    experience: [{ roleKey: "acme", bullets: [churnLine] }],
     skills: [{ group: "Skills", items: [onboarding.id, "sfdc", dashboards.id, "Made up"] }],
   });
   // The writer gets approved skills only; the roles' own lists don't go in.
@@ -251,12 +261,12 @@ test("resumes list only approved skills, each shown or left out on the record an
 });
 
 test("merging moves a resume's skill line and left-out choices to the kept item", async () => {
-  const { t, asA, w, run, byName, roleFact } = await setup();
+  const { t, asA, w, run, byName, churnLine } = await setup();
   await t.mutation(internal.skills.migrate, {});
   const sfdc = await byName("SFDC");
   await asA.mutation(api.extract.review, { id: sfdc.id, status: "approved" });
   await asA.mutation(api.resume.start, {});
-  await run({ summary: "S", experience: [{ roleKey: "acme", bullets: [{ text: "Cut churn by 20%.", factIds: [roleFact] }] }], skills: [{ group: "Tools", items: [sfdc.id] }] });
+  await run({ summary: "S", summaryQuotes: churnLine.quotes, experience: [{ roleKey: "acme", bullets: [churnLine] }], skills: [{ group: "Tools", items: [sfdc.id] }] });
   const v1 = (await asA.query(api.resume.list, {})).versions[0];
   await asA.mutation(api.resume.setSkillPresentation, { key: sfdc.id, hidden: true });
   await asA.mutation(api.skills.start, {});
@@ -269,6 +279,7 @@ test("merging moves a resume's skill line and left-out choices to the kept item"
 });
 
 test("a combined skill awaiting review is split in two, each part with where the record shows it; a name they edited stays theirs", async () => {
+  facts.on = true;
   const { t, asA, w, run, list, roleFact } = await setup();
   const add = (data: Record<string, unknown>) => t.run((ctx) => ctx.db.insert("items", { workspaceId: w, kind: "skill", status: "proposed", data, sources: [], at: 0 } as never));
   const combined = await add({ name: "Radio advertising and media buying", from: { roles: ["acme"], projects: [], facts: [roleFact] } });

@@ -7,9 +7,9 @@ import type schema from "./schema";
 
 // $1 per million prompt tokens, $2 per million reply tokens, a context far above any test's prompt: a call with the
 // default max_tokens holds about $0.08 (its worst case, $0.064, with the margin over it).
-export const TEST_PRICE = { prompt: 1e-6, completion: 2e-6, request: 0, fixed: true, context: 1_000_000 };
-// Jev's: $0.042 per million prompt tokens, answers free, a 32,000-token context: a decision holds $0.00168.
-export const JEV_PRICE = { prompt: 4.2e-8, completion: 0, request: 0, fixed: true, context: 32_000 };
+export const TEST_PRICE = { prompt: 1e-6, completion: 2e-6, request: 0, fixed: true, context: 1_000_000, decisions: false };
+// Jev's, a decision model: $0.042 per million prompt tokens, answers free, a 32,000-token context: a decision holds $0.00168.
+export const JEV_PRICE = { prompt: 4.2e-8, completion: 0, request: 0, fixed: true, context: 32_000, decisions: true };
 
 // The model ids the tests use.
 const TEST_MODELS = [

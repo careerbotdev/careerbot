@@ -2,9 +2,12 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
+import { sendOnce, siteUrl, workspaceEmail } from "./email";
+import { allowanceEmail } from "./emailMessages";
 import { mutation } from "./functions";
 import { refuseCancelled } from "./cancel";
-import { addPlatformSpend, allowanceOf, type Plan, platformMonth, PLATFORM_USED_UP, reservePlatform, resumePlatformHeld } from "./plan";
+import { addPlatformSpend, aiMonth, allowanceOf, EMAIL_NOT_VERIFIED, heldUsd, largerPlans, type Plan, platformMonth, platformRefusal, PLATFORM_USED_UP, resumePlatformHeld, rollCredit } from "./plan";
+import { AI_WAITING, rateWindow, take } from "./rateLimits";
 import { origin } from "./schema";
 import { clockOf, requireWorkspace } from "./workspaces";
 
@@ -18,21 +21,8 @@ async function budgetRow(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
   return ctx.db.query("budgets").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
 }
 
-// A month's calls to one service (this month's unless another is named).
-async function monthCalls(ctx: QueryCtx, workspaceId: Id<"workspaces">, service: "openrouter" | "apollo", month = monthStart()) {
-  const d = new Date(month);
-  const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
-  return ctx.db
-    .query("usage")
-    .withIndex("by_workspace_service_at", (q) => q.eq("workspaceId", workspaceId).eq("service", service).gte("at", month).lt("at", next))
-    .collect();
-}
-
-// Settled costs in a month (Apollo: plus the credits of calls still running).
-async function spent(ctx: QueryCtx, workspaceId: Id<"workspaces">, service: "openrouter" | "apollo", month = monthStart()) {
-  const rows = await monthCalls(ctx, workspaceId, service, month);
-  return rows.reduce((sum, r) => sum + (service === "openrouter" ? (r.costUsd ?? 0) : (r.credits ?? 0)), 0);
-}
+export const apolloCalls = (ctx: QueryCtx, workspaceId: Id<"workspaces">, start = 0) =>
+  ctx.db.query("usage").withIndex("by_workspace_service_at", (q) => q.eq("workspaceId", workspaceId).eq("service", "apollo").gte("at", start));
 
 // AI spending is kept as a running total per workspace and month (aiSpend), so an AI call's budget check reads a few
 // rows instead of every call of the month. Reading every call made calls running at once collide (each check read the
@@ -45,58 +35,74 @@ const AI_SHARDS = 8;
 const aiSpendShard = (ctx: QueryCtx, workspaceId: Id<"workspaces">, month: number, shard: number) =>
   ctx.db.query("aiSpend").withIndex("by_workspace_month", (q) => q.eq("workspaceId", workspaceId).eq("month", month).eq("shard", shard)).unique();
 
-// A month's settled AI spending (this month's unless another is named): the running total once the month's first call
-// has started it, with what the calls of workers' leases have cost so far, else summed from the usage rows.
-async function aiSpent(ctx: QueryCtx, workspaceId: Id<"workspaces">, month = monthStart()) {
-  const rows = await ctx.db.query("aiSpend").withIndex("by_workspace_month", (q) => q.eq("workspaceId", workspaceId).eq("month", month)).collect();
-  if (!rows.some((r) => r.shard === 0)) return spent(ctx, workspaceId, "openrouter", month);
-  const leases = await ctx.db.query("aiLeases").withIndex("by_workspace_holder", (q) => q.eq("workspaceId", workspaceId)).collect();
-  return rows.reduce((n, r) => n + r.usd, 0) + leases.reduce((n, l) => n + (l.month === month ? l.spent : 0), 0);
+// Their own monthly budget covers both keys. Only work on CareerBot's key spends the
+// allowance. After a key switch the smaller remaining balance, not the smaller cap, wins.
+async function aiCap(ctx: QueryCtx, workspaceId: Id<"workspaces">, platform?: boolean, month = monthStart(), initialize?: MutationCtx) {
+  const budget = await budgetRow(ctx, workspaceId);
+  const current = await aiMonth(ctx, workspaceId, month, initialize);
+  const plan = await allowanceOf(ctx, workspaceId, { current });
+  const own = budget?.aiMonthlyUsd;
+  const allowance = plan && (platform ?? plan.source === "platform") ? plan.allowanceUsd : undefined;
+  const ownRoom = (own ?? (allowance === undefined ? 0 : Infinity)) - current.spent;
+  const planRoom = (allowance ?? Infinity) - current.platformUsd;
+  const byPlan = planRoom <= ownRoom;
+  const room = Math.min(ownRoom, planRoom);
+  const planHeld = current.platformHeld + (plan?.carryHeldUsd ?? 0);
+  const available = Math.min(ownRoom - current.held, planRoom - planHeld);
+  const showPlan = allowance !== undefined && (own === undefined || allowance <= own);
+  return {
+    budget, plan, byPlan, room, available,
+    capUsd: showPlan ? allowance : (own ?? 0),
+    spent: showPlan ? current.platformUsd : current.spent,
+    held: showPlan ? planHeld : current.held,
+  };
 }
 
-// This month's settled AI spending, for the operator's view of a workspace (admin).
-export const aiSpentThisMonth = (ctx: QueryCtx, workspaceId: Id<"workspaces">) => aiSpent(ctx, workspaceId);
-
-// The most a workspace's AI may spend this month: its own budget (0: none set, so nothing runs). On CareerBot's AI
-// (plan.ts; `platform`: a call on CareerBot's key, else whether the workspace's plan is on it now) the plan's allowance,
-// which their own budget can only lower and which they have as their budget until they set one. byPlan: the allowance
-// is what limits it, not a lower budget of their own.
-async function aiCap(ctx: QueryCtx, workspaceId: Id<"workspaces">, platform?: boolean) {
-  const own = (await budgetRow(ctx, workspaceId))?.aiMonthlyUsd;
-  const plan = await allowanceOf(ctx, workspaceId);
-  if (!plan || !(platform ?? plan.source === "platform")) return { capUsd: own ?? 0, byPlan: false, plan };
-  return own !== undefined && own < plan.allowanceUsd ? { capUsd: own, byPlan: false, plan } : { capUsd: plan.allowanceUsd, byPlan: true, plan };
-}
-
-// Why AI work stops at its cap: the person's own budget, or on CareerBot's AI the plan's allowance.
+// Why AI work stops at its cap: the person's own budget, or on CareerBot's AI the plan's allowance (none at all without a
+// card or a verified email: plan.EMAIL_NOT_VERIFIED).
 export const ALLOWANCE_USED_UP = "This month's AI allowance is used up.";
 const usedUp = (byPlan: boolean) => (byPlan ? ALLOWANCE_USED_UP : "This month's AI budget is used up.");
-const noBudget = (byPlan: boolean) => (byPlan ? ALLOWANCE_USED_UP : "Set a monthly AI budget to continue.");
+const noBudget = (byPlan: boolean, plan?: Plan | null) => (byPlan ? (plan?.needsVerifiedEmail ? EMAIL_NOT_VERIFIED : ALLOWANCE_USED_UP) : "Set a monthly AI budget to continue.");
+
+// Work paused because the plan's allowance is used up (jobs.setState): the person is emailed, at most once a workspace
+// a month (email.sendOnce), when it really is the allowance, spent, and not a payment or an email to verify first.
+export async function emailAllowanceUsedUp(ctx: MutationCtx, workspaceId: Id<"workspaces">) {
+  const plan = await allowanceOf(ctx, workspaceId);
+  if (!plan || plan.source !== "platform" || plan.needsPayment || plan.needsVerifiedEmail || !(plan.allowanceUsd > 0)) return;
+  const to = await workspaceEmail(ctx, workspaceId);
+  if (!to) return;
+  const month = monthStart();
+  const next = new Date(month);
+  const resetsAt = Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 1);
+  await sendOnce(ctx, `allowance:${workspaceId}:${month}`, { to, kind: "allowance", ...allowanceEmail(siteUrl(), { allowanceUsd: plan.allowanceUsd, resetsAt }) });
+}
 
 // An AI call's cost (usd) and reservation (held) change the running total of the month it started in. Before that
 // month's total has started they're left out: starting it sums the usage rows, this call's included.
-export async function addAiSpend(ctx: MutationCtx, workspaceId: Id<"workspaces">, at: number, { usd = 0, held = 0 }: { usd?: number; held?: number }) {
+export async function addAiSpend(ctx: MutationCtx, workspaceId: Id<"workspaces">, at: number, { usd = 0, held = 0 }: { usd?: number; held?: number }, platform?: boolean) {
   if (!usd && !held) return;
   const month = monthStart(at);
-  if (!(await aiSpendShard(ctx, workspaceId, month, 0))) return;
+  const zero = await aiSpendShard(ctx, workspaceId, month, 0);
+  if (!zero) return;
   const shard = 1 + Math.floor(Math.random() * AI_SHARDS);
   const row = await aiSpendShard(ctx, workspaceId, month, shard);
-  if (row) await ctx.db.patch(row._id, { usd: row.usd + usd, held: (row.held ?? 0) + held });
-  else await ctx.db.insert("aiSpend", { workspaceId, month, shard, usd, held });
+  const split = platform && zero.platformUsd !== undefined ? { platformUsd: (row?.platformUsd ?? 0) + usd, platformHeld: (row?.platformHeld ?? 0) + held } : {};
+  if (row) await ctx.db.patch(row._id, { usd: row.usd + usd, held: (row.held ?? 0) + held, ...split });
+  else await ctx.db.insert("aiSpend", { workspaceId, month, shard, usd, held, ...split });
 }
 
 // A reservation reads the month's whole running total, so it collides with every other call reserving or settling at
 // the same moment; a roles pass's many workers calling at once made reservations lose to each other until Convex gave
 // up retrying. So a worker of such a pass (its `holder`) holds a lease (aiLeases): the reservation that starts it also
 // holds what LEASE_CALLS - 1 more calls like it could cost, and the worker's next calls each take their share from it;
-// when one of them settles (metering.settle), what it cost and what it didn't spend go to the lease too (spent, left).
-// Those calls read and write only the lease, never the month's total, which still holds all of it: the budget is never
-// spent past what's held. The worker gives back its lease when it waits, stops, or the budget refuses one of its calls
-// (giveBack): what it spent goes into the month's total, and what's left is no longer held. A lease whose worker was
-// cut off is given back by the daily check (expireLeases).
+// on settlement (metering.settle), the unused part returns to the lease. On their own key the paid part goes
+// there too until release; platform payments post to both running totals at once. Each start uses one of
+// the minute's rate tokens, never returned on settlement. The worker gives back its lease when it waits, stops, or
+// the budget refuses one of its calls (giveBack): what it spent goes into the month's total, and what's left is no
+// longer held. A lease whose worker was cut off is given back by the daily check (expireLeases).
 const LEASE_CALLS = 4;
 
-export const leaseOf = (ctx: QueryCtx, workspaceId: Id<"workspaces">, holder: string) =>
+const leaseOf = (ctx: QueryCtx, workspaceId: Id<"workspaces">, holder: string) =>
   ctx.db.query("aiLeases").withIndex("by_workspace_holder", (q) => q.eq("workspaceId", workspaceId).eq("holder", holder)).unique();
 
 // A lease ends: what its calls spent moves from held to settled in the month's total, and what's left is no longer
@@ -104,7 +110,7 @@ export const leaseOf = (ctx: QueryCtx, workspaceId: Id<"workspaces">, holder: st
 async function endLease(ctx: MutationCtx, lease: Doc<"aiLeases">) {
   await ctx.db.delete(lease._id);
   const change = { usd: lease.spent, held: -(lease.left + lease.spent) };
-  await addAiSpend(ctx, lease.workspaceId, lease.month, change);
+  await addAiSpend(ctx, lease.workspaceId, lease.month, change, lease.platform);
   if (lease.platform) await addPlatformSpend(ctx, lease.month, change);
 }
 
@@ -142,17 +148,17 @@ export const HELD_BY_UNSETTLED = "Waiting on earlier AI work to be settled tonig
 const HELD = [HELD_BY_RUNNING, HELD_BY_UNSETTLED];
 export const isHeldReason = (message: string | undefined) => !!message && HELD.includes(message);
 
-// What calls not settled yet hold of a month's total. Adding and taking off the same amounts can leave a rounding
-// crumb, which holds nothing.
-function heldOf(rows: Doc<"aiSpend">[]) {
-  const held = rows.reduce((n, r) => n + (r.held ?? 0), 0);
-  return held > 1e-9 ? held : 0;
+// The entire lease is already held. Reuse it only while all the holds still fit both limits.
+async function canDraw(ctx: QueryCtx, lease: Doc<"aiLeases">, available: number, amount: number) {
+  if (rateWindow(lease._creationTime) !== rateWindow(Date.now()) || lease.left < amount || heldUsd(-available)) return false;
+  return !lease.platform || !platformRefusal(await platformMonth(ctx, lease.month), 0);
 }
 
 // Whether calls not settled yet hold any of this month's budget. A job pausing for them starts again at once when none
 // do: they settled between its refusal and its pause, so nothing will resume it.
 export async function aiHeld(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
-  return heldOf(await ctx.db.query("aiSpend").withIndex("by_workspace_month", (q) => q.eq("workspaceId", workspaceId).eq("month", monthStart())).collect()) > 0;
+  const current = await aiMonth(ctx, workspaceId, monthStart());
+  return current.held > 0 || !!(await allowanceOf(ctx, workspaceId, { current }))?.carryHeldUsd;
 }
 
 // Actions stop after 10 minutes, so a call reserved longer ago than that was cut off; the daily check settles it.
@@ -172,8 +178,8 @@ export async function aiRunning(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
 // A call settled and gave back what it held: work paused for what running calls held starts again, and pauses again if
 // it still doesn't fit.
 export async function resumeHeld(ctx: MutationCtx, workspaceId: Id<"workspaces">) {
-  for (const job of await ctx.db.query("jobs").withIndex("by_status", (q) => q.eq("status", "paused")).collect()) {
-    if (job.workspaceId !== workspaceId || !isHeldReason(job.error)) continue;
+  for (const job of await ctx.db.query("jobs").withIndex("by_workspace_status", (q) => q.eq("workspaceId", workspaceId).eq("status", "paused")).collect()) {
+    if (!isHeldReason(job.error)) continue;
     await ctx.db.patch(job._id, { status: "queued" });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId: job._id });
   }
@@ -187,9 +193,9 @@ export type BudgetReached = { code: typeof BUDGET_REACHED; service: "openrouter"
 // Every AI call checks this before reading its model's price (metering's chat); a pass with many calls at once also
 // checks it while it runs, so it pauses as a whole.
 export async function aiBudgetReached(ctx: QueryCtx, workspaceId: Id<"workspaces">, platform?: boolean) {
-  const { capUsd, byPlan } = await aiCap(ctx, workspaceId, platform);
-  if (capUsd <= 0) return noBudget(byPlan);
-  if ((await aiSpent(ctx, workspaceId)) >= capUsd) return usedUp(byPlan);
+  const { capUsd, byPlan, plan, room } = await aiCap(ctx, workspaceId, platform);
+  if (capUsd <= 0) return noBudget(byPlan, plan);
+  if (room <= 0) return usedUp(byPlan);
   if (platform) {
     const { spentUsd, limitUsd } = await platformMonth(ctx, monthStart());
     if (limitUsd === null || spentUsd >= limitUsd) return PLATFORM_USED_UP;
@@ -206,7 +212,7 @@ export const aiCheck = internalQuery({
 // Apollo: credits, against Apollo's balance and the person's own cap. AI: dollars (the call's worst case at its model's
 // prices, metering.chat), against this month's budget (aiCap) less what's settled and what calls still running hold; the
 // month's running total (a few rows) is what's read, so the check stays small. A call on CareerBot's key (platform) is
-// also held against the platform's limit across every workspace (plan.reservePlatform). Without a budget, nothing is
+// also held against the platform's limit across every workspace (plan.platformRefusal). Without a budget, nothing is
 // recorded or spent. A call of a worker with a lease (`holder`) takes what it holds from the lease when it's enough;
 // else the lease is given back and the check starts a new one, holding LEASE_CALLS calls like this one when they fit
 // and this call alone when only it does.
@@ -221,7 +227,10 @@ export const reserve = internalMutation({
     endpoint: v.optional(v.string()),
     // Apollo only: credits left on the Apollo account right now, and when its billing cycle started (Apollo's own figures).
     accountLeft: v.optional(v.number()),
+    accountLimit: v.optional(v.number()),
+    consumed: v.optional(v.number()),
     cycleStart: v.optional(v.number()),
+    cycleEnd: v.optional(v.number()),
     // What it's spent on (metering's SpentFor).
     jobId: v.optional(v.id("jobs")),
     origin: v.optional(origin),
@@ -231,57 +240,79 @@ export const reserve = internalMutation({
     // AI only: the worker whose lease the call takes its share from.
     holder: v.optional(v.string()),
   },
-  handler: async (ctx, { workspaceId, service, automated, amount, purpose, model, endpoint, accountLeft, cycleStart, jobId, origin, pursuitId, platform, holder }) => {
+  handler: async (ctx, { workspaceId, service, automated, amount, purpose, model, endpoint, accountLeft, accountLimit, consumed, cycleStart, cycleEnd, jobId, origin, pursuitId, platform, holder }) => {
     const reached = (message: string): BudgetReached => ({ code: BUDGET_REACHED, service, message });
     // Nothing new is reserved for a job cancelled from Activity (cancel.ts).
     await refuseCancelled(ctx, jobId);
     const lease = service === "openrouter" && holder ? await leaseOf(ctx, workspaceId, holder) : null;
     const month = monthStart();
-    if (lease && lease.month === month && !!lease.platform === !!platform && lease.left >= amount) {
-      await ctx.db.patch(lease._id, { left: lease.left - amount });
-    } else if (service === "openrouter") {
-      const { capUsd, byPlan } = await aiCap(ctx, workspaceId, platform);
-      if (capUsd <= 0) throw new ConvexError(reached(noBudget(byPlan)));
-      if (lease) await endLease(ctx, lease);
-      // The month's first call starts its running total with what was spent and held so far.
-      if (!(await aiSpendShard(ctx, workspaceId, month, 0))) {
-        const calls = await monthCalls(ctx, workspaceId, "openrouter");
-        const sum = (f: (r: (typeof calls)[number]) => number | undefined) => calls.reduce((n, r) => n + (f(r) ?? 0), 0);
-        await ctx.db.insert("aiSpend", { workspaceId, month, shard: 0, usd: sum((r) => r.costUsd), held: sum((r) => r.reservedUsd) });
-      }
-      const total = await ctx.db.query("aiSpend").withIndex("by_workspace_month", (q) => q.eq("workspaceId", workspaceId).eq("month", month)).collect();
-      const settled = total.reduce((n, r) => n + r.usd, 0);
-      const held = heldOf(total);
-      if (settled >= capUsd) throw new ConvexError(reached(usedUp(byPlan)));
-      if (settled + amount > capUsd) throw new ConvexError(reached(`This call could cost more than what's left of this month's AI ${byPlan ? "allowance" : "budget"}.`));
-      // Held by calls running now, which will settle and give back what they don't spend; or by calls that won't settle
-      // until the nightly check (read in the same transaction, so a call settling meanwhile can't be missed).
-      if (settled + held + amount > capUsd) throw new ConvexError(reached((await aiRunning(ctx, workspaceId)) ? HELD_BY_RUNNING : HELD_BY_UNSETTLED));
-      let leased = holder && settled + held + LEASE_CALLS * amount <= capUsd ? (LEASE_CALLS - 1) * amount : 0;
-      if (platform) {
-        const refused = await reservePlatform(ctx, month, amount);
+    let leaseId: Id<"aiLeases"> | undefined;
+    if (service === "openrouter") {
+      const cap = await aiCap(ctx, workspaceId, platform, month, ctx);
+      if (platform && cap.plan?.source !== "platform") throw new ConvexError(reached(PLATFORM_USED_UP));
+      if (cap.capUsd <= 0) throw new ConvexError(reached(noBudget(cap.byPlan, cap.plan)));
+      if (platform) await rollCredit(ctx, workspaceId, cap.plan);
+      if (lease?.callsLeft && lease.month === month && !!lease.platform === !!platform && (await canDraw(ctx, lease, cap.available, amount))) {
+        leaseId = lease._id;
+        await ctx.db.patch(leaseId, { left: lease.left - amount, callsLeft: lease.callsLeft - 1 });
+      } else {
+        if (lease) await giveBackLeases(ctx, [lease]);
+        const { byPlan, room, available } = lease || amount > cap.available ? await aiCap(ctx, workspaceId, platform) : cap;
+        if (room <= 0) throw new ConvexError(reached(usedUp(byPlan)));
+        if (amount > room) throw new ConvexError(reached(`This call could cost more than what's left of this month's AI ${byPlan ? "allowance" : "budget"}.`));
+        if (amount > available) throw new ConvexError(reached((await aiRunning(ctx, workspaceId)) ? HELD_BY_RUNNING : HELD_BY_UNSETTLED));
+        const pool = platform ? await platformMonth(ctx, month) : null;
+        const refused = pool && platformRefusal(pool, amount);
         if (refused) throw new ConvexError(reached(refused));
-        if (leased && (await reservePlatform(ctx, month, leased))) leased = 0;
+        // Take extra rate tokens only if the whole lease fits both limits.
+        const full = LEASE_CALLS * amount;
+        const extra = LEASE_CALLS - 1;
+        const issue = holder && amount > 0 && full <= available && (!pool || !platformRefusal(pool, full)) && (await take(ctx, workspaceId, "ai", LEASE_CALLS));
+        if (!issue && !(await take(ctx, workspaceId, "ai"))) throw new ConvexError(reached(AI_WAITING));
+        const change = { held: issue ? full : amount };
+        await addAiSpend(ctx, workspaceId, month, change, platform);
+        if (pool) await addPlatformSpend(ctx, month, change);
+        if (holder && issue) {
+          leaseId = await ctx.db.insert("aiLeases", { workspaceId, holder, month, left: extra * amount, callsLeft: extra, spent: 0, ...(platform ? { platform: true as const } : {}) });
+        }
       }
-      await addAiSpend(ctx, workspaceId, Date.now(), { held: amount + leased });
-      if (holder && leased) await ctx.db.insert("aiLeases", { workspaceId, holder, month, left: leased, spent: 0, ...(platform ? { platform: true as const } : {}) });
     } else {
       const b = await budgetRow(ctx, workspaceId);
       if (!b || b.apolloMode === "paused" || (automated && b.apolloMode === "onRequest"))
         throw new ConvexError(reached(b?.apolloMode === "paused" || !b ? "Apollo work is paused. Turn it on in Budgets." : "Automated Apollo work is off."));
       // Apollo's balance is the ceiling. Unknown balance: nothing is spent.
-      if (accountLeft === undefined) throw new ConvexError(reached("Couldn't read your Apollo credit balance, so nothing was spent."));
-      const rows = await ctx.db
-        .query("usage")
-        .withIndex("by_workspace_service_at", (q) => q.eq("workspaceId", workspaceId).eq("service", "apollo").gte("at", cycleStart ?? monthStart()))
-        .collect();
-      // Apollo's balance already counts settled calls; calls still running aren't in it yet.
-      const pending = rows.filter((r) => r.state === "reserved").reduce((n, r) => n + (r.credits ?? 0), 0);
-      if (pending + amount > accountLeft) throw new ConvexError(reached("Your Apollo account doesn't have enough credits left this cycle."));
-      // Their own cap within the cycle, if they set one lower than the plan.
-      const used = rows.reduce((n, r) => n + (r.credits ?? 0), 0);
-      if (b.apolloMonthlyCredits > 0 && used + amount > b.apolloMonthlyCredits)
-        throw new ConvexError(reached("You've used the Apollo credits you set aside this cycle."));
+      const last = b.apolloWindow;
+      // A missing date can't establish a new cycle while the previous report still covers today.
+      const start = cycleStart ?? (last?.end && last.end > Date.now() ? last.start : month);
+      if (accountLeft === undefined || !Number.isFinite(accountLeft) || start > Date.now() || (last && start < last.start))
+        throw new ConvexError(reached("Couldn't read your Apollo credit balance, so nothing was spent."));
+      if (amount) {
+        let used = 0, settled = 0, unknown = 0;
+        for await (const row of apolloCalls(ctx, workspaceId, start)) {
+          const credits = row.credits ?? 0;
+          used += credits;
+          if (!row.state || row.state === "settled") settled += credits;
+          else if (row.state !== "reserved") unknown += credits;
+        }
+        // Anchor a cycle ceiling at the first report. Debit every local attempt exactly once,
+        // including a lost reply. A later report can lower the ceiling or add newly purchased
+        // credits, but never restore a debit just because its balance request was already out.
+        // For pre-window calls, only consumption beyond known charges can cover lost replies.
+        const same = last?.start === start;
+        const limit = accountLimit ?? 0;
+        const reflected = settled + Math.min(unknown, Math.max(0, (consumed ?? 0) - settled));
+        const prior = same ? last.prior : Math.max(0, (consumed ?? 0) - reflected);
+        const extra = same && last.limit > 0 ? Math.max(0, limit - last.limit) : 0;
+        const ceiling = same ? Math.min(accountLeft + used, last.ceiling + extra) : accountLeft + reflected;
+        const running = used - settled - unknown;
+        if (used + amount > ceiling || running + amount > accountLeft)
+          throw new ConvexError(reached("Your Apollo account doesn't have enough credits left this cycle."));
+        if (b.apolloMonthlyCredits > 0 && used + amount > b.apolloMonthlyCredits)
+          throw new ConvexError(reached("You've used the Apollo credits you set aside this cycle."));
+        const end = cycleEnd ?? (same ? last.end : undefined);
+        if (!same || ceiling !== last.ceiling || limit > last.limit || end !== last.end)
+          await ctx.db.patch(b._id, { apolloWindow: { start, end, ceiling, limit: same ? Math.max(last.limit, limit) : limit, prior } });
+      }
     }
     return ctx.db.insert("usage", {
       workspaceId,
@@ -289,7 +320,7 @@ export const reserve = internalMutation({
       purpose,
       model,
       endpoint,
-      ...(service === "openrouter" ? { costUsd: 0, reservedUsd: amount } : { credits: amount }),
+      ...(service === "openrouter" ? { costUsd: 0, reservedUsd: amount, leaseId } : { credits: amount }),
       ok: false,
       state: "reserved",
       jobId,
@@ -301,33 +332,70 @@ export const reserve = internalMutation({
   },
 });
 
-// The month's budgets and what's been spent against them in the month of `at` (UTC; the workspace's clock, clockOf): AI,
-// and Apollo credits (Apollo's own billing cycle is only known when a call is made). aiMonthlyUsd: the most AI may
+// The workspace's AI budget for the UTC month of `at` (clockOf) and Apollo credits this billing cycle (calendar
+// month until an Apollo call gives us the cycle). aiMonthlyUsd: the most AI may
 // spend (aiCap); aiOwnUsd: the budget the person set (null: none); plan: on careerbot.dev, the workspace's plan
-// (plan.allowanceOf), with platformUsedUp when CareerBot's AI as a whole has reached its limit this month.
+// (plan.allowanceOf), with platformUsedUp when CareerBot's AI as a whole has reached its limit this month, and the
+// larger plans they can move up to (plan.largerPlans).
 export type BudgetStatus = {
   aiMonthlyUsd: number;
   aiOwnUsd: number | null;
   aiSpentUsd: number;
+  aiHeldUsd: number;
+  aiAvailableUsd: number;
   apolloMonthlyCredits: number;
   apolloSpentCredits: number;
+  apolloHeldCredits: number;
   apolloMode: "on" | "onRequest" | "paused";
-  plan: { source: Plan["source"]; allowanceUsd: number; platformUsedUp: boolean } | null;
+  plan: {
+    source: Plan["source"];
+    allowanceUsd: number;
+    baseUsd: number;
+    creditUsd: number;
+    topUps: number[];
+    topUpMarginPct: number;
+    planName: string;
+    needsPayment: boolean;
+    needsVerifiedEmail: boolean;
+    platformUsedUp: boolean;
+    larger: { id: Id<"plans">; name: string; aiMonthlyUsd: number; price: { cents: number; interval: "month" | "year" } }[];
+  } | null;
 };
 
 export async function budgetStatus(ctx: QueryCtx, workspaceId: Id<"workspaces">, at: number): Promise<BudgetStatus> {
-  const b = await budgetRow(ctx, workspaceId);
   const month = monthStart(at);
-  const { capUsd, plan } = await aiCap(ctx, workspaceId);
+  const { capUsd, plan, budget: b, spent, held, available } = await aiCap(ctx, workspaceId, undefined, month);
   const platform = plan?.source === "platform" ? await platformMonth(ctx, month) : null;
+  const cycle = b?.apolloWindow;
+  const start = cycle && cycle.start <= at && (cycle.end === undefined || cycle.end > at) ? cycle.start : month;
+  let apolloSpentCredits = 0, apolloHeldCredits = 0;
+  for await (const row of apolloCalls(ctx, workspaceId, start)) {
+    if (row.state && row.state !== "settled") apolloHeldCredits += row.credits ?? 0;
+    else apolloSpentCredits += row.credits ?? 0;
+  }
   return {
     aiMonthlyUsd: capUsd,
     aiOwnUsd: b?.aiMonthlyUsd ?? null,
-    aiSpentUsd: await aiSpent(ctx, workspaceId, month),
+    aiSpentUsd: spent,
+    aiHeldUsd: held,
+    aiAvailableUsd: Math.max(0, available),
     apolloMonthlyCredits: b?.apolloMonthlyCredits ?? 0,
-    apolloSpentCredits: await spent(ctx, workspaceId, "apollo", month),
+    apolloSpentCredits,
+    apolloHeldCredits,
     apolloMode: b?.apolloMode ?? "paused",
-    plan: plan && { source: plan.source, allowanceUsd: plan.allowanceUsd, platformUsedUp: !!platform && (platform.limitUsd === null || platform.spentUsd >= platform.limitUsd) },
+    plan: plan && {
+      source: plan.source,
+      allowanceUsd: plan.allowanceUsd,
+      baseUsd: plan.baseUsd,
+      creditUsd: plan.creditUsd,
+      topUps: plan.topUps,
+      topUpMarginPct: plan.topUpMarginPct,
+      planName: plan.planName,
+      needsPayment: plan.needsPayment,
+      needsVerifiedEmail: plan.needsVerifiedEmail,
+      platformUsedUp: !!platform && (platform.limitUsd === null || platform.spentUsd >= platform.limitUsd),
+      larger: plan.source === "platform" ? await largerPlans(ctx, workspaceId) : [],
+    },
   };
 }
 
@@ -347,7 +415,7 @@ export const set = mutation({
   },
   handler: async (ctx, args) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    if (args.aiMonthlyUsd < 0 || args.apolloMonthlyCredits < 0) throw new Error("Budgets can't be negative.");
+    if (![args.aiMonthlyUsd, args.apolloMonthlyCredits].every((n) => Number.isFinite(n) && n >= 0)) throw new Error("Budgets must be zero or more.");
     // On CareerBot's AI the plan's allowance is the most: a budget of their own can only lower it.
     const plan = await allowanceOf(ctx, workspaceId);
     if (plan?.source === "platform" && args.aiMonthlyUsd > plan.allowanceUsd) throw new Error(`Your AI allowance is $${plan.allowanceUsd} a month, so your budget can be up to that.`);

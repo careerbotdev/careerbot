@@ -7,6 +7,9 @@ import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
 
+// Find duplicates is a fact feature: pinned on, the contract for the dormant facts-on code (factsSwitch).
+vi.mock("./factsSwitch", () => ({ factsOn: () => true }));
+
 const modules = import.meta.glob("./**/*.ts");
 const reply = (o: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(o) } }], usage: { cost: 0.001 } });
 

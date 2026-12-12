@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { ensureWorkspace } from "./workspaces";
+import { type ReminderFacts, remindersOf } from "./pursuitSteps";
 
 const modules = import.meta.glob("./**/*.ts");
 const DAY = 86_400_000;
@@ -23,7 +24,7 @@ async function setup() {
     for (const service of ["openrouter", "apollo"] as const) await ctx.db.insert("apiKeys", { workspaceId: w, service, sealed: "x", last4: "test", setAt: 0 });
     await ctx.db.insert("budgets", { workspaceId: w, aiMonthlyUsd: 25, apolloMonthlyCredits: 400, apolloMode: "on" });
     await ctx.db.insert("narratives", { workspaceId: w, kind: "career", title: "Keyway, 2021–2023", body: "I ran partnerships.", version: 1, updatedAt: 0 });
-    await ctx.db.insert("items", { workspaceId: w, kind: "fact", status: "approved", roleKey: "k", data: { text: "Closed 40 deals." }, sources: [], at: 0 });
+    await ctx.db.insert("items", { workspaceId: w, kind: "role", status: "approved", roleKey: "k", data: { employer: "Keyway", title: "Partnerships Lead", start: "2021-01" }, sources: [], at: 0 });
     const direction = await ctx.db.insert("items", { workspaceId: w, kind: "direction", status: "approved", sources: [], at: 0, data: { name: "Sales Engineering" } });
     await ctx.db.insert("resumes", { workspaceId: w, text: "Base", model: "m", at: 0 });
     const c = await ctx.db.insert("companies", { workspaceId: w, name: "Anduril", found: [], at: 0, rating: { value: "excited", at: 0 } });
@@ -38,7 +39,7 @@ async function setup() {
 test("Setup counts the Apollo key and leaves Google Drive to be connected or skipped, with Undo; the first pursuit waits for one to start", async () => {
   const { t, as, other } = await setup();
   let s = await as.query(api.today.setup, {});
-  expect(Object.entries(s.steps).filter(([, x]) => !x.done).map(([k]) => k)).toEqual(["drive"]);
+  expect(Object.entries(s.steps).filter(([, x]) => !x.done).map(([k]) => k).sort()).toEqual(["drive", "roles", "seeds"]);
   expect(s.steps.apollo).toMatchObject({ done: true, detail: "Key added · 400 credits a month" });
   expect(s.firstPursuit).toBeNull();
 
@@ -52,10 +53,40 @@ test("Setup counts the Apollo key and leaves Google Drive to be connected or ski
   expect((await as.query(api.today.setup, {})).steps.drive.done).toBe(false);
 });
 
+test("Companies take three steps: naming ones you like (or Skip, with Undo), a Target, then the first ranked role", async () => {
+  const { t, as, w, a } = await setup();
+  let s = await as.query(api.today.setup, {});
+  expect(s.steps.seeds).toMatchObject({ done: false });
+  expect(s.steps.companies).toMatchObject({ done: true, detail: "1 target" });
+  expect(s.steps.roles).toMatchObject({ done: false });
+
+  await as.mutation(api.today.skipStep, { step: "seeds", skipped: true });
+  expect((await as.query(api.today.setup, {})).steps.seeds).toMatchObject({ done: true, detail: "Skipped" });
+  await as.mutation(api.today.skipStep, { step: "seeds", skipped: false });
+  await t.run((ctx) =>
+    ctx.db.insert("discovery", {
+      workspaceId: w,
+      resolved: [],
+      likes: ["stripe.com", "samsara.com", "project44.com", "flexport.com"].map((domain) => ({ domain, name: domain.split(".")[0], like: true })),
+    }),
+  );
+  s = await as.query(api.today.setup, {});
+  expect(s.steps.seeds).toMatchObject({ done: true, detail: "stripe, samsara, project44 and 1 more" });
+
+  // The first check: its progress, then a ranked role finishes the step.
+  expect(await as.query(api.roles.firstCheck, {})).toMatchObject({ boards: { read: 0, total: 0 }, ranked: 0 });
+  await t.run(async (ctx) => {
+    const c = (await ctx.db.query("companies").first())!;
+    await ctx.db.insert("roleRanks", { workspaceId: w, postingId: a, companyId: c._id, companyRating: "excited", state: "judged", level: "strong", score: 86, newest: 0, at: 0 });
+  });
+  expect((await as.query(api.today.setup, {})).steps.roles).toMatchObject({ done: true, detail: "Roles ranked" });
+  expect((await as.query(api.roles.firstCheck, {})).ranked).toBe(1);
+});
+
 test("On careerbot.dev's own AI there's no key to add and Apollo can be skipped; on a copy without it, Apollo can't", async () => {
   const t = convexTest(schema, modules);
   const u = await t.run(async (ctx) => {
-    const id = await ctx.db.insert("users", { email: "sam@example.com" });
+    const id = await ctx.db.insert("users", { email: "sam@example.com", emailVerificationTime: 0 });
     await ensureWorkspace(ctx, id);
     return id;
   });
@@ -65,7 +96,7 @@ test("On careerbot.dev's own AI there's no key to add and Apollo can be skipped;
   process.env.PLATFORM_AI_LIMIT_USD = "100";
   try {
     let s = await as.query(api.today.setup, {});
-    expect(s.platformAi).toEqual({ allowanceUsd: 5 });
+    expect(s.platformAi).toEqual({ allowanceUsd: 10 });
     expect(s.steps.key.done).toBe(true);
     expect(s.steps.apollo.done).toBe(false);
     await as.mutation(api.today.skipStep, { step: "apollo", skipped: true });
@@ -132,4 +163,90 @@ test("The first pursuit follows the pursuit furthest along", async () => {
     await ctx.db.insert("letters", { workspaceId: w, pursuitId: second, paragraphs: [{ text: "Dear Anduril", factIds: [] }], at: 1 });
   });
   expect((await as.query(api.today.setup, {})).firstPursuit?.pursuitId).toBe(second);
+});
+
+test("the count-only role query matches Today through freshness, rating, archive and pursuit changes", async () => {
+  const { t, as, w, a, b, direction } = await setup();
+  await t.run(async (ctx) => {
+    const companyId = (await ctx.db.get(a))!.companyId;
+    for (const [postingId, age] of [[a, 0], [b, 8 * DAY]] as const) {
+      await ctx.db.patch(postingId, { fitAt: Date.now() - age });
+      await ctx.db.insert("roleRanks", {
+        workspaceId: w, postingId, companyId, companyRating: "excited", state: "judged",
+        level: "strong", score: 86, newest: 0, best: direction, at: 0,
+      });
+    }
+  });
+  const parity = async (n: number) => {
+    expect(await as.query(api.today.roleCount, {})).toBe(n);
+    expect(await as.query(api.today.roles, {})).toHaveLength(n);
+  };
+  await parity(1);
+  await t.run((ctx) => ctx.db.patch(b, { fitAt: Date.now() }));
+  await parity(2);
+  await as.mutation(api.pursuits.start, { postingId: a });
+  await parity(1);
+  await t.run(async (ctx) => {
+    const rank = (await ctx.db.query("roleRanks").filter((q) => q.eq(q.field("postingId"), b)).first())!;
+    await ctx.db.patch(rank._id, { rating: "interested" });
+  });
+  await parity(0);
+  await t.run(async (ctx) => {
+    const rank = (await ctx.db.query("roleRanks").filter((q) => q.eq(q.field("postingId"), b)).first())!;
+    await ctx.db.patch(rank._id, { rating: undefined });
+    await ctx.db.patch(rank.companyId, { archived: { at: Date.now() } });
+  });
+  await parity(0);
+  await t.run(async (ctx) => ctx.db.patch((await ctx.db.get(b))!.companyId, { archived: undefined }));
+  await parity(1);
+});
+
+test("compact reminders preserve reminder order and due counts, including snooze, rules, outreach and offers", async () => {
+  const { t, as, w, a, b } = await setup();
+  const first = await as.mutation(api.pursuits.start, { postingId: a });
+  const offer = await as.mutation(api.pursuits.start, { postingId: b });
+  await t.run(async (ctx) => {
+    await ctx.db.patch(first, { status: "applied", appliedAt: Date.now() - 10 * DAY, changedAt: Date.now() - 22 * DAY, interviewAt: "2026-10-02" });
+    await ctx.db.patch(offer, { status: "offer", changedAt: Date.now() });
+    await ctx.db.insert("contacts", { workspaceId: w, pursuitId: first, apolloId: "c", name: "Nora", hiringManager: true, sent: [{ at: Date.now() - 8 * DAY, subject: "", text: "", to: "Nora" }], at: 0 });
+  });
+  const parity = async () => {
+    const detailed = await as.query(api.pursuits.list, {});
+    const compact = await as.query(api.today.reminders, {});
+    const reminders = (rows: ReminderFacts[]) => rows.map((p) => remindersOf(p, Date.now(), compact.rules));
+    expect(reminders(compact.pursuits)).toEqual(reminders(detailed.pursuits));
+    expect(compact.rules).toEqual(detailed.rules);
+    expect(JSON.stringify(compact)).not.toContain("hasResume");
+    return compact;
+  };
+  expect((await parity()).pursuits).toHaveLength(2);
+  await as.mutation(api.pursuits.snooze, { id: first, rule: "prepare", until: "2026-10-03" });
+  await parity();
+  await as.mutation(api.pursuits.setReminderRule, { rule: "followUp", on: false });
+  await parity();
+  await as.mutation(api.pursuits.done, { id: first, rule: "stale" });
+  await parity();
+  await as.mutation(api.pursuits.setStatus, { id: first, status: "closed", reason: "withdrawn" });
+  const compact = await as.query(api.today.reminders, {});
+  expect(compact.pursuits).toHaveLength(1);
+  expect(compact.pursuits[0].status).toBe("offer");
+});
+
+test("compact resume slots match detailed updates while versions wait, are discarded, kept and reopened", async () => {
+  const { t, as, w } = await setup();
+  const parity = async () => {
+    const detailed = await as.query(api.resume.updates, {});
+    expect(await as.query(api.today.resumeSlots, {})).toEqual(detailed.map((u) => u.target.directionId ?? "base"));
+  };
+  await parity();
+  const waiting = await t.run((ctx) => ctx.db.insert("resumes", { workspaceId: w, text: "Waiting preview", model: "m", toReview: true, at: 2 }));
+  await parity();
+  await as.mutation(api.resume.discard, { id: waiting });
+  await parity();
+  await as.mutation(api.resume.reopen, { id: waiting });
+  await parity();
+  await as.mutation(api.resume.keep, { id: waiting });
+  await parity();
+  await as.mutation(api.resume.reopen, { id: waiting });
+  await parity();
 });

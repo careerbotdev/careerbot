@@ -3,13 +3,14 @@
 import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
-import { type FormEvent, Fragment, useEffect, useState } from "react";
+import { type FormEvent, Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { CONTACT_GROUPS, type ContactGroup, GROUP_LABELS } from "../../../convex/contactGroups";
 import type { Reminder } from "../../../convex/pursuitSteps";
 import { Avatar } from "@/components/Avatar";
 import { BuiltOnPeek } from "@/components/BuiltOn";
+import { lineSources } from "../storyQuotes";
 import { Button } from "@/components/Button";
 import { CostAction, RevealEmail } from "@/components/CostEstimate";
 import { ExternalLink } from "@/components/ExternalLink";
@@ -26,6 +27,7 @@ import { reminderTitle } from "./words";
 import { downloadPdf } from "../resumes/Export";
 import { aboutUsd } from "../costs";
 import { useDemo } from "../demo/demo";
+import { PausedRequest } from "./PausedRequest";
 
 // Contacts at a pursuit's company, only when they ask (free Apollo searches), in three groups: Hiring manager, Team
 // and Recruiting; an email revealed only for the person they choose, at its cost; a message to them, opened beside, to
@@ -303,7 +305,7 @@ export function PersonRow({ person: x, flag }: { person: Person; flag?: string }
   );
 }
 
-// The outreach message to one person, beside the item: written from their approved record, with what it's built on
+// The outreach message to one person, beside the item: written from their stories, with what it's built on
 // and what each of its four parts says; Copy and open Mail, Download resume (a mailto draft can't attach a file), Mark
 // as sent; Rewrite at its cost. What was sent to them before, under it.
 export function Message({ pursuitId, contactId }: { pursuitId: Id<"pursuits">; contactId: Id<"contacts"> }) {
@@ -311,6 +313,8 @@ export function Message({ pursuitId, contactId }: { pursuitId: Id<"pursuits">; c
   const resume = usePursuitResume(pursuitId);
   const costs = useQuery(api.estimates.costs, {});
   const draft = useMutation(api.people.draft);
+  const downloadLock = useRef(false);
+  const [downloading, setDownloading] = useState(false);
   const markSent = useMutation(api.people.markSent);
   const markReplied = useMarkReplied();
   const x = data?.people.find((c) => c.id === contactId);
@@ -318,7 +322,18 @@ export function Message({ pursuitId, contactId }: { pursuitId: Id<"pursuits">; c
   const d = x.draft;
   const amount = aboutUsd(costs?.outreach) ?? "Uses your AI budget";
   const write = () => void draft({ contactId }).catch((e: unknown) => failed(e, "Couldn’t start it."));
-  const detail = `Writes an outreach message to ${x.name} from your approved record and this role: who you are, why this role, why you fit, and one small ask.`;
+  const detail = `Writes an outreach message to ${x.name} from your stories and this role: who you are, why this role, why you fit, and one small ask.`;
+  const writeAction = x.paused ? (
+    <PausedRequest jobId={x.paused.jobId} amount={amount} error={x.paused.error}>The message is paused.</PausedRequest>
+  ) : d ? (
+    <CostAction amount={amount} budget="From your AI budget" variant="ghost" size="sm" icon="tryAgain" loading={x.writing} loadingLabel="Writing" detail={detail} onClick={write}>
+      Rewrite
+    </CostAction>
+  ) : (
+    <CostAction amount={amount} budget="From your AI budget" variant="primary" loading={x.writing} loadingLabel="Writing" detail={detail} onClick={write}>
+      Draft a message
+    </CostAction>
+  );
   return (
     <div className="flex flex-col gap-3">
       {d ? (
@@ -326,15 +341,11 @@ export function Message({ pursuitId, contactId }: { pursuitId: Id<"pursuits">; c
           <div className="flex flex-col gap-3 px-4 pt-4 pb-3">
             <div className="flex items-start gap-3">
               <Text className="min-w-0 flex-1 font-semibold">{d.subject}</Text>
-              {d.factIds.length > 0 && <BuiltOnPeek align="end" sources={d.factIds.flatMap((id) => (data.facts[id] ? [{ kind: "fact" as const, text: data.facts[id], source: "Approved fact", approved: true }] : []))} />}
+              {lineSources(d, data.facts, data.stories).length > 0 && <BuiltOnPeek align="end" sources={lineSources(d, data.facts, data.stories)} />}
             </div>
             <Text className="whitespace-pre-line">{d.text}</Text>
           </div>
-          <div className="mx-4 flex items-center gap-2 border-t py-2">
-            <CostAction amount={amount} budget="From your AI budget" variant="ghost" size="sm" icon="tryAgain" loading={x.writing} loadingLabel="Writing" detail={detail} onClick={write}>
-              Rewrite
-            </CostAction>
-          </div>
+          <div className="mx-4 flex items-center gap-2 border-t py-2">{writeAction}</div>
           {d.parts && (
             <section aria-label="What it says" className="mx-4 flex flex-col gap-1.5 border-t py-3">
               <Text size="label-caps" muted>
@@ -351,11 +362,7 @@ export function Message({ pursuitId, contactId }: { pursuitId: Id<"pursuits">; c
             </section>
           )}
         </div>
-      ) : (
-        <CostAction amount={amount} budget="From your AI budget" variant="primary" loading={x.writing} loadingLabel="Writing" detail={detail} onClick={write}>
-          Draft a message
-        </CostAction>
-      )}
+      ) : writeAction}
       {x.failed !== null && !x.writing && <Text size="sm">The last try failed: {x.failed}</Text>}
       {d && (
         <div className="flex flex-wrap items-center gap-2">
@@ -365,7 +372,10 @@ export function Message({ pursuitId, contactId }: { pursuitId: Id<"pursuits">; c
             detail="Copies the message and opens it in your email, addressed and ready to send."
             note="Free"
             onClick={() => {
-              void navigator.clipboard.writeText(`${d.subject}\n\n${d.text}`).then(() => toast({ message: "Copied the message", icon: "copy" }));
+              void navigator.clipboard.writeText(`${d.subject}\n\n${d.text}`).then(
+                () => toast({ message: "Copied the message", icon: "copy" }),
+                () => toast({ message: "Couldn’t copy the message.", icon: "failed" }),
+              );
               window.location.href = `mailto:${encodeURIComponent(x.email ?? "")}?subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.text)}`;
             }}
           >
@@ -375,10 +385,20 @@ export function Message({ pursuitId, contactId }: { pursuitId: Id<"pursuits">; c
             <Button
               variant="secondary"
               icon="export"
+              loading={downloading}
+              loadingLabel="Downloading"
               detail="Downloads this pursuit’s tailored resume as a PDF to attach to your email."
               note="Free"
               reason={resume.contact?.name ? undefined : "Add your name at the top of the resume first."}
-              onClick={() => resume.contact && void downloadPdf(resume.doc, resume.contact, resume.name)}
+              onClick={() => {
+                if (!resume.contact || downloadLock.current) return;
+                downloadLock.current = true;
+                setDownloading(true);
+                void downloadPdf(resume.doc, resume.contact, resume.name).finally(() => {
+                  downloadLock.current = false;
+                  setDownloading(false);
+                });
+              }}
             >
               Download resume
             </Button>

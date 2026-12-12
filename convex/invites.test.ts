@@ -5,7 +5,8 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import type { NotAllowed } from "./allowlist";
-import { admit, openInvite } from "./invites";
+import { admit, applyInvite, applySignup, hasWorkspace, openInvite } from "./invites";
+import { allowanceOf } from "./plan";
 import schema from "./schema";
 import { ensureWorkspace } from "./workspaces";
 
@@ -34,7 +35,7 @@ async function outcome(ctx: MutationCtx, userId: Id<"users">) {
   }
 }
 
-const person = (ctx: MutationCtx, email?: string) => ctx.db.insert("users", email ? { email } : {});
+const person = (ctx: MutationCtx, email?: string) => ctx.db.insert("users", email ? { email, emailVerificationTime: 0 } : {});
 
 test("an invited email signs up once, in any case, and the invite is used", async () => {
   const t = convexTest(schema, modules);
@@ -121,10 +122,10 @@ test("the invite page reads open, expired, withdrawn, used and unknown links, sh
   const t = convexTest(schema, modules);
   const first = await t.run(async (ctx) => (await openInvite(ctx, "priya@example.com", undefined)).token);
   const look = (token: string) => t.query(api.invites.lookup, { token });
-  expect(await look(first)).toEqual({ state: "open", email: "priya@example.com", expiresAt: NOW + 14 * DAY, allowanceUsd: null });
+  expect(await look(first)).toEqual({ state: "open", email: "priya@example.com", expiresAt: NOW + 14 * DAY, allowanceUsd: null, offer: { planName: "Beta", allowanceUsd: null, price: null } });
   process.env.PLATFORM_OPENROUTER_API_KEY = "sk-or-platform";
   process.env.PLATFORM_AI_LIMIT_USD = "100";
-  expect((await look(first)).allowanceUsd).toBe(5);
+  expect((await look(first)).allowanceUsd).toBe(10);
   delete process.env.PLATFORM_OPENROUTER_API_KEY;
   delete process.env.PLATFORM_AI_LIMIT_USD;
   expect((await look("nope")).state).toBe("unknown");
@@ -170,4 +171,49 @@ test("the allowlist carries over: people who signed in get a used invite, others
     expect(await outcome(ctx, await person(ctx, "new@example.com"))).toBe("admitted");
   });
   delete process.env.SITE_URL;
+});
+
+test("with sign-ups open, someone signing up on their own starts on the first public plan, unpaid; an invited person keeps the invite's plan", async () => {
+  process.env.PLATFORM_OPENROUTER_API_KEY = "sk-or-platform";
+  process.env.PLATFORM_AI_LIMIT_USD = "50";
+  try {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      const plan = (name: string, order: number, visibility: "public" | "private", cents: number | null) =>
+        ctx.db.insert("plans", {
+          name,
+          visibility,
+          order,
+          at: 0,
+          ai: { monthlyUsd: 5, startUsd: 0, ownKey: "optional" },
+          apollo: "ownKey",
+          models: { choice: "any", listed: [], tasks: [] },
+          price: cents ? { cents, interval: "month", trialDays: 0 } : null,
+        });
+      const beta = await plan("Beta", 1, "private", null);
+      const included = await plan("AI included", 2, "public", 1900);
+      await ctx.db.insert("platform", { signups: "open", defaultPlanId: beta, at: 0 });
+
+      // On their own: AI included, which waits for its payment; not the free plan invites fall back to.
+      const sam = await person(ctx, "sam@example.com");
+      expect(await outcome(ctx, sam)).toBe("admitted");
+      expect(await hasWorkspace(ctx, sam)).toBe(false);
+      const samWs = await ensureWorkspace(ctx, sam);
+      await applySignup(ctx, sam, samWs);
+      expect(await allowanceOf(ctx, samWs)).toMatchObject({ planId: included, needsPayment: true, allowanceUsd: 0 });
+
+      // Invited: the invite's plan (here the default, Beta), free.
+      await openInvite(ctx, "priya@example.com", undefined);
+      const priya = await person(ctx, "priya@example.com");
+      expect(await outcome(ctx, priya)).toBe("admitted");
+      const priyaWs = await ensureWorkspace(ctx, priya);
+      await applyInvite(ctx, priya, priyaWs);
+      await applySignup(ctx, priya, priyaWs);
+      expect(await allowanceOf(ctx, priyaWs)).toMatchObject({ planId: beta, needsPayment: false, allowanceUsd: 5 });
+      expect(await hasWorkspace(ctx, priya)).toBe(true);
+    });
+  } finally {
+    delete process.env.PLATFORM_OPENROUTER_API_KEY;
+    delete process.env.PLATFORM_AI_LIMIT_USD;
+  }
 });

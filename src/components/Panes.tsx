@@ -1,29 +1,19 @@
 "use client";
 
-import { useRef, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
+import { useRef, type PointerEvent, type ReactNode } from "react";
 import { Group, isCoarsePointer, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
 import { Drawer } from "./Drawer";
 import { Icons } from "./icons";
+import { useLarge, useSmall } from "./useSmall";
 
 export type ScreenSize = "small" | "medium" | "large";
-
-const large = "(min-width: 1280px)";
-const medium = "(min-width: 768px)";
-
-function subscribe(onChange: () => void) {
-  const lists = [large, medium].map((q) => window.matchMedia(q));
-  for (const list of lists) list.addEventListener("change", onChange);
-  return () => lists.forEach((list) => list.removeEventListener("change", onChange));
-}
 
 // The window's size class (DESIGN.md, Layout): small under 768, medium to 1279, large from 1280. Large on the server
 // and the first render, so markup matches before hydration.
 export function useScreenSize(): ScreenSize {
-  return useSyncExternalStore(
-    subscribe,
-    () => (window.matchMedia(large).matches ? "large" : window.matchMedia(medium).matches ? "medium" : "small"),
-    () => "large",
-  );
+  const small = useSmall();
+  const large = useLarge();
+  return small ? "small" : large ? "large" : "medium";
 }
 
 // A pane's 52px top: its title and count, then its actions at the right (ghost icon buttons, a ⋯ menu). With `back`

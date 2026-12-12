@@ -57,35 +57,59 @@ test("reads use the model and effort the workspace chose, and pick up a change o
   expect(sentModels()).toEqual([["vendor/first", "medium"], ["vendor/second", "high"]]);
 });
 
-test("a task uses its own model, else the workspace default; decision tasks never use the default", async () => {
+test("a task uses its own model, else the workspace default; Sorting roles also takes a decision model, and a workspace's old Jev choice counts as its own until it chooses one", async () => {
   const { t, asA, wa, sentModels, read } = await setup();
   await asA.mutation(api.aiSettings.setDefault, { model: "vendor/default", reasoning: "low" });
-  expect(await t.query(internal.aiSettings.choiceFor, { workspaceId: wa, task: "roleSortJev" })).toBeNull();
-  await asA.mutation(api.aiSettings.set, { task: "roleSortJev", model: "typesafe/jev-1.13" });
-  await read();
+  // Sorting roles follows the default like any task.
+  expect(await t.query(internal.aiSettings.choiceFor, { workspaceId: wa, task: "roleSort" })).toEqual({ model: "vendor/default", reasoning: "low" });
   await asA.mutation(api.aiSettings.set, { task: "extract", model: "vendor/own", reasoning: "high" });
   await read();
-  expect(sentModels()).toEqual([["vendor/default", "low"], ["vendor/own", "high"]]);
-  expect(await asA.query(api.aiSettings.defaultChoice, {})).toEqual({ model: "vendor/default", reasoning: "low" });
+  // The read on its own model; the fresh look a finished read takes (a skills gather, insights) on the default.
+  expect(sentModels()).toEqual([["vendor/own", "high"], ["vendor/default", "low"], ["vendor/default", "low"]]);
   const choices = await asA.query(api.aiSettings.list, {});
-  expect(choices.find((c) => c.task === "extract")).toMatchObject({ own: true, choice: { model: "vendor/own", reasoning: "high" } });
+  expect(choices.find((c) => c.task === "extract")).toMatchObject({ own: true, decisions: false, choice: { model: "vendor/own", reasoning: "high" } });
   expect(choices.find((c) => c.task === "rework")).toMatchObject({ own: false, choice: { model: "vendor/default", reasoning: "low" } });
-  expect(choices.find((c) => c.task === "roleSortJev")).toMatchObject({ own: true, decision: true, choice: { model: "typesafe/jev-1.13" } });
-  expect(await t.query(internal.aiSettings.choiceFor, { workspaceId: wa, task: "roleSortJev" })).toEqual({ model: "typesafe/jev-1.13" });
+  expect(choices.find((c) => c.task === "roleSort")).toMatchObject({ own: false, decisions: true, choice: { model: "vendor/default", reasoning: "low" } });
+
+  // From before: sorting set to Jev, its model in a "roleSortJev" row. It's Sorting roles' own choice.
+  await t.run(async (ctx) => {
+    await ctx.db.insert("aiSettings", { workspaceId: wa, task: "roleSortJev", model: "typesafe/jev-1.13" });
+    await ctx.db.insert("discovery", { workspaceId: wa, resolved: [], roleSort: "jev" });
+  });
+  expect(await t.query(internal.aiSettings.choiceFor, { workspaceId: wa, task: "roleSort" })).toEqual({ model: "typesafe/jev-1.13" });
+  expect((await asA.query(api.aiSettings.list, {})).find((c) => c.task === "roleSort")).toMatchObject({ own: true, choice: { model: "typesafe/jev-1.13" } });
+  // Choosing a Sorting roles model retires the old way: the row goes and the setting is cleared.
+  await asA.mutation(api.aiSettings.set, { task: "roleSort", model: "typesafe/jev-1.14" });
+  expect(await t.query(internal.aiSettings.choiceFor, { workspaceId: wa, task: "roleSort" })).toEqual({ model: "typesafe/jev-1.14" });
+  const left = await t.run(async (ctx) => ({
+    rows: (await ctx.db.query("aiSettings").collect()).filter((r) => r.workspaceId === wa).map((r) => r.task),
+    roleSort: (await ctx.db.query("discovery").collect()).find((d) => d.workspaceId === wa)?.roleSort,
+  }));
+  expect(left).toEqual({ rows: ["extract", "roleSort"], roleSort: undefined });
+  // Back to the main model.
+  await asA.mutation(api.aiSettings.clearTask, { task: "roleSort" });
+  expect(await t.query(internal.aiSettings.choiceFor, { workspaceId: wa, task: "roleSort" })).toEqual({ model: "vendor/default", reasoning: "low" });
 });
 
 test("Getting started's Choose another model: an alias is listed at its target's price, and the pick saves as the default every task follows, completing the key step", async () => {
   const { asA, asB } = await setup();
   const alias = "~vendor/fast-latest";
-  vi.stubGlobal("fetch", async () =>
-    Response.json({
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    return Response.json({
       data: [
-        { id: "vendor/fast-2", name: "Vendor: Fast 2", context_length: 200_000, pricing: { prompt: "0.000003", completion: "0.000005" }, supported_parameters: ["reasoning", "response_format"] },
+        { id: "vendor/fast-2", name: "Vendor: Fast 2", context_length: 200_000, pricing: { prompt: "0.000003", completion: "0.000005" }, supported_parameters: ["reasoning", "response_format"], architecture: { output_modalities: ["text"] } },
         { id: alias, name: "Vendor: Fast Latest", pricing: { prompt: "-1", completion: "-1" }, alias_target: { slug: "vendor/fast-2" } },
+        { id: "typesafe/jev-1.14", name: "TypeSafe: Jev 1.14", context_length: 32_000, pricing: { prompt: "0.000000042", completion: "0" }, supported_parameters: [], architecture: { output_modalities: ["decisions"] } },
       ],
-    }),
-  );
-  expect((await asA.action(api.aiSettings.catalog, {})).find((m) => m.id === alias)).toEqual({ id: alias, name: "Vendor: Fast Latest", inPerM: 3, outPerM: 5, contextLength: 200_000, reasoning: true, json: true });
+    });
+  });
+  const catalog = await asA.action(api.aiSettings.catalog, {});
+  // Decision models are only listed when asked for.
+  expect(asked).toEqual(["https://openrouter.ai/api/v1/models?output_modalities=text,decisions"]);
+  expect(catalog.find((m) => m.id === alias)).toEqual({ id: alias, name: "Vendor: Fast Latest", inPerM: 3, outPerM: 5, contextLength: 200_000, reasoning: true, json: true, decisions: false });
+  expect(catalog.find((m) => m.id === "typesafe/jev-1.14")).toMatchObject({ decisions: true, json: false, outPerM: 0 });
   await asA.mutation(api.aiSettings.setDefault, { model: alias });
   expect(await asA.query(api.aiSettings.defaultChoice, {})).toEqual({ model: alias });
   expect((await asA.query(api.aiSettings.list, {})).find((c) => c.task === "rework")).toMatchObject({ own: false, choice: { model: alias } });
@@ -99,9 +123,9 @@ test("clearing a task's own model makes it follow the default again", async () =
   await asA.mutation(api.aiSettings.set, { task: "extract", model: "vendor/own" });
   await asA.mutation(api.aiSettings.clearTask, { task: "extract" });
   await read();
-  expect(sentModels()).toEqual([["vendor/default", undefined]]);
+  // The read, and the fresh look it takes, all on the default.
+  expect(sentModels()).toEqual([["vendor/default", undefined], ["vendor/default", undefined], ["vendor/default", undefined]]);
   expect((await asA.query(api.aiSettings.list, {})).find((c) => c.task === "extract")).toMatchObject({ own: false, choice: { model: "vendor/default" } });
-  await expect(asA.mutation(api.aiSettings.clearTask, { task: "roleSortJev" })).rejects.toThrow("needs its own model");
 });
 
 test("adopting a default takes each workspace's most used choice once, keeps every task's model, and leaves workspaces with a default alone", async () => {
@@ -110,7 +134,9 @@ test("adopting a default takes each workspace's most used choice once, keeps eve
     for (const task of ["extract", "rework", "insights"] as const) await ctx.db.insert("aiSettings", { workspaceId: wa, task, model: "vendor/most", reasoning: "high" });
     await ctx.db.insert("aiSettings", { workspaceId: wa, task: "letter", model: "vendor/most" });
     await ctx.db.insert("aiSettings", { workspaceId: wa, task: "resume", model: "vendor/writer", reasoning: "high" });
+    // A decision model is never the default, nor is the old "roleSortJev" row.
     for (const task of ["roleSort", "roleSortJev"] as const) await ctx.db.insert("aiSettings", { workspaceId: wa, task, model: "typesafe/jev-1.13" });
+    await ctx.db.insert("aiSettings", { workspaceId: wa, task: "companies", model: "typesafe/jev-1.13" });
     await ctx.db.insert("aiDefaults", { workspaceId: wb, model: "vendor/theirs" });
     for (const task of ["extract", "rework"] as const) await ctx.db.insert("aiSettings", { workspaceId: wb, task, model: "vendor/theirs" });
   });
@@ -119,8 +145,8 @@ test("adopting a default takes each workspace's most used choice once, keeps eve
   const after = { a: await asA.query(api.aiSettings.list, {}), b: await asB.query(api.aiSettings.list, {}) };
   expect(await asA.query(api.aiSettings.defaultChoice, {})).toEqual({ model: "vendor/most", reasoning: "high" });
   // Every task that had a model keeps it; chat tasks that had none now have the default.
-  expect(after.a.map((c) => c.choice)).toEqual(before.a.map((c) => c.choice ?? (c.decision ? null : { model: "vendor/most", reasoning: "high" })));
-  expect(after.a.filter((c) => c.own).map((c) => c.task).sort()).toEqual(["letter", "resume", "roleSort", "roleSortJev"]);
+  expect(after.a.map((c) => c.choice)).toEqual(before.a.map((c) => c.choice ?? { model: "vendor/most", reasoning: "high" }));
+  expect(after.a.filter((c) => c.own).map((c) => c.task).sort()).toEqual(["companies", "letter", "resume", "roleSort"]);
   expect(after.b).toEqual(before.b);
   expect(await t.mutation(internal.aiSettings.adoptDefault, {})).toEqual({ adopted: 0 });
   expect(await asA.query(api.aiSettings.list, {})).toEqual(after.a);
@@ -147,7 +173,7 @@ test("model choices belong to one workspace", async () => {
 
 test("recommended models are priced from the catalog on the workspace's own last 30 days of chat tokens", async () => {
   const { t, asA, wa, wb } = await setup();
-  await asA.mutation(api.aiSettings.set, { task: "roleSortJev", model: "typesafe/jev-1.13" });
+  await asA.mutation(api.aiSettings.set, { task: "roleSort", model: "typesafe/jev-1.13" });
   const now = Date.now();
   const day = 24 * 60 * 60 * 1000;
   await t.run(async (ctx) => {

@@ -34,6 +34,7 @@ function Body({ data, small }: { data: Search; small: boolean }) {
   const roles = data.roles.map((r) => ({ ...r, shown: r.strong + r.some + r.weak + r.none }));
   const ranked = roles.reduce((n, r) => n + r.shown, 0);
   const strong = roles.reduce((n, r) => n + r.strong, 0);
+  const conflicts = roles.reduce((n, r) => n + r.against, 0);
   const started = data.funnel.reduce((n, f) => n + f.started, 0);
   const open = data.funnel.reduce((n, f) => n + f.open, 0);
   const closed = CLOSED_REASONS.map((reason) => ({ reason, n: data.funnel.reduce((t, f) => t + f.closed[reason], 0) })).filter((c) => c.n > 0);
@@ -65,11 +66,12 @@ function Body({ data, small }: { data: Search; small: boolean }) {
   });
 
   const fitRows: BarRow[] = roles
-    .filter((r) => r.shown > 0)
+    .filter((r) => r.shown + r.against > 0)
     .sort((a, b) => b.shown - a.shown)
     .map((r) => ({
       key: String(r.directionId),
       label: r.direction,
+      sub: r.against ? `${num(r.against)} excluded` : undefined,
       value: r.shown,
       display: num(r.shown),
       parts: [
@@ -80,7 +82,7 @@ function Body({ data, small }: { data: Search; small: boolean }) {
       explain: {
         title: r.direction,
         detail: `${r.strong} strong, ${r.some} some, ${r.weak + r.none} weak or no fit, of ${count(r.shown, "role")}.`,
-        note: r.against + r.sortedOut > 0 ? `Not counted: ${r.against} against a limit, ${r.sortedOut} sorted out.` : undefined,
+        note: r.against + r.sortedOut > 0 ? `Not counted: ${r.against} against a firm limit, ${r.sortedOut} outside this direction.` : undefined,
       },
     }));
 
@@ -103,7 +105,7 @@ function Body({ data, small }: { data: Search; small: boolean }) {
             label="Roles ranked"
             value={num(ranked)}
             of={`${num(strong)} strong`}
-            explain={{ title: "Roles ranked", detail: `${count(ranked, "role")} ranked for your directions now; ${strong} a strong fit.`, note: "Listed roles, not counting those against a limit or sorted out." }}
+            explain={{ title: "Roles ranked", detail: `${num(ranked)} across your directions now; ${num(strong)} strong work fits.`, note: "Counted once per direction, excluding firm conflicts and roles outside that direction." }}
           />
         </Cell>
         <Cell>
@@ -138,8 +140,11 @@ function Body({ data, small }: { data: Search; small: boolean }) {
           })}
         />
       </Chart>
-      <Chart title="Roles by fit" meta={`each direction · ${num(ranked)} roles, ${num(strong)} strong`} legend={[{ label: "Strong fit", tone: "good" }, { label: "Some fit", tone: "caution" }, { label: "Weak or none", tone: "track" }]} empty={!fitRows.length && { title: "No roles ranked yet", line: "Roles show here once they're ranked for your directions." }}>
-        <BarList label="Roles by fit" rows={fitRows} labelWidth={labelWidth} valueWidth={40} share />
+      <Chart title="Roles by work fit" meta="by direction" legend={[{ label: "Strong fit", tone: "good" }, { label: "Some fit", tone: "caution" }, { label: "Weak or none", tone: "track" }]} empty={!fitRows.length && { title: "No roles ranked yet", line: "Roles show here once they're ranked for your directions." }}>
+        <BarList label="Roles by work fit" rows={fitRows} labelWidth={labelWidth} valueWidth={40} share />
+        <p className="text-body-sm leading-body-sm text-muted">
+          Counted once per direction, excluding {count(conflicts, "firm conflict")}. Even a strong fit can miss a preference or need details checked.
+        </p>
       </Chart>
       <Chart
         title={split ? "Pursuits by direction" : "Pursuits"}

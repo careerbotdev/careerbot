@@ -37,7 +37,7 @@ const nav = [
   { label: "Today", icon: "today", href: "/" },
   { label: "Review", icon: "review", href: "/review", count: 14 },
   { label: "Pursuits", icon: "pursuits", href: "/pursuits" },
-  { label: "More", icon: "more" },
+  { label: "Search", icon: "search" }, { label: "More", icon: "more" },
 ] as const;
 
 // The three sizes. Large: 240 with the logo, search, the areas, then activity, Settings and the account; Record opens

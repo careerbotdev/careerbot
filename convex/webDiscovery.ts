@@ -2,8 +2,9 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalMutation, internalQuery } from "./_generated/server";
-import { WEB_SEARCH_MODEL } from "./aiSettings";
-import { type Board, boardsIn, get, NOT_READ, viaReader } from "./boards";
+import { WEB_SEARCH_MODEL } from "./recommendedModels";
+import { type Board, boardsIn, boundedText, get, NOT_READ, viaReader } from "./boards";
+import { braveResults, type Hit } from "./boardFinder";
 import type { BoardProvider } from "./boardProviders";
 import { braveKeyFor } from "./braveKey";
 import { refuseCancelled, stopIfCancelled } from "./cancel";
@@ -17,6 +18,7 @@ import { replyOf, string } from "./replyJson";
 import { screenCompanies } from "./screening";
 import { origin } from "./schema";
 import { dayOf, tally } from "./tallies";
+import { pendingJobsOfKind } from "./jobQueries";
 
 // The web search for companies (findCompanies.ts chooses when it runs), for each direction whose search criteria are
 // approved. Two kinds, each up to WEB_CAP companies a direction: relevant ones (the kind of company the direction
@@ -28,7 +30,6 @@ import { dayOf, tally } from "./tallies";
 // screen as every search (screening.ts). Then the companies are looked up as always (enrich.ts).
 
 export const WEB_CAP = 15;
-const BRAVE_TIMEOUT_MS = 8000;
 
 type Source = "aiSearch" | "jobBoards";
 type Candidate = { name: string; domain: string; source: Source; evidence?: string };
@@ -98,13 +99,13 @@ export const saveCompanies = internalMutation({
   },
 });
 
-// Starts looking up companies (enrich.ts) unless a pass is already queued or running: a running pass picks up new rows
+// Starts looking up companies (enrich.ts) unless a pass is already pending: an existing pass picks up new rows
 // itself, so the Apollo search's pass serves the web search's companies too.
 export const lookUp = internalMutation({
   args: { workspaceId: v.id("workspaces"), origin: v.optional(origin) },
   handler: async (ctx, args) => {
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId)).order("desc").take(100);
-    if (jobs.some((j) => j.kind === "enrich" && (j.status === "queued" || j.status === "running"))) return;
+    const active = await pendingJobsOfKind(ctx, args.workspaceId, "enrich").first();
+    if (active) return;
     const jobId = await ctx.db.insert("jobs", { workspaceId: args.workspaceId, kind: "enrich", args: {}, status: "queued", ...(args.origin ? { origin: args.origin } : {}) });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
   },
@@ -190,8 +191,7 @@ export function trustedName(raw: string | null | undefined): string | null {
 // application-name) or the part of its page title that names it, kept only when it matches the website's name
 // ("NVIDIA" for nvidia.com, "Toast" for toasttab.com). A site that turns away server requests is read through a reader.
 export async function siteName(domain: string): Promise<string | null> {
-  const page = await get(`https://${domain}`);
-  const html = page ? await page.text().catch(() => "") : "";
+  const html = await boundedText(await get(`https://${domain}`));
   return nameInPage(domain, html, html ? undefined : (await viaReader(`https://${domain}`)).match(/^Title:\s*(.+)$/m)?.[1]);
 }
 
@@ -222,22 +222,15 @@ const BOARD_SITES: Partial<Record<BoardProvider, { site: string[]; root: string 
 };
 const SITES = `(${Object.values(BOARD_SITES).flatMap((b) => b!.site.map((s) => `site:${s}`)).join(" OR ")})`;
 
-type Hit = { url: string; title: string; description: string };
 // One Brave search: its results, or why Brave refused (its limit, the key, or no answer).
 export async function brave(key: string, q: string, count = 20): Promise<{ hits: Hit[] } | { refused: string }> {
-  let res: Response;
-  try {
-    res = await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${count}`, { headers: { accept: "application/json", "X-Subscription-Token": key }, signal: AbortSignal.timeout(BRAVE_TIMEOUT_MS) });
-  } catch {
-    return { refused: "Brave Search didn’t answer" };
-  }
-  if (res.status === 429 || res.status === 402) return { refused: "your Brave Search key reached its limit" };
-  if (res.status === 401 || res.status === 403) return { refused: "Brave Search didn’t accept your key" };
-  if (!res.ok) return { refused: `Brave Search returned ${res.status}` };
-  const body = (await res.json().catch(() => null)) as { web?: { results?: { url?: unknown; title?: unknown; description?: unknown }[] } } | null;
-  return {
-    hits: (body?.web?.results ?? []).flatMap((r) => (typeof r.url === "string" ? [{ url: r.url, title: typeof r.title === "string" ? r.title : "", description: typeof r.description === "string" ? r.description : "" }] : [])),
-  };
+  const result = await braveResults(key, q, count);
+  if ("hits" in result) return result;
+  const { status } = result;
+  if (status === null) return { refused: "Brave Search didn’t answer" };
+  if (status === 429 || status === 402) return { refused: "your Brave Search key reached its limit" };
+  if (status === 401 || status === 403) return { refused: "Brave Search didn’t accept your key" };
+  return { refused: `Brave Search returned ${status}` };
 }
 
 // The company's name from a board result's title, where the title names it (each board titles its pages its own way);
@@ -254,8 +247,7 @@ export async function siteOf(b: Board, posting: string, name: string): Promise<s
   const words = normName(name).split(" ").filter((w) => w.length > 2);
   const slug = b.slug.toLowerCase().replace(/[^a-z0-9]/g, "");
   for (const url of [`${BOARD_SITES[b.provider]!.root}${b.slug}`, posting]) {
-    const page = await get(url);
-    const html = page ? await page.text().catch(() => "") : "";
+    const html = await boundedText(await get(url));
     for (const m of html.matchAll(/https?:\/\/[a-z0-9.-]+\.[a-z]{2,}/gi)) {
       const domain = toDomain(m[0]);
       if (!domain || NOT_A_SITE.test(domain)) continue;

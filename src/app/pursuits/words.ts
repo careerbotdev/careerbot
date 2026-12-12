@@ -2,6 +2,7 @@ import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../../convex/_generated/api";
 import { payText, valuesOf, whereText } from "../../../convex/roleDetails";
 import { dayOf, type Reminder, STATUS_LABELS, takesOutreach } from "../../../convex/pursuitSteps";
+import { factsOn } from "../../../convex/factsSwitch";
 import { day } from "./dates";
 
 // How Pursuits says things: a pursuit row's second word, a role's when (a timeline entry: pursuitSteps.timelineWords).
@@ -62,3 +63,15 @@ export const NOT_FOR_ME_ALL_NOTE = { detail: "Sets these roles aside. Asks why f
 export const OPEN_POSTING = { detail: "Opens the posting in a new tab.", note: "Free" } as const;
 export const RESUME_BESIDE = { detail: "Shows the tailored resume in a pane beside this one.", note: "Free" } as const;
 export const ASK_BESIDE = { detail: "Opens a pane to ask anything about the role, or paste an application question.", note: "Free to open" } as const;
+
+// An internal move: the pursuit's ⋯ entries for whether they work at its company now, the same words wherever they are.
+export const WORK_HERE = { detail: "Makes this an internal move: a pursuit at the company you work at now, with What you know on its Overview.", note: "Free · Undo with U" } as const;
+export const DONT_WORK_HERE = { detail: "Treats this pursuit as one at a company you don’t work at. What you approved stays with it.", note: "Free · Undo with U" } as const;
+export const FROM_RECORD = { detail: "Drops your own answer: it’s an internal move when your record says you work at this company now.", note: "Free · Undo with U" } as const;
+
+// What you know, sorted into three kinds: each group's heading and where it's used, in the order shown.
+export const KNOWN_GROUPS = [
+  { kind: "record", title: "For your record", use: factsOn() ? "Proposed facts · go to Review · then resumes and fit can use them" : "Kept as a note with your stories · resumes and fit read it" },
+  { kind: "pursuit", title: "For this pursuit only", use: "Used by Ask about this role · never a resume" },
+  { kind: "advocate", title: "People who back you", use: "Kept on this pursuit · used by Ask about this role" },
+] as const;

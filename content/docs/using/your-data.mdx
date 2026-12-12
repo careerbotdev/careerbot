@@ -11,6 +11,8 @@ sources:
   - convex/workspaceCopy.ts
   - convex/accountDelete.ts
   - convex/accountReset.ts
+  - convex/stripe.ts
+  - convex/billingCancels.ts
 ---
 
 Your workspace is yours to take with you. **Settings**, **Your data** makes one ZIP of everything in it, to keep, to
@@ -26,13 +28,13 @@ costs nothing.
 What's in it:
 
 - Your stories and every saved version of them.
-- Your record: roles, facts, projects, skills, tools and certifications, insights, and the questions and conflicts
+- Your record: roles, projects, skills, tools and certifications, insights, and the questions and conflicts
   you answered, approved or not, with their history.
 - Your goals: directions, limits and their criteria.
-- Companies and their roles, with your ratings, notes and how each fits.
-- Pursuits, with their timeline, people, outreach messages, cover letters, follow-ups, answers and the conversation
-  about each role.
-- Resumes, every version, and the line updates waiting on them.
+- Companies, with your ratings, notes and how each fits, and the roles that are yours to keep: ones you rated, pursued, tailored a resume to or noted, each with its description. Other roles CareerBot read from companies' job boards are left out, since there can be tens of thousands; after an import, the boards of your Targets and Maybes are read again on the next daily pass (or right away with **Check again**), and their roles ranked again from your AI budget.
+- Pursuits, with their full timeline, people, outreach messages, cover letters, follow-ups, answers, copies kept as sent and the conversation about each role.
+- Resumes, every version, the wording history of each and the line updates waiting on them.
+- Model comparisons, including each saved reply, and role scoring comparisons.
 - Notes.
 - Settings: models, budgets, reminders, company search, resume layout and your contact details.
 - Spending and reports: every paid call and the totals Reports reads, so your history adds up the same.
@@ -52,7 +54,7 @@ What isn't, and why:
 |---|---|
 | `careerbot-export.json` | Everything, in the format CareerBot imports. |
 | `README.md` | What's in the ZIP. |
-| `Record.md` | Your approved record: experience with its facts, projects, skills, tools, certifications and insights. |
+| `Record.md` | Your approved record: experience, projects, skills, tools, certifications and insights. |
 | `Goals.md` | Your goals story, approved directions and limits. |
 | `Companies.md` | Your companies, by rating, with your reasons. |
 | `Stories/` | Each story as you last wrote it, one Markdown file each. |
@@ -126,7 +128,8 @@ anything in twice.
 and keeps you signed in. Export first, and download the ZIP, if you want a copy: nothing can bring it back, and past
 exports are cleared too.
 
-1. Choose **Reset my account**. The dialog lists what it clears, with how many of each, and what it keeps, and asks you
+1. Choose **Reset my account**. While an export is being made it waits: download the export first, since a reset clears past exports.
+   The dialog lists what it clears, with how many of each, and what it keeps, and asks you
    to type your account's name, as deleting does. **Export first** there closes it and starts an export.
 2. **Reset my account** in that dialog starts it. It runs in the background; **Your data** and the activity list show
    **Resetting your account** with how many items have gone, and you can leave the page.
@@ -154,14 +157,25 @@ Export first if you want a copy: nothing can bring it back.
    run yourself, your username), so it's never done by a slip.
 2. **Delete my account** in that dialog starts it. It runs in the background; **Your data** and the activity list show
    **Deleting your account** with how many items have gone, and you can leave the page.
-3. First Google Drive and GitHub are disconnected: Google revokes CareerBot's access to your Drive (the Docs it made stay
-   in your Drive, yours to keep or delete), and CareerBot's GitHub App is uninstalled from your account, unless another
-   workspace on the same copy uses that installation.
+3. First, on careerbot.dev, a paid plan's subscription is cancelled with Stripe at once, so you're not charged again
+   (there's no refund for the rest of the period). If Stripe can't be reached, CareerBot keeps trying until Stripe
+   confirms, and the rest of the deletion doesn't wait for it. Then Google Drive and GitHub are disconnected: Google revokes
+   CareerBot's access to your Drive (the Docs it made stay in your Drive, yours to keep or delete), and CareerBot's
+   GitHub App is uninstalled from your account, unless another workspace on the same copy uses that installation.
 4. Then everything in the workspace is deleted, a part at a time: stories and their versions, your record and goals,
    companies and roles, pursuits with their people, messages, letters, follow-ups and answers, resumes, notes,
    settings, spending history, work in progress, keys, exports and imports, and the files stored with them.
 5. Last, your sign-in, every session, the workspace, a waitlist entry with your email, and the account itself. Every
    device you're signed in on signs out, saying your account is deleted.
+
+What stays on careerbot.dev: the log of emails sent to you, operators' log entries naming your email, and, if you ever
+had a free trial (careerbot.dev's plans have none), a scrambled one-way copy of your sign-in email and account id, never
+the email or id itself, so the same email or Google or GitHub account gets one trial, even after deleting. If
+you paid for a plan, its Stripe subscription and customer references are kept, apart from your account, until Stripe
+confirms it's cancelled, then for 30 days.
+To avoid counting a top-up twice, CareerBot keeps a one-way code for its Stripe checkout. If a payment arrives
+too late to apply, operators get the checkout reference so they can check the payment in Stripe.
+See [Privacy](/docs/how-it-works/privacy).
 
 If it stops partway (the server restarted, say), **Continue** on **Your data** picks it up where it stopped. Running it
 again never deletes anyone else's data: only rows that belong to your workspace are touched.

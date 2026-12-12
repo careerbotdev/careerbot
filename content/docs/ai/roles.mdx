@@ -36,12 +36,14 @@ under **Other roles**.
 Sorting waits until every new role's description is in. It reads each description without the text a company repeats
 across its postings (the same benefits and company blurb on every role), so the role's own work stands out.
 
-You choose how roles are sorted in <Screen id="settings" />, AI, under **Advanced**: with a chat model (the main one,
-or one you give the Sorting roles task), or with Jev, a decision model made for this, which answers for each direction
-whether the role's main work is that direction's work. See [Models and AI tasks](/docs/ai/models).
+The **Sorting roles** task's model sorts them, chosen in <Screen id="settings" />, AI, under **Advanced**: the main
+model, or a model of its own. A chat model names the directions each role could be. A decision model (Jev, Liquid's d1
+and others) answers for each direction whether the role's main work is that direction's work, with a probability. See
+[Models and AI tasks](/docs/ai/models).
 
 <AiStep id="rankRoles" /> then reads each role against the directions it was sorted to, from the whole description,
-with what its board states and your approved directions, limits, roles, facts and projects. For each direction it gives
+with what its board states, your approved directions and limits, your stories and goals in your own words, and your
+approved roles and years of work. For each direction it gives
 a level, a score and one plain sentence of reason. When a posting is too thin to judge, the reason starts with "Read
 this one yourself:" and says what's missing.
 
@@ -52,23 +54,22 @@ this one yourself:" and says what's missing.
 | strong | The work this direction is about, not beneath your level | 75 to 100 |
 | some | Plausible and worth a look | 50 to 74 |
 | weak | Only partly this direction's work | 25 to 49 |
-| none | Different work, or against a firm limit | 0 to 24 |
+| none | Different work | 0 to 24 |
 
 ## What the score means
 
-The score, from 0 to 100, says how worth your time a role is. A role is listed under its best direction, best score
-first.
+The score, from 0 to 100, says how closely the work matches your background and direction. It isn't a recommendation to apply. A role can be an 85 for the work and still require a move you won't make.
 
 With **Count how big a stretch a role is** on (it is unless you turn it off, in the menu in Pursuits), the level still
 says only how well the work fits. The score starts inside its level's band, then drops for each gap between the role
 and you: more years asked than you've worked (counted from your approved roles' dates, career breaks left out),
-seniority well above yours, core requirements your record lacks, and preferences it misses. A big stretch can take a
+seniority well above yours and core requirements your record lacks. A big stretch can take a
 score below its band. Each role lists its stretch in short plain words. A stretch lowers a score; it never hides a
 role.
 
 With it off, the score only places the role inside its level's band, and gaps in your background never lower it.
 
-A firm limit makes a role none. Roles that state something against a firm eligibility limit, like a security clearance
+CareerBot checks limits separately without another AI call. A missed preference puts a role later in the list. Roles that state something against a firm eligibility limit, like a security clearance
 above the one you hold or no visa sponsorship when you need it, are set apart under **Against your limits**. So are roles
 outside a firm location limit: on-site or hybrid somewhere you won't work, or remote when you don't work remotely, with
 the reason ("On-site in San Francisco; you work hybrid from Denver or remote"). A role that doesn't say how or where
@@ -81,7 +82,7 @@ Ranking also writes, for each role:
 - Its details as the description states them: pay, setup, locations, seniority, years asked, employment type, travel,
   clearance and visa. Never guessed. What the job board states in its own fields wins over what ranking read.
 - A brief: the job in two or three neutral sentences from the posting, and why it fits you and what's thin, from your
-  approved record only.
+  stories and approved record only.
 
 These are what the role filters in Pursuits work on.
 

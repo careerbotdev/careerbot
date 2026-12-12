@@ -59,6 +59,22 @@ export const finish = mutation({
   },
 });
 
+// Abandoned redirects, including operator setup links. Never touch completed integrations or held tokens here.
+const LINK_BATCH = 100;
+export const expireLinks = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    let more = false;
+    for (const table of ["driveLinks", "githubLinks"] as const) {
+      const expired = await ctx.db.query(table).withIndex("by_expires", (q) => q.lte("expiresAt", now)).take(LINK_BATCH);
+      for (const row of expired) await ctx.db.delete(row._id);
+      if (expired.length === LINK_BATCH) more = true;
+    }
+    if (more) await ctx.scheduler.runAfter(0, internal.connections.expireLinks, {});
+  },
+});
+
 export const expire = internalMutation({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {

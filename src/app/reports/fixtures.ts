@@ -6,7 +6,7 @@ import type { ActivityReport, OutcomesReport, Overview, Period, RecordReport, Se
 
 // Fixture data for the Reports stories, in step with the Reports boards: a workspace begun Jun 2, today Sep 29 (UTC).
 // This month: $9.14 of a $25 AI budget ($5.02 automatic, $4.12 asked for), 64 of 200 Apollo credits, 6 pursuits
-// started, 6 contacted or applied (3 contacted, 3 applied), 3 replies, 23 new strong roles, 38 facts approved, 87
+// started, 6 contacted or applied (3 contacted, 3 applied), 3 replies, 23 new strong roles, 1 story written, 87
 // pieces of work done and 3 failed. Two AI calls are still waiting for their price and one Apollo call couldn't be
 // priced. `empty` answers a workspace with nothing yet; `loading` never answers.
 
@@ -37,7 +37,7 @@ const spread = (totalN: number, n: number) => {
 const none = { aiCalls: 0, aiKnownUsd: 0, apolloCalls: 0, apolloCreditsAtMost: 0 };
 const NOT_SETTLED = { aiCalls: 2, aiKnownUsd: 0.04, apolloCalls: 0, apolloCreditsAtMost: 0 };
 const UNRESOLVED = { aiCalls: 0, aiKnownUsd: 0, apolloCalls: 1, apolloCreditsAtMost: 1 };
-const BUDGET = { aiMonthlyUsd: 25, aiOwnUsd: 25, aiSpentUsd: 9.14, apolloMonthlyCredits: 200, apolloSpentCredits: 64, apolloMode: "on" as const, plan: null };
+const BUDGET = { aiMonthlyUsd: 25, aiOwnUsd: 25, aiSpentUsd: 9.14, aiHeldUsd: 0.5, aiAvailableUsd: 15.36, apolloMonthlyCredits: 200, apolloSpentCredits: 64, apolloHeldCredits: 1, apolloMode: "on" as const, plan: null };
 
 // By month: AI dollars, Apollo credits, calls.
 const BY_MONTH: [number, number, number][] = [
@@ -52,9 +52,9 @@ const monthsIn = (p: Period) =>
 const scale = (p: Period) => monthsIn(p).reduce((t, m) => t + m.aiUsd, 0) / 9.14;
 
 const PROGRESS: Record<Period, Omit<Overview["inPeriod"], "notSettled" | "unresolved">> = {
-  month: { aiUsd: 9.14, apolloCredits: 64, pursuitsStarted: 6, contacted: 3, applied: 3, contactedOrApplied: 6, replies: 3, strongRoles: 23, factsApproved: 38, companiesFound: 34 },
-  quarter: { aiUsd: 22.43, apolloCredits: 395, pursuitsStarted: 9, contacted: 5, applied: 5, contactedOrApplied: 8, replies: 4, strongRoles: 38, factsApproved: 128, companiesFound: 98 },
-  all: { aiUsd: 26.23, apolloCredits: 443, pursuitsStarted: 9, contacted: 5, applied: 5, contactedOrApplied: 8, replies: 4, strongRoles: 42, factsApproved: 212, companiesFound: 146 },
+  month: { aiUsd: 9.14, apolloCredits: 64, pursuitsStarted: 6, stories: 1, contacted: 3, applied: 3, contactedOrApplied: 6, replies: 3, strongRoles: 23, factsApproved: 0, companiesFound: 34 },
+  quarter: { aiUsd: 22.43, apolloCredits: 395, pursuitsStarted: 9, stories: 6, contacted: 5, applied: 5, contactedOrApplied: 8, replies: 4, strongRoles: 38, factsApproved: 0, companiesFound: 98 },
+  all: { aiUsd: 26.23, apolloCredits: 443, pursuitsStarted: 9, stories: 6, contacted: 5, applied: 5, contactedOrApplied: 8, replies: 4, strongRoles: 42, factsApproved: 0, companiesFound: 146 },
 };
 
 function overview(p: Period): Overview {
@@ -64,6 +64,7 @@ function overview(p: Period): Overview {
     to: NOW,
     began: BEGAN,
     budget: BUDGET,
+    facts: false,
     inPeriod: { ...PROGRESS[p], notSettled: NOT_SETTLED, unresolved: UNRESOLVED },
     sinceBegan: PROGRESS.all,
   };
@@ -132,7 +133,7 @@ const DIRECTIONS: [string, number, number, number, number, number, number][] = [
   ["Procurement", 3, 11, 22, 3, 2, 1],
   ["Startup Operations", 5, 8, 12, 1, 0, 0],
   ["Operations Analytics", 1, 4, 8, 1, 1, 3],
-  ["Independent Consulting", 0, 2, 5, 1, 0, 1],
+  ["Independent Consulting", 0, 0, 0, 0, 1, 0],
 ];
 
 function search(p: Period): Search {
@@ -243,7 +244,7 @@ function outcomes(p: Period): OutcomesReport {
 
 function record(p: Period): RecordReport {
   const weeks = weeksFrom(START[p]);
-  const facts = spread(PROGRESS[p].factsApproved, weeks.length);
+  const facts = weeks.map(() => 0);
   const insights = spread(p === "month" ? 9 : p === "quarter" ? 21 : 26, weeks.length);
   const kept = spread(p === "month" ? 14 : 22, weeks.length);
   const stories = spread(p === "month" ? 1 : 6, weeks.length);
@@ -251,8 +252,9 @@ function record(p: Period): RecordReport {
     period: p,
     from: START[p],
     to: NOW,
+    facts: false,
     weeks: weeks.map((week, i) => ({ week, stories: stories[i], factsApproved: facts[i], insightsApproved: insights[i], resumeKept: kept[i], resumeUpdated: Math.floor(kept[i] / 3), tailored: i % 2 })),
-    totals: { stories: 6, factsApproved: 212, insightsApproved: 26, resumeKept: 22, resumeUpdated: 7, tailored: 4 },
+    totals: { stories: 6, factsApproved: 0, insightsApproved: 26, resumeKept: 22, resumeUpdated: 7, tailored: 4 },
   };
 }
 

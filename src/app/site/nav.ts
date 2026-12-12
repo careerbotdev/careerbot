@@ -1,12 +1,12 @@
-// Moving around the public pages. Every link between them (Home, How it works, Open source, Questions, Privacy,
-// Changelog) is a plain link that loads the whole page, never the app's own navigation: the website's analytics
+// Moving around the public pages. Every link between them (Home, How it works, Open source, Pricing, Questions, Privacy,
+// Status, Changelog) is a plain link that loads the whole page, never the app's own navigation: the website's analytics
 // (Analytics.tsx) count document loads only.
 import { WEBSITE } from "../mode";
 
 // The public pages besides Home: each shows as it is to everyone, signed in or not, outside the app's frame (Shell),
 // and is listed in the sitemap with Home (meta.ts). Home is public only when signed out; signed in, / is Today. A
 // self-hosted copy and the demo have none of the website's pages (mode.ts), only the changelog.
-export const PUBLIC_PAGES = WEBSITE ? ["/how-it-works", "/open-source", "/questions", "/privacy", "/changelog"] : ["/changelog"];
+export const PUBLIC_PAGES = WEBSITE ? ["/how-it-works", "/open-source", "/pricing", "/questions", "/privacy", "/terms", "/status", "/changelog"] : ["/changelog"];
 
 // Shown as it is to everyone, signed in or not, outside the app's frame (Shell): the public pages, and the docs (/docs
 // and every page under it), which careerbot.dev, the demo and every self-hosted copy carry, each its own version of

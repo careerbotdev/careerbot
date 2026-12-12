@@ -31,6 +31,14 @@ import type { useRoleActions } from "./actions";
 import { placementMenu, placementOf, RoleOnResumes } from "./OnResumes";
 import { RoleForm, type RoleChange } from "./RoleForm";
 import { type Context, EXPLAIN, type Fact, monthLabel, monthSpan, plural, type Question, readMonth, type Role, type Row, roleName, roleTitle, titleNote, yearSpan } from "./words";
+import { factsOn } from "../../../../convex/factsSwitch";
+
+// While facts are off (convex/factsSwitch) the role shows no facts: its first tab keeps its disagreements and where it
+// sits on resumes, and context is said to be read with the stories.
+const FACTS = factsOn();
+const CONTEXT_WORDS = FACTS
+  ? { none: "Nothing kept about this role yet. Context sharpens its facts when they’re rewritten.", placeholder: "Something true about this role that its facts don’t say", use: "rewrites of its facts use it" }
+  : { none: "Nothing kept about this role yet. Context is read with your stories wherever your record is used.", placeholder: "Something true about this role that its stories don’t say", use: "it’s read with your stories wherever your record is used" };
 
 // A role open beside the list: its title, employer, dates and place; Approve, Edit and Reject while it's new, or its
 // rejection and Restore once rejected. Then Facts (a disagreement about its details first, then its facts), Context,
@@ -156,10 +164,10 @@ export function RoleItem({
   );
 
   const wide = size === "large" && !third.open;
-  const facts = rows.filter((r): r is Fact => r.kind === "fact" && r.roleKey === roleKey && !r.projectKey && r.status !== "rejected");
+  const facts = FACTS ? rows.filter((r): r is Fact => r.kind === "fact" && r.roleKey === roleKey && !r.projectKey && r.status !== "rejected") : [];
   const context = rows.filter((r): r is Context => r.kind === "context" && r.roleKey === roleKey && !r.projectKey);
   const stories = storiesOf(role, facts);
-  const toggle = !small && !rejected ? (
+  const toggle = !small && !rejected && FACTS ? (
     <Button
       variant="ghost"
       iconOnly
@@ -222,7 +230,7 @@ export function RoleItem({
           value={tab}
           onValueChange={(v) => setTab(v as Tab)}
           tabs={[
-            { value: "facts", label: "Facts", count: facts.length },
+            FACTS ? { value: "facts", label: "Facts", count: facts.length } : { value: "facts", label: "Overview" },
             { value: "context", label: "Context", count: context.length },
             { value: "sources", label: "Sources", count: stories.length },
             { value: "history", label: "History" },
@@ -233,7 +241,7 @@ export function RoleItem({
               <TabPanel value="facts" className="flex flex-col gap-6">
                 <Disagreements role={role} questions={questions} />
                 {entry && !role.data.break && <RoleOnResumes a={a} roleKey={roleKey} rows={rows} />}
-                <Facts owner={{ roleKey }} open={fact} onOpen={onOpenFact} />
+                {FACTS && <Facts owner={{ roleKey }} open={fact} onOpen={onOpenFact} />}
               </TabPanel>
               <TabPanel value="context">
                 <ContextList role={role} context={context} facts={facts} adding={addingContext} setAdding={setAddingContext} onOpenFact={onOpenFact} />
@@ -533,12 +541,12 @@ function ContextList({ role, context, facts, adding, setAdding, onOpenFact }: { 
           })}
         </ul>
       )}
-      {context.length === 0 && !adding && <Text size="sm" muted>Nothing kept about this role yet. Context sharpens its facts when they’re rewritten.</Text>}
+      {context.length === 0 && !adding && <Text size="sm" muted>{CONTEXT_WORDS.none}</Text>}
       {adding ? (
         <div className="flex flex-col gap-2">
-          <Textarea autoFocus rows={3} aria-label="Context" placeholder="Something true about this role that its facts don’t say" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
+          <Textarea autoFocus rows={3} aria-label="Context" placeholder={CONTEXT_WORDS.placeholder} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
           <div className="flex items-center gap-2">
-            <Button keys="⌘↵" detail="Keeps this with the role; rewrites of its facts use it." note="Free" onClick={save}>
+            <Button keys="⌘↵" detail={`Keeps this with the role; ${CONTEXT_WORDS.use}.`} note="Free" onClick={save}>
               Save
             </Button>
             <Button variant="ghost" keys="Esc" onClick={() => setAdding(false)}>
@@ -555,7 +563,7 @@ function ContextList({ role, context, facts, adding, setAdding, onOpenFact }: { 
           ) : (
             <span />
           )}
-          <Button variant="ghost" icon="add" keys="X" detail="Adds something true about this role in your words; rewrites of its facts use it." note="Free" onClick={() => setAdding(true)}>
+          <Button variant="ghost" icon="add" keys="X" detail={`Adds something true about this role in your words; ${CONTEXT_WORDS.use}.`} note="Free" onClick={() => setAdding(true)}>
             Add context
           </Button>
         </div>

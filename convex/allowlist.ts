@@ -19,11 +19,11 @@ export function allowedEmails(): Set<string> {
 }
 
 // What the sign-in screen is told when an account is refused: why, and the account used, so it can say which one.
-// reason: on careerbot.dev (invites.admit), not invited, an invite that expired, was withdrawn or was used by another
+// reason: on careerbot.dev (invites.admit), not invited (or "waitlist" when that is how people get in), an invite that expired, was withdrawn or was used by another
 // account, or a suspended account; on a self-hosted copy, notInvited.
 export type NotAllowed = {
   kind: "notAllowed";
-  reason: "notInvited" | "expired" | "revoked" | "used" | "suspended";
+  reason: "notInvited" | "waitlist" | "expired" | "revoked" | "used" | "suspended";
   message: string;
   email: string | null;
   provider: string | null;

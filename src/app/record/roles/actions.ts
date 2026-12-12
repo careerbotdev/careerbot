@@ -12,6 +12,7 @@ import { useConfirm } from "../../shell/ShellContext";
 import { ADD_BREAK } from "../breaks/words";
 import { openAddFact } from "../facts/Facts";
 import { EXPLAIN, plural, type Project, type Role, type Row, roleName, roleTitle } from "./words";
+import { factsOn } from "../../../../convex/factsSwitch";
 
 // What can be done to a role, shared by the item's ⋯, a row's right-click menu and ⌘K. Reversible changes happen at
 // once with Undo; only deleting asks first.
@@ -19,8 +20,10 @@ import { EXPLAIN, plural, type Project, type Role, type Row, roleName, roleTitle
 const failed = (e: unknown, fallback: string) => toast({ message: e instanceof ConvexError ? String(e.data) : fallback, icon: "failed" });
 const busy = (s?: string | null) => s === "queued" || s === "running";
 // What the checks that appear in both menus look for.
-const FIND_DUPLICATES = "Looks for facts that say the same thing twice, for you to merge or keep both.";
+const FIND_DUPLICATES = "Looks for facts that say the same thing twice, for you to merge or keep both, and facts that tell one story, for you to combine into one.";
 const FIND_SAME_WORK = "Looks for project facts that describe the same work as a role’s, for you to connect or keep separate.";
+// Duplicates, same work and adding a fact work on facts: only while they're on (convex/factsSwitch).
+const FACTS = factsOn();
 
 export function useRoleActions(rows: Row[]) {
   const router = useRouter();
@@ -104,7 +107,8 @@ export function useRoleActions(rows: Row[]) {
       (e: unknown) => failed(e, "Couldn’t start."),
     );
   const findSameWork = (roleKey?: string) => {
-    const these = linked(roleKey);
+    const these = linked(roleKey).filter((p) => sameWorkLast?.[p.projectKey ?? ""]?.status !== "paused");
+    if (!these.length) return toast({ message: "Looking for the same work is paused. See Activity.", icon: "activity" });
     void Promise.all(these.map((p) => startSameWork({ id: p.id }))).then(
       () => toast({ message: `Looking for same work in ${plural(these.length, "project")}`, icon: "running" }),
       (e: unknown) => failed(e, "Couldn’t start."),
@@ -147,15 +151,19 @@ export function useRoleActions(rows: Row[]) {
     { label: "Add a role", icon: "add", onSelect: addRole, ...EXPLAIN.add },
     { label: "Add a break", icon: "breaks", onSelect: () => router.push("/record/breaks?add=1"), ...ADD_BREAK },
     "separator",
-    {
-      label: "Find duplicates",
-      icon: "approveAll",
-      hint: cost.duplicates,
-      detail: FIND_DUPLICATES,
-      note: spend(cost.duplicates),
-      onSelect: findDuplicates,
-      ...(running.duplicates ? { disabled: true, reason: "Looking now" } : {}),
-    },
+    ...(FACTS
+      ? [
+          {
+            label: "Find duplicates",
+            icon: "approveAll" as const,
+            hint: cost.duplicates,
+            detail: FIND_DUPLICATES,
+            note: spend(cost.duplicates),
+            onSelect: findDuplicates,
+            ...(running.duplicates ? { disabled: true, reason: "Looking now" } : {}),
+          },
+        ]
+      : []),
     {
       label: "Check for disagreements",
       icon: "help",
@@ -165,15 +173,19 @@ export function useRoleActions(rows: Row[]) {
       onSelect: checkDisagreements,
       ...(running.disagreements ? { disabled: true, reason: "Checking now" } : {}),
     },
-    {
-      label: "Find same work",
-      icon: "projects",
-      hint: cost.sameWork(linked().length),
-      detail: FIND_SAME_WORK,
-      note: spend(cost.sameWork(linked().length)),
-      onSelect: () => findSameWork(),
-      ...(running.sameWork ? { disabled: true, reason: "Looking now" } : !linked().length ? { disabled: true, reason: "No linked projects" } : {}),
-    },
+    ...(FACTS
+      ? [
+          {
+            label: "Find same work",
+            icon: "projects" as const,
+            hint: cost.sameWork(linked().length),
+            detail: FIND_SAME_WORK,
+            note: spend(cost.sameWork(linked().length)),
+            onSelect: () => findSameWork(),
+            ...(running.sameWork ? { disabled: true, reason: "Looking now" } : !linked().length ? { disabled: true, reason: "No linked projects" } : {}),
+          },
+        ]
+      : []),
   ];
 
   // A role's ⋯ (and right-click): `item` adds what only the open item can do (edit in place, add context, how it shows
@@ -188,8 +200,8 @@ export function useRoleActions(rows: Row[]) {
       ...(opts.item && inRecord
         ? [
             { label: "Edit details", icon: "edit" as const, onSelect: opts.item.edit, ...EXPLAIN.edit },
-            { label: "Add a fact", icon: "add" as const, keys: "F", onSelect: openAddFact, detail: "Adds a fact to this role in your words, approved as you write it.", note: "Free" },
-            { label: "Add context", icon: "add" as const, keys: "X", onSelect: opts.item.addContext, detail: "Adds your own context to this role, to sharpen its facts.", note: "Free" },
+            ...(FACTS ? [{ label: "Add a fact", icon: "add" as const, keys: "F", onSelect: openAddFact, detail: "Adds a fact to this role in your words, approved as you write it.", note: "Free" }] : []),
+            { label: "Add context", icon: "add" as const, keys: "X", onSelect: opts.item.addContext, detail: FACTS ? "Adds your own context to this role, to sharpen its facts." : "Adds your own context to this role, read with your stories.", note: "Free" },
           ]
         : []),
       ...(inRecord
@@ -200,15 +212,19 @@ export function useRoleActions(rows: Row[]) {
         : []),
       ...(inRecord
         ? [
-            {
-              label: "Find duplicates",
-              icon: "approveAll" as const,
-              hint: cost.duplicates,
-              detail: FIND_DUPLICATES,
-              note: spend(cost.duplicates),
-              onSelect: findDuplicates,
-              ...(running.duplicates ? { disabled: true, reason: "Looking now" } : {}),
-            },
+            ...(FACTS
+              ? [
+                  {
+                    label: "Find duplicates",
+                    icon: "approveAll" as const,
+                    hint: cost.duplicates,
+                    detail: FIND_DUPLICATES,
+                    note: spend(cost.duplicates),
+                    onSelect: findDuplicates,
+                    ...(running.duplicates ? { disabled: true, reason: "Looking now" } : {}),
+                  },
+                ]
+              : []),
             {
               label: "Read the story again",
               icon: "tryAgain" as const,
@@ -218,7 +234,7 @@ export function useRoleActions(rows: Row[]) {
               onSelect: () => read(role),
               ...(!story ? { disabled: true, reason: "You added it yourself" } : {}),
             },
-            ...(mine.length
+            ...(mine.length && FACTS
               ? [
                   {
                     label: "Find same work",
@@ -261,7 +277,7 @@ export function useRoleActions(rows: Row[]) {
         : []),
       ...(opts.item?.rejectWithNote && role.status === "proposed" ? ["separator" as const, { label: "Reject with a note", icon: "reject" as const, onSelect: opts.item.rejectWithNote, ...EXPLAIN.rejectWithNote }] : []),
       "separator",
-      { label: "Delete role…", icon: "delete", tone: "danger", detail: "Deletes the role with its facts, context and notes.", note: "Free · Asks first · can’t be undone", onSelect: () => void remove(role, opts.onGone) },
+      { label: "Delete role…", icon: "delete", tone: "danger", detail: FACTS ? "Deletes the role with its facts, context and notes." : "Deletes the role with its context and notes.", note: "Free · Asks first · can’t be undone", onSelect: () => void remove(role, opts.onGone) },
     ];
   };
 

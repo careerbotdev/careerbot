@@ -7,11 +7,12 @@ import { HELD_BY_UNSETTLED } from "./budgets";
 import type { Id } from "./_generated/dataModel";
 import { PROBLEM_LABELS } from "./limitBuckets";
 import { seedModelPrices } from "./modelPrices.testing";
-import { matches, postedSince, type RoleFilters } from "./roles";
+import { matches, postedSince, type RoleFilters, saveRubricRun } from "./roles";
 import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
 
+import { roleKeyOf } from "./postingCrawls";
 const modules = import.meta.glob("./**/*.ts");
 // These run whole passes through convex-test (workers, scheduled steps, budgets): about a second each alone, but several
 // times that while the rest of the suite runs beside them, past vitest's 5 s default on an otherwise idle machine.
@@ -53,7 +54,7 @@ async function setup(opts: { design?: boolean; bytesRead?: number } = {}) {
   const { company, direction, design } = await t.run(async (ctx) => {
     const direction = await ctx.db.insert("items", { workspaceId: a.w, kind: "direction", status: "approved", data: { name: "Sales" }, sources: [], at: 0 });
     const design = opts.design ? await ctx.db.insert("items", { workspaceId: a.w, kind: "direction", status: "approved", data: { name: "Design" }, sources: [], at: 0 }) : null;
-    await ctx.db.insert("items", { workspaceId: a.w, kind: "limit", status: "approved", data: { kind: "location", label: "Location", value: "US, remote is fine", rule: { countries: ["US"], modes: ["remote", "onsite"] } }, sources: [], at: 0 });
+    await ctx.db.insert("items", { workspaceId: a.w, kind: "limit", status: "approved", data: { kind: "location", label: "Location", value: "US, remote is fine", firm: true, rule: { countries: ["US"], modes: ["remote", "onsite", "hybrid"] } }, sources: [], at: 0 });
     const company = await ctx.db.insert("companies", {
       workspaceId: a.w, name: "Acme", domain: "acme.com", found: [{ via: "hand", at: 0 }], rating: { value: "excited", at: 0 },
       details: { board: { provider: "greenhouse", slug: "acme", url: "https://boards.greenhouse.io/acme" }, sources: [], at: 0 }, at: 0,
@@ -185,7 +186,7 @@ test("a role listed twice is one row, a closed role is closed only by a complete
   rows = await s.postings();
   expect(rows).toHaveLength(2);
   const ae = rows.find((p) => p.title === "Account Executive")!;
-  expect(ae).toMatchObject({ externalId: "9", lastSeen: Date.parse("2026-09-22T09:00:00Z"), firstSeen: Date.parse("2026-09-20T09:00:00Z") });
+  expect(ae).toMatchObject({ externalId: "9", firstSeen: Date.parse("2026-09-20T09:00:00Z") });
   expect(ae.closedAt).toBeUndefined();
   expect(rows.find((p) => p.title === "Solutions Engineer")!.closedAt).toBe(Date.parse("2026-09-22T09:00:00Z"));
   // A closed role leaves the Roles page.
@@ -198,6 +199,173 @@ test("a role listed twice is one row, a closed role is closed only by a complete
   expect(rows).toHaveLength(2);
   expect(rows.every((p) => !p.closedAt)).toBe(true);
   expect((await view(s, s.direction)).ranked.map((r) => r.title).sort()).toEqual(["Account Executive", "Solutions Engineer"]);
+});
+
+test("a title search never retires a saved role missing from the results, even when the reported total is zero", async () => {
+  const s = await setup();
+  const board = { provider: "workday", slug: "acme|wd5|External", url: "https://acme.wd5.myworkdayjobs.com/External" } as const;
+  const old = await s.t.run(async (ctx) => {
+    await ctx.db.patch(s.company, { details: { board, sources: [], at: 0 } });
+    await ctx.db.patch(s.direction, { data: { name: "Sales", criteria: { industries: [], sizes: [], stages: [], titles: ["Account Executive"], keywords: [] }, criteriaStatus: "approved" } });
+    return ctx.db.insert("postings", {
+      workspaceId: s.a.w, companyId: s.company, provider: "workday", externalId: "/job/1", url: `${board.url}/job/1`,
+      title: "Solutions Engineer", remote: true, firstSeen: 1, descriptionAt: 1, hasDescription: false, fitAt: 1,
+    });
+  });
+  const searches: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: URL, init: RequestInit) => {
+    searches.push(JSON.parse(String(init.body)).searchText);
+    return Response.json({ total: 0, jobPostings: [] });
+  }));
+  await s.pass("2026-09-20T09:00:00Z");
+  expect(searches).toEqual(["", "Account Executive"]);
+  expect((await s.t.run((ctx) => ctx.db.get(s.company)))?.roles).toMatchObject({ read: 0, searched: true, total: 0 });
+  expect((await s.postings()).filter((p) => !p.closedAt).map((p) => p._id)).toEqual([old]);
+});
+
+test("a new or reposted role doesn't read company history, and an unchanged crawl leaves posting content alone", async () => {
+  // History exceeds 6 MB; this cap covers a 50-role batch, including actually closing its unseen roles.
+  const s = await setup({ bytesRead: 128 * 1024 });
+  const old = await s.t.run(async (ctx) => {
+    await ctx.db.patch(s.company, { postingsIndexed: true });
+    let last: Id<"postings"> | undefined;
+    for (let i = 0; i < 1000; i++) {
+      const title = `Sales role ${i}`;
+      last = await ctx.db.insert("postings", {
+        workspaceId: s.a.w, companyId: s.company, provider: "greenhouse", externalId: `old-${i}`,
+        url: `https://example.com/${i}`, title, location: "Remote, US", remote: true,
+        firstSeen: 1, closedAt: 2, descriptionAt: 1, hasDescription: false,
+        brief: { job: "Description ".repeat(500), forYou: "Career fit.", at: 1 },
+      });
+      await ctx.db.insert("postingCrawls", { workspaceId: s.a.w, companyId: s.company, postingId: last, roleKey: roleKeyOf(title, "Remote, US"), lastSeen: 1, closedAt: 2 });
+    }
+    return last!;
+  });
+  const jobs = Array.from({ length: 50 }, (_, i) => ({
+    externalId: `new-${i}`, title: i === 49 ? "Sales role 999" : `New sales role ${i}`,
+    url: `https://example.com/new/${i}`, location: "Remote, US", remote: true,
+  }));
+  const touched = await s.t.mutation(internal.roles.saveJobs, { workspaceId: s.a.w, companyId: s.company, provider: "greenhouse", jobs, touched: [], at: 10 });
+  expect(touched).toContain(old);
+  const before = await s.t.run((ctx) => ctx.db.get(old));
+  expect(before?.externalId).toBe("new-49");
+  expect(before?.closedAt).toBeUndefined();
+  await s.t.mutation(internal.roles.saveJobs, { workspaceId: s.a.w, companyId: s.company, provider: "greenhouse", jobs, touched: [], at: 20 });
+  expect(await s.t.run((ctx) => ctx.db.get(old))).toEqual(before);
+  // Separate freshness prevents a role seen on the newer pass from being closed by an older one.
+  await s.t.mutation(internal.roles.closeUnseen, { workspaceId: s.a.w, companyId: s.company, at: 15, cursor: null });
+  expect((await s.t.run((ctx) => ctx.db.get(old)))?.closedAt).toBeUndefined();
+  await s.t.mutation(internal.roles.closeUnseen, { workspaceId: s.a.w, companyId: s.company, at: 21, cursor: null });
+  expect((await s.t.run((ctx) => ctx.db.get(old)))?.closedAt).toBe(21);
+});
+
+test("distinct Japanese role titles and locations stay separate, while a repost keeps its role", async () => {
+  const s = await setup();
+  await s.t.mutation(internal.roles.indexCompany, { workspaceId: s.a.w, companyId: s.company, cursor: null });
+  const jobs = [
+    { externalId: "sales-tokyo", title: "営業", location: "東京", url: "https://example.com/1", remote: false },
+    { externalId: "design-tokyo", title: "設計", location: "東京", url: "https://example.com/2", remote: false },
+    { externalId: "sales-osaka", title: "営業", location: "大阪", url: "https://example.com/3", remote: false },
+  ];
+  const scope = { workspaceId: s.a.w, companyId: s.company, provider: "greenhouse" as const, touched: [] };
+  const saved = await s.t.mutation(internal.roles.saveJobs, { ...scope, jobs, at: 10 });
+  expect((await s.postings()).map(({ title, location }) => ({ title, location }))).toEqual([
+    { title: "営業", location: "東京" },
+    { title: "設計", location: "東京" },
+    { title: "営業", location: "大阪" },
+  ]);
+  const reposted = await s.t.mutation(internal.roles.saveJobs, { ...scope, jobs: [{ ...jobs[0], externalId: "reposted-sales" }], at: 20 });
+  expect(reposted).toEqual([saved[0]]);
+  expect((await s.postings()).map(({ externalId }) => externalId)).toEqual(["reposted-sales", "design-tokyo", "sales-osaka"]);
+});
+
+test("a board provider's reused id never overwrites a different role", async () => {
+  const s = await setup();
+  await s.t.mutation(internal.roles.indexCompany, { workspaceId: s.a.w, companyId: s.company, cursor: null });
+  const scope = { workspaceId: s.a.w, companyId: s.company, touched: [], at: 10 };
+  const first = await s.t.mutation(internal.roles.saveJobs, {
+    ...scope, provider: "greenhouse", jobs: [{ externalId: "123", title: "Account Executive", url: "https://example.com/sales", remote: true }],
+  });
+  const second = await s.t.mutation(internal.roles.saveJobs, {
+    ...scope, provider: "lever", jobs: [{ externalId: "123", title: "Product Designer", url: "https://example.com/design", remote: true }],
+  });
+  expect(second[0]).not.toBe(first[0]);
+  expect((await s.postings()).map(({ provider, externalId, title }) => ({ provider, externalId, title }))).toEqual([
+    { provider: "greenhouse", externalId: "123", title: "Account Executive" },
+    { provider: "lever", externalId: "123", title: "Product Designer" },
+  ]);
+});
+
+test("complete reads check compact freshness without loading the briefs of roles still on the board", async () => {
+  const s = await setup({ bytesRead: 64 * 1024 });
+  const { unseen, seen } = await s.t.run(async (ctx) => {
+    await ctx.db.patch(s.company, { postingsIndexed: true });
+    let unseen!: Id<"postings">;
+    let seen!: Id<"postings">;
+    for (let i = 0; i < 1000; i++) {
+      const title = `Open role ${i}`;
+      const id = await ctx.db.insert("postings", {
+        workspaceId: s.a.w, companyId: s.company, provider: "greenhouse", externalId: `open-${i}`,
+        url: `https://example.com/open/${i}`, title, remote: true, firstSeen: 1,
+        queue: "text", claimedAt: 1, claimedBy: "worker",
+        brief: { job: "Description ".repeat(500), forYou: "Career fit.", at: 1 },
+      });
+      await ctx.db.insert("postingCrawls", {
+        workspaceId: s.a.w, companyId: s.company, postingId: id, roleKey: roleKeyOf(title), lastSeen: i === 0 ? 10 : 20,
+      });
+      if (i === 0) unseen = id;
+      else seen = id;
+    }
+    return { unseen, seen };
+  });
+  const before = await s.t.run((ctx) => ctx.db.get(seen));
+  const page = await s.t.mutation(internal.roles.closeUnseen, { workspaceId: s.a.w, companyId: s.company, at: 15, cursor: null });
+  expect(page.isDone).toBe(true);
+  const closed = await s.t.run((ctx) => ctx.db.get(unseen));
+  expect(closed?.closedAt).toBe(15);
+  expect(closed?.queue).toBeUndefined();
+  expect(closed?.claimedBy).toBeUndefined();
+  expect(await s.t.run((ctx) => ctx.db.get(seen))).toEqual(before);
+});
+
+test("routine planning skips closed history and removes legacy closed queues without losing open work", async () => {
+  const s = await setup({ bytesRead: 64 * 1024 });
+  const open = await queued(s, [{ title: "Open role", queue: "text" }]);
+  const closed = await s.t.run(async (ctx) => {
+    let queuedId: Id<"postings"> | undefined;
+    for (let i = 0; i < 1000; i++) {
+      const id = await ctx.db.insert("postings", {
+        workspaceId: s.a.w, companyId: s.company, provider: "greenhouse", externalId: `closed-${i}`,
+        url: `https://example.com/${i}`, title: `Closed ${i}`, remote: true, firstSeen: 1, closedAt: 2,
+        brief: { job: "History ".repeat(500), forYou: "Fit.", at: 1 },
+        ...(i === 0 ? { queue: "judge" as const, claimedAt: 3, claimedBy: "old" } : {}),
+      });
+      if (i === 0) queuedId = id;
+    }
+    return queuedId!;
+  });
+  await s.t.mutation(internal.roles.clearClosedQueues, { workspaceId: s.a.w });
+  const planned = await s.t.mutation(internal.roles.plan, { workspaceId: s.a.w, since: 10, cursor: null });
+  expect(planned).toMatchObject({ text: 1, sort: 0, judge: 0, isDone: true });
+  expect(await s.t.mutation(internal.roles.claim, { workspaceId: s.a.w, since: 10, worker: "new" })).toEqual({ step: "text", ids: open });
+  const cleaned = await s.t.run((ctx) => ctx.db.get(closed));
+  expect([cleaned?.queue, cleaned?.claimedAt, cleaned?.claimedBy]).toEqual([undefined, undefined, undefined]);
+});
+
+test("pass problems don't mutate discovery settings or block claims, but a budget refusal stops only that pass's AI work", async () => {
+  const s = await setup();
+  const [id] = await queued(s, [{ title: "Ready", queue: "judge", sorted: true }]);
+  const settings = await s.t.run((ctx) => ctx.db.insert("discovery", { workspaceId: s.a.w, resolved: [] }));
+  const before = await s.t.run((ctx) => ctx.db.get(settings));
+  for (let i = 0; i < 20; i++)
+    await s.t.mutation(internal.roles.release, { workspaceId: s.a.w, since: 10, worker: `w${i}`, ids: [], problem: `Provider failure ${i}` });
+  expect(await s.t.run((ctx) => ctx.db.get(settings))).toEqual(before);
+  expect((await s.t.query(internal.roles.progress, { workspaceId: s.a.w, since: 10 })).problems).toEqual({ count: 20, error: "Provider failure 19" });
+  const got = await s.t.mutation(internal.roles.claim, { workspaceId: s.a.w, since: 10, worker: "a" });
+  expect(got).toEqual({ step: "judge", ids: [id] });
+  await s.t.mutation(internal.roles.release, { workspaceId: s.a.w, since: 10, worker: "a", ids: [id], budget: "Budget used" });
+  expect(await s.t.mutation(internal.roles.claim, { workspaceId: s.a.w, since: 10, worker: "b" })).toBeNull();
+  expect(await s.t.mutation(internal.roles.claim, { workspaceId: s.a.w, since: 11, worker: "c" })).toEqual({ step: "judge", ids: [id] });
 });
 
 test("judging records each verdict with its score, what the description says and a brief; only roles in their work area are judged", async () => {
@@ -215,6 +383,14 @@ test("judging records each verdict with its score, what the description says and
   // Out of their area, it isn't listed, and its description wasn't fetched.
   expect(uk.descriptionAt).toBeUndefined();
   expect((await view(s, s.direction)).ranked.map((r) => r.id)).toEqual([us._id]);
+  const unscored = await s.asA.query(api.roles.get, { id: uk._id });
+  expect(unscored.unscored[0].decision.conflicts[0]).toContain("the UK");
+  // No board reread or model call is needed to release a saved candidate once a direction allows it.
+  await s.asA.mutation(api.goals.addLimit, { kind: "location", value: "UK also works", firm: true, appliesTo: ["Sales"], rule: { countries: ["US", "GB"] } });
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  const plan = await s.t.mutation(internal.roles.plan, { workspaceId: s.a.w, since: Date.now(), cursor: null });
+  expect(plan).toMatchObject({ text: 1, sort: 0, judge: 0 });
+  expect((await s.postings()).find((p) => p._id === uk._id)?.queue).toBe("text");
 });
 
 // Postings straight into the table: open, in their area, described, at the given step of a pass.
@@ -271,6 +447,108 @@ test("workers never hold the same role: descriptions first, sorting only once th
   const rows = new Map((await s.postings()).map((p) => [p._id, p]));
   expect(toJudge.map((id) => rows.get(id)!.fit![0].reason)).toEqual(toJudge.map((id) => (ids(w2).includes(id) ? "w2" : "w4")));
   expect(toJudge.every((id) => rows.get(id)!.queue === undefined && rows.get(id)!.claimedBy === undefined)).toBe(true);
+});
+
+// Put Apollo boards first, with Acme's free board still to read after them.
+async function apolloBoards(count: number, credits: number, answer: () => Response | Promise<Response>) {
+  const s = await setup();
+  const workspaceId = s.a.w;
+  const sealed = await seal("test-apollo");
+  await s.t.run(async (ctx) => {
+    await ctx.db.insert("apiKeys", { workspaceId, service: "apollo", sealed, last4: "test", setAt: 0 });
+    const budget = await ctx.db.query("budgets").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
+    await ctx.db.patch(budget!._id, { apolloMode: "on" });
+    await ctx.db.insert("discovery", { workspaceId, apolloJobs: true, resolved: [] });
+    for (let i = 0; i < count; i++) {
+      await ctx.db.insert("companies", {
+        workspaceId, name: `Company ${i}`, at: 0, found: [{ via: "hand", at: 0 }], rating: { value: "excited", at: 0 }, rolesCheckAt: 1,
+        details: { board: { provider: "apollo", slug: `org${i}`, url: `https://example.com/${i}` }, sources: [], at: 0 },
+      });
+    }
+  });
+  stubWorld({ jobs: [{ id: 1, title: "Account Executive", location: "New York, NY" }] });
+  const world = globalThis.fetch;
+  const calls = { balances: 0, postings: 0, free: 0, runningDetail: null as string | null };
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("credit_usage_stats")) {
+      calls.balances++;
+      return Response.json({ credit_usage_stats: { lead_credit: { left_over: credits } } });
+    }
+    if (url.pathname.endsWith("job_postings")) {
+      calls.postings++;
+      return answer();
+    }
+    if (url.pathname === "/v1/boards/acme/jobs") {
+      calls.free++;
+      const jobs = await s.asA.query(api.activity.list, {});
+      calls.runningDetail = jobs.find((j) => j.kind === "roles" && j.state === "running")?.detail ?? null;
+    }
+    return world(input, init);
+  });
+  return { ...s, calls };
+}
+
+for (const [status, reason] of [
+  [401, /accept your key/i],
+  [403, /plan or key/i],
+  [429, /rate limit/i],
+  [0, /enough credits/i],
+] as const) {
+  test(`an Apollo ${status || "budget refusal"} stops only Apollo across daily runs and says why while free boards continue`, async () => {
+    const s = await apolloBoards(11, status ? 10 : 0, () => new Response(null, { status: status || 500 }));
+    await s.t.mutation(internal.roles.startOne, { workspaceId: s.a.w });
+    await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(s.calls).toMatchObject({ balances: 1, postings: status ? 1 : 0, free: 1 });
+    expect(s.calls.runningDetail).toMatch(reason);
+    expect(await lastPass(s)).toMatchObject({ status: "done", result: { judged: 1 } });
+    const [latest] = await s.asA.query(api.activity.list, {});
+    expect(latest.detail).toMatch(reason);
+    expect((await s.postings())[0]).toMatchObject({ companyId: s.company, title: "Account Executive" });
+  });
+}
+
+test("a missing Apollo organization does not stop the next lookup", async () => {
+  const s = await apolloBoards(2, 10, () => new Response(null, { status: 404 }));
+  await s.pass("2026-09-20T09:00:00Z");
+  expect(s.calls.postings).toBe(2);
+  expect((await s.asA.query(api.activity.list, {}))[0].detail).toMatch(/Apollo returned 404/);
+});
+
+test("cancelling during an Apollo request stops the pass without recording failed reads or starting the next boards", async () => {
+  const s = await apolloBoards(5, 10, async () => {
+    await s.asA.mutation(api.jobs.cancel, { jobId: (await lastPass(s))._id });
+    return Response.json({ organization_job_postings: [{ title: "Cancelled", url: "https://example.com/job" }] });
+  });
+  await s.pass("2026-09-20T09:00:00Z");
+  expect(s.calls).toMatchObject({ balances: 1, postings: 1, free: 0 });
+  expect(await s.postings()).toEqual([]);
+  expect(await s.t.run((ctx) => ctx.db.query("jobs").collect())).toEqual([expect.objectContaining({ status: "cancelled" })]);
+  expect((await s.t.run((ctx) => ctx.db.query("companies").collect())).some((c) => c.roles)).toBe(false);
+});
+
+test("a fill-in pass carries the Apollo refusal into later batches while still finding public boards", async () => {
+  const s = await apolloBoards(0, 10, () => new Response(null, { status: 403 }));
+  await s.t.run(async (ctx) => {
+    for (let i = 0; i < 18; i++) {
+      await ctx.db.insert("companies", {
+        workspaceId: s.a.w, name: `Company ${i}`, domain: `company${i}.com`, apolloId: `org${i}`, at: 0, found: [{ via: "hand", at: 0 }],
+        boardUrl: `https://boards.greenhouse.io/${i === 17 ? "acme" : `empty${i}`}`, screened: { by: "you", kind: "employer", employer: true, at: 1 },
+      });
+    }
+  });
+  const world = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) =>
+    new URL(String(input)).hostname === "openrouter.ai"
+      ? Response.json({ choices: [{ message: { content: '{"companies":[]}' } }], usage: { cost: 0.001 } })
+      : world(input, init));
+  await s.asA.mutation(api.enrich.start, {});
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(s.calls).toMatchObject({ balances: 1, postings: 1, free: 1 });
+  const companies = await s.t.run((ctx) => ctx.db.query("companies").collect());
+  expect(companies.find((c) => c.apolloId === "org17")?.details?.board?.provider).toBe("greenhouse");
+  expect(companies.every((c) => c.details)).toBe(true);
+  expect((await s.asA.query(api.activity.list, {}))[0]).toMatchObject({ kind: "enrich", state: "done", detail: expect.stringMatching(/plan or key/) });
 });
 
 test("a pass cancelled from Activity hands its workers nothing more, queues no next run and isn't marked done", async () => {
@@ -597,7 +875,7 @@ test("sorted by posted: newest posted first across every page, roles with no pos
   const add = (title: string, postedAt: number | undefined, score: number, setup: "remote" | "onsite" = "remote") =>
     s.t.run((ctx) =>
       ctx.db.insert("postings", {
-        workspaceId: s.a.w, companyId: s.company, provider: "greenhouse", externalId: title, url: `https://x/${title}`, title, location: "Remote, US", remote: setup === "remote", ...(postedAt !== undefined ? { postedAt } : {}), firstSeen: 50, lastSeen: 50,
+        workspaceId: s.a.w, companyId: s.company, provider: "greenhouse", externalId: title, url: `https://x/${title}`, title, location: setup === "remote" ? "Remote, US" : "Austin, TX", remote: setup === "remote", ...(postedAt !== undefined ? { postedAt } : {}), firstSeen: 50, lastSeen: 50,
         fit: [{ directionId: s.direction, level: "strong", score, reason: "fit", method: "model" as const }], fitAt: 1, details: { setup, at: 1 },
       }),
     );
@@ -708,7 +986,19 @@ test("posted within days asks the same of the database all day, so the list's pa
   expect(filterOf(week, now)).toContain(String(Date.parse("2026-10-07T00:00:00Z")));
 });
 
-test("an eligibility limit applies to roles already judged: firm sets apart those it rules out, a preference ranks them last, a role that doesn't say is kept, and the filters start from it", async () => {
+test("a paused single-role score is reused only for its direction", async () => {
+  const s = await setup({ design: true });
+  const { postingId, paused } = await s.t.run(async (ctx) => {
+    const postingId = await ctx.db.insert("postings", { workspaceId: s.a.w, companyId: s.company, provider: "greenhouse", remote: false, firstSeen: 0, lastSeen: 0, title: "Lead", url: "https://example.com/lead", externalId: "123" });
+    const paused = await ctx.db.insert("jobs", { workspaceId: s.a.w, kind: "roleFit", status: "paused", args: { postingId, directionId: s.direction } });
+    return { postingId, paused };
+  });
+  expect(await s.asA.mutation(api.roles.score, { postingId, directionId: s.direction })).toBe(paused);
+  expect(await s.asA.mutation(api.roles.score, { postingId, directionId: s.design })).not.toBe(paused);
+  expect(await s.t.run((ctx) => ctx.db.get(paused))).toMatchObject({ status: "paused" });
+});
+
+test("an eligibility limit applies to roles already judged: firm sets apart those it rules out, a preference ranks them last, a role that doesn't say is kept", async () => {
   const s = await setup();
   const ids = await s.t.run(async (ctx) => {
     const base = { workspaceId: s.a.w, companyId: s.company, provider: "greenhouse" as const, remote: false, firstSeen: 0, lastSeen: 0, fitAt: 1 };
@@ -716,8 +1006,8 @@ test("an eligibility limit applies to roles already judged: firm sets apart thos
       ctx.db.insert("postings", { ...base, externalId: title, url: `https://x/${title}`, title, fit: [{ directionId: s.direction, level: "strong", score, method: "model" }], details: { ...details, at: 1 } });
     return { ts: await role("TS", 90, { clearance: "top secret" }), noVisa: await role("NoVisa", 85, { visa: false }), secret: await role("Secret", 70, { clearance: "secret", visa: true }), silent: await role("Silent", 60, {}) };
   });
-  const titles = async (directionId?: Id<"items">) => (await pages((cursor) => s.asA.query(api.roles.list, { ...(directionId ? { directionId } : {}), filters: {}, paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.problems]);
-  const against = async (directionId?: Id<"items">) => (await pages((cursor) => s.asA.query(api.roles.against, { ...(directionId ? { directionId } : {}), paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.problems]);
+  const titles = async (directionId?: Id<"items">) => (await pages((cursor) => s.asA.query(api.roles.list, { ...(directionId ? { directionId } : {}), filters: {}, paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.decision.preferences]);
+  const against = async (directionId?: Id<"items">) => (await pages((cursor) => s.asA.query(api.roles.against, { ...(directionId ? { directionId } : {}), paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.decision.conflicts]);
   await refresh(s);
   expect(await titles(s.direction)).toEqual([["TS", []], ["NoVisa", []], ["Secret", []], ["Silent", []]]);
 
@@ -728,10 +1018,10 @@ test("an eligibility limit applies to roles already judged: firm sets apart thos
     expect(await titles(dir)).toEqual([["Secret", []], ["Silent", []]]);
     expect(await against(dir)).toEqual([["TS", [PROBLEM_LABELS.clearance]], ["NoVisa", [PROBLEM_LABELS.visa]]]);
     const o = await s.asA.query(api.roles.overview, dir ? { directionId: dir } : {});
-    expect([o.against, o.fromLimits]).toEqual([{ count: 2, more: false }, { clearance: "secret", visa: true }]);
+    expect(o.against).toEqual({ count: 2, more: false });
     expect((await s.asA.query(api.roles.count, { ...(dir ? { directionId: dir } : {}), filters: {} })).count).toBe(2);
   }
-  expect((await s.asA.query(api.roles.get, { id: ids.ts })).fit.map((f) => f.problems)).toEqual([[PROBLEM_LABELS.clearance]]);
+  expect((await s.asA.query(api.roles.get, { id: ids.ts })).fit.map((f) => f.decision.conflicts)).toEqual([[PROBLEM_LABELS.clearance]]);
 
   // A preference: nothing set apart, those it rules out rank after the rest, still saying why; no filter starts from it.
   const limit = (await s.asA.query(api.goals.items, {})).find((i) => i.kind === "limit" && i.data.kind === "eligibility");
@@ -740,7 +1030,7 @@ test("an eligibility limit applies to roles already judged: firm sets apart thos
   await s.t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await titles(s.direction)).toEqual([["Secret", []], ["Silent", []], ["TS", [PROBLEM_LABELS.clearance]], ["NoVisa", [PROBLEM_LABELS.visa]]]);
   expect(await against(s.direction)).toEqual([]);
-  expect((await s.asA.query(api.roles.overview, { directionId: s.direction })).fromLimits).toEqual({ clearance: null, visa: false });
+  expect((await view(s, s.direction, 10, { meetsPreferences: false })).ranked.map((r) => r.title)).toEqual(["TS", "NoVisa"]);
 
   // Rejected: every role back in its place.
   await s.asA.mutation(api.extract.review, { id: limit.id, status: "rejected" });
@@ -759,8 +1049,8 @@ test("a firm location limit sets apart a role done somewhere they won't work, sa
     await role("Denver", 80, { details: { setup: "hybrid", locations: ["Denver, CO"] } });
     await role("Silent", 70, { location: "San Francisco, CA" });
   });
-  const titles = async (directionId?: Id<"items">) => (await pages((cursor) => s.asA.query(api.roles.list, { ...(directionId ? { directionId } : {}), filters: {}, paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.problems]);
-  const against = async (directionId?: Id<"items">) => (await pages((cursor) => s.asA.query(api.roles.against, { ...(directionId ? { directionId } : {}), paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.problems]);
+  const titles = async (directionId?: Id<"items">) => (await pages((cursor) => s.asA.query(api.roles.list, { ...(directionId ? { directionId } : {}), filters: {}, paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.decision.preferences]);
+  const against = async (directionId?: Id<"items">) => (await pages((cursor) => s.asA.query(api.roles.against, { ...(directionId ? { directionId } : {}), paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.decision.conflicts]);
   await refresh(s);
   const limit = (await s.asA.query(api.goals.items, {})).find((i) => i.kind === "limit" && i.data.kind === "location");
   if (limit?.kind !== "limit") throw new Error("no location limit");
@@ -775,12 +1065,13 @@ test("a firm location limit sets apart a role done somewhere they won't work, sa
     expect((await s.asA.query(api.roles.overview, dir ? { directionId: dir } : {})).against).toEqual({ count: 1, more: false });
   }
   const sf = (await s.postings()).find((p) => p.title === "SF")!;
-  expect((await s.asA.query(api.roles.get, { id: sf._id })).fit.map((f) => f.problems)).toEqual([[why]]);
+  expect((await s.asA.query(api.roles.get, { id: sf._id })).fit.map((f) => f.decision.conflicts)).toEqual([[why]]);
+  expect((await view(s, s.direction, 10, { hasUnknowns: true })).ranked.map((r) => r.title)).toEqual(["Silent"]);
 
-  // A preference sets nothing apart and leaves the order as judged.
+  // A preference sets nothing apart but lowers priority without changing professional fit.
   await s.asA.mutation(api.goals.updateLimit, { id: limit.id, ...renata, firm: false });
   await s.t.finishAllScheduledFunctions(vi.runAllTimers);
-  expect(await titles(s.direction)).toEqual([["SF", []], ["RemoteUS", []], ["Denver", []], ["Silent", []]]);
+  expect(await titles(s.direction)).toEqual([["RemoteUS", []], ["Denver", []], ["Silent", []], ["SF", [why]]]);
   expect(await against(s.direction)).toEqual([]);
 });
 
@@ -797,8 +1088,8 @@ test("a firm pay limit sets apart a role whose stated pay tops out below the flo
     await role("Silent", 70);
     return ctx.db.insert("items", { workspaceId: s.a.w, kind: "limit", status: "approved", data: { kind: "pay", label: "Pay", value: "At least $150k", rule: { min: 150000, currency: "USD", period: "year" } }, sources: [], at: 0 });
   });
-  const titles = async () => (await pages((cursor) => s.asA.query(api.roles.list, { directionId: s.direction, filters: {}, paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.problems]);
-  const against = async () => (await pages((cursor) => s.asA.query(api.roles.against, { directionId: s.direction, paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.problems]);
+  const titles = async () => (await pages((cursor) => s.asA.query(api.roles.list, { directionId: s.direction, filters: {}, paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.decision.preferences]);
+  const against = async () => (await pages((cursor) => s.asA.query(api.roles.against, { directionId: s.direction, paginationOpts: { cursor, numItems: 1 } }))).map((r) => [r.title, r.decision.conflicts]);
   const pay = { value: "At least $150k", rule: { min: 150000, currency: "USD", period: "year" }, appliesTo: [], when: [] };
 
   await s.asA.mutation(api.goals.updateLimit, { id: limitId, ...pay, firm: true });
@@ -812,16 +1103,83 @@ test("a firm pay limit sets apart a role whose stated pay tops out below the flo
   await s.asA.mutation(api.goals.updateLimit, { id: limitId, ...pay, firm: false });
   await s.t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await against()).toEqual([]);
-  expect((await titles()).map(([t]) => t)).toEqual(["Low", "Range", "Hourly", "From", "Silent"]);
+  expect((await titles()).map(([t]) => t)).toEqual(["Range", "From", "Silent", "Low", "Hourly"]);
 });
 
-test("the board's own details are kept from every read and sent to judging; the brief reads their approved record only", async () => {
+test("live decisions, preview, stored ranks and reports follow the viable direction and board facts without buying new assessments", async () => {
+  const s = await setup({ design: true });
+  const { w: workspaceId } = s.a;
+  const { company: companyId } = s;
+  const limit = (await s.asA.query(api.goals.items, {})).find((i) => i.kind === "limit")!;
+  const ids = await s.t.run(async (ctx) => {
+    await ctx.db.patch(companyId, { postingsIndexed: true });
+    const add = (title: string, location: string, score: number, alsoDesign = false) => ctx.db.insert("postings", {
+      workspaceId, companyId, provider: "greenhouse", externalId: title, title, url: `https://x/${title}`, remote: false, firstSeen: 1, fitAt: Date.now(), location,
+      boardDetails: { setup: title === "Austin" ? "hybrid" : "onsite" },
+      details: { at: 1, setup: "remote", locations: ["Austin, TX"] },
+      fit: [{ directionId: s.direction, level: "strong", method: "model", score }, ...(alsoDesign ? [{ directionId: s.design, level: "some" as const, method: "model" as const, score: 60 }] : [])],
+      sort: { directionIds: alsoDesign ? [s.direction, s.design] : [s.direction], against: [{ directionId: s.direction, directionAt: 1 }, { directionId: s.design, directionAt: 1 }], at: 1, method: "model" },
+    });
+    return [await add("SF", "San Francisco, CA", 85), await add("NY", "New York, NY", 85), await add("Austin", "Austin, TX", 78), await add("Both", "New York, NY", 92, true)];
+  });
+  const repair = async () => {
+    await s.t.mutation(internal.roles.refreshAllRanks, {});
+    await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  };
+  await repair();
+  const paid = (await s.postings()).map((p) => p.fit);
+  const fields = { id: limit.id, firm: true, appliesTo: ["Sales"], when: [], rule: { modes: ["remote", "hybrid"], places: [{ place: "Austin, TX" }] } };
+  const draft = { ...fields, kind: "location" };
+  const preview = await s.asA.query(api.goals.effects, { draft });
+  expect(preview.draft).toMatchObject({ hidden: 2, fails: 2, unknown: 0 });
+  const examples = await s.asA.query(api.goals.hiddenBy, { id: limit.id, draft });
+  expect(new Set(examples.map((r) => r.postingId))).toEqual(new Set(ids.slice(0, 2)));
+  await s.asA.mutation(api.goals.updateLimit, { ...fields, value: "Remote or Austin hybrid" });
+  // The newly conflicting scores are gone immediately, even before the index refresh.
+  expect((await s.asA.query(api.today.roles, {})).map((r) => r.id)).toEqual([ids[2]]);
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  const after = await s.asA.query(api.goals.effects, {});
+  expect(after.limits[0]).toMatchObject({ examples: preview.draft!.examples, fails: 2 });
+  expect(await s.asA.query(api.goals.hiddenBy, { id: limit.id })).toEqual(examples);
+  expect((await view(s)).ranked.map((r) => [r.id, r.direction?.id, r.score])).toEqual([[ids[2], s.direction, 78], [ids[3], s.design, 60]]);
+  const detail = await s.asA.query(api.roles.get, { id: ids[3] });
+  expect(detail.fit.map((f) => [f.name, f.score, f.decision.conflicts.length])).toEqual([["Design", 60, 0], ["Sales", 92, 1]]);
+  const company = await s.asA.query(api.roles.atCompany, { companyId, paginationOpts: { numItems: 10, cursor: null } });
+  expect(company.page.find((r) => r.id === ids[3])).toMatchObject({ group: "fit", score: 60, directionId: s.design });
+  const pursuit = await s.asA.mutation(api.pursuits.start, { postingId: ids[3] });
+  expect((await s.t.run((ctx) => ctx.db.get(pursuit)))?.directionId).toBe(s.design);
+  const report = async () => (await s.asA.query(api.reports.search, { period: "all" })).roles;
+  expect(await report()).toMatchObject([{ against: 3, strong: 1 }, { some: 1, against: 0 }]);
+  const snapshot = () => s.t.run(async (ctx) => ({ ranks: await ctx.db.query("roleRanks").collect(), counts: await ctx.db.query("tallies").collect(), usage: await ctx.db.query("usage").collect() }));
+  const before = await snapshot();
+  await repair();
+  await repair();
+  expect(await snapshot()).toEqual(before);
+  expect(before.usage).toEqual([]);
+  await s.asA.mutation(api.goals.edit, { id: s.direction, fields: { name: "Field Sales" } });
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await s.asA.query(api.roles.overview, { directionId: s.direction })).against.count).toBe(3);
+  await s.asA.mutation(api.extract.review, { id: s.design, status: "rejected" });
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await s.asA.query(api.roles.overview, {})).against.count).toBe(3);
+  await s.t.mutation(internal.roles.saveJobs, { workspaceId, companyId, provider: "greenhouse", touched: [], at: 2, jobs: [
+    { title: "SF", externalId: "SF", location: "Remote, US", remote: true, url: "https://x/SF" },
+  ] });
+  expect((await view(s)).ranked.map((r) => r.id)).toEqual([ids[0], ids[2]]);
+  expect(await report()).toMatchObject([{ against: 2, strong: 2 }]);
+  await s.asA.mutation(api.goals.setLimitOn, { id: limit.id, on: false });
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await view(s)).count.count).toBe(4);
+  expect((await s.postings()).map((p) => p.fit)).toEqual(paid);
+});
+
+test("the board's own details are kept from every read and sent to judging; the brief reads their stories first and approved roles, never facts", async () => {
   const s = await setup();
   await s.t.run(async (ctx) => {
     await ctx.db.insert("items", { workspaceId: s.a.w, kind: "role", status: "approved", roleKey: "r1", data: { employer: "Globex", title: "Account Manager", start: "2020-01" }, sources: [], at: 0 });
-    await ctx.db.insert("items", { workspaceId: s.a.w, kind: "fact", status: "approved", roleKey: "r1", data: { text: "Closed a $2M enterprise deal." }, sources: [], at: 0 });
-    await ctx.db.insert("items", { workspaceId: s.a.w, kind: "fact", status: "proposed", roleKey: "r1", data: { text: "Ran the support desk." }, sources: [], at: 0 });
-    await ctx.db.insert("items", { workspaceId: s.a.w, kind: "fact", status: "rejected", roleKey: "r1", data: { text: "Led a team of fifty." }, sources: [], at: 0 });
+    await ctx.db.insert("narratives", { workspaceId: s.a.w, kind: "career", title: "Globex", body: "At Globex I closed a $2M enterprise deal.", version: 1, updatedAt: 0 });
+    await ctx.db.insert("narratives", { workspaceId: s.a.w, kind: "career", title: "Old", body: "Led a team of fifty.", version: 1, updatedAt: 0, rejectedAt: 0 });
+    await ctx.db.insert("items", { workspaceId: s.a.w, kind: "fact", status: "approved", roleKey: "r1", data: { text: "Ran the support desk." }, sources: [], at: 0 });
   });
   const { judged, prompts } = stubWorld({ jobs: [{ id: 1, title: "Account Executive", location: "New York, NY" }] });
   // The board lists its pay (in cents) and employment type.
@@ -841,7 +1199,8 @@ test("the board's own details are kept from every read and sent to judging; the 
   const [p] = await s.postings();
   expect(p.boardDetails).toMatchObject({ pay: { min: 120000, max: 140000, currency: "USD", period: "year" }, employmentType: "full-time" });
   expect(judged.map((j) => j.board)).toEqual([p.boardDetails]);
-  expect(prompts[0]).toContain("Closed a $2M enterprise deal.");
+  expect(prompts[0]).toContain("closed a $2M enterprise deal.");
+  expect(prompts[0].indexOf("closed a $2M")).toBeLessThan(prompts[0].indexOf("Account Manager"));
   expect(prompts[0]).not.toContain("Ran the support desk.");
   expect(prompts[0]).not.toContain("Led a team of fifty.");
   // The board's pay wins over the AI's (the stub reads $150k–$190k); the rest the board doesn't state is the AI's.
@@ -984,8 +1343,8 @@ const TOO_LITTLE = "This call could cost more than what's left of this month's A
 test("with the AI budget nearly used, a pass whose next call can't fit pauses with why, and picks up when the budget is raised", async () => {
   const s = await setup();
   const { sorted, judged } = stubWorld({ jobs: [{ id: 1, title: "Account Executive", location: "New York, NY" }] });
-  // $0.05 left; a sort call holds about $0.08.
-  await budget(s, 5, 4.95);
+  // Less than a cent left, below the sort reservation.
+  await budget(s, 5, 4.999);
   await s.pass("2026-09-20T09:00:00Z");
   expect(await lastPass(s)).toMatchObject({ status: "paused", pausedFor: "openrouter", error: TOO_LITTLE });
   expect(sorted).toEqual([]);
@@ -1039,9 +1398,8 @@ async function waitsOnRunning(s: Awaited<ReturnType<typeof setup>>, sorted: unkn
 test("a pass the budget refuses for what running calls hold waits for them to settle, then carries on and finishes", async () => {
   const s = await setup();
   const { sorted, judged } = stubWorld({ jobs: [{ id: 1, title: "Account Executive", location: "New York, NY" }] });
-  // The running call holds about $0.08 of $0.12, so the pass's sort call (about $0.08) doesn't fit beside it; settled
-  // at $0.01, it leaves room for the pass's calls.
-  await budget(s, 0.12);
+  // The running call holds about $0.08. Once settled at $0.01 there is room to sort and judge.
+  await budget(s, 0.11);
   const settle = await callRunning(s);
   await waitsOnRunning(s, sorted);
 
@@ -1056,25 +1414,85 @@ test("a pass the budget refuses for what running calls hold waits for them to se
 test("a pass the budget refuses for what running calls hold waits for them to settle, then pauses with why when what's left is too little", async () => {
   const s = await setup();
   const { sorted } = stubWorld({ jobs: [{ id: 1, title: "Account Executive", location: "New York, NY" }] });
-  // Settled at $0.05, the running call leaves $0.07 of $0.12: too little for a sort call.
-  await budget(s, 0.12);
+  // The running call fits alone, but after settlement only a cent remains.
+  await budget(s, 0.085);
   const settle = await callRunning(s);
   await waitsOnRunning(s, sorted);
 
-  await settle(0.05);
+  await settle(0.075);
   await s.t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await lastPass(s)).toMatchObject({ status: "paused", pausedFor: "openrouter", error: TOO_LITTLE });
   expect(sorted).toEqual([]);
   expect(await s.postings()).toEqual([expect.objectContaining({ queue: "sort" })]);
 });
 
-// A worker's sort claim of 40 roles is four calls at once. Each holds about $0.08 of $0.30, so the budget refuses the
+test("all single retries of an unfinished sort failing is one pass problem, not input errors on those roles", async () => {
+  const s = await setup();
+  await queued(s, Array.from({ length: 19 }, (_, i) => ({ title: `r${i}`, queue: "sort" as const })));
+  const { sorted } = stubWorld({ jobs: [] });
+  const world = globalThis.fetch;
+  const since = Date.now();
+  let inFlight = 0;
+  let peak = 0;
+  const retried: string[] = [];
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+    const prompt = JSON.parse(String(init!.body)).messages[1].content as string;
+    const rows = Object.values(JSON.parse(prompt.split("Postings:\n")[1])) as { title: string }[];
+    if (rows.length === 10) return world(input, init);
+    if (rows.length === 1) {
+      retried.push(rows[0].title);
+      peak = Math.max(peak, ++inFlight);
+      const gate = Promise.withResolvers<void>();
+      setTimeout(gate.resolve, 20);
+      await gate.promise;
+      inFlight--;
+      if (retried.length === 9 && !inFlight) await s.t.mutation(internal.roles.halt, { workspaceId: s.a.w });
+    }
+    return Response.json({ error: { message: "Request too large." } }, { status: 413 });
+  });
+  const worked = s.t.action(internal.roles.work, { workspaceId: s.a.w, since, worker: "w0", until: since + 60_000 });
+  await vi.waitFor(() => expect(retried).toHaveLength(9), { interval: 10, timeout: 4000 });
+  await vi.advanceTimersByTimeAsync(20);
+  expect(await worked).toBe(10);
+  expect(peak).toBeLessThanOrEqual(2);
+  const rows = await s.postings();
+  expect(rows.filter((r) => !!r.sort).map((p) => p.title).sort()).toEqual(sorted.map((r) => r.title).sort());
+  const left = rows.filter((r) => !r.sort);
+  expect(retried.sort()).toEqual(left.map((p) => p.title).sort());
+  expect(left.every((r) => !r.failed && !r.claimedBy && r.queue === "sort")).toBe(true);
+  expect((await s.t.query(internal.roles.progress, { workspaceId: s.a.w, since })).problems).toEqual({ count: 1, error: "Request too large." });
+});
+
+for (const reason of ["cancellation", "the worker deadline"] as const) {
+  test(`${reason} during single retries releases the whole unfinished claim without further retries or failures`, async () => {
+    const s = await setup();
+    const workspaceId = s.a.w;
+    const since = Date.now();
+    await queued(s, Array.from({ length: 8 }, (_, i) => ({ title: `r${i}`, queue: "sort" as const })));
+    const jobId = await s.t.run((ctx) => ctx.db.insert("jobs", { workspaceId, kind: "roles", args: { since }, status: "running" }));
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      if (++calls === 2) {
+        if (reason === "cancellation") await s.asA.mutation(api.jobs.cancel, { jobId });
+        else vi.setSystemTime(since + 1000);
+      }
+      return Response.json({ error: { message: "Request too large." } }, { status: 413 });
+    });
+    expect(await s.t.action(internal.roles.work, { workspaceId, since, worker: `${jobId}:0`, jobId, until: since + 1000 })).toBe(0);
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(calls).toBeLessThanOrEqual(3);
+    expect((await s.postings()).every((r) => r.queue === "sort" && !r.failed && !r.claimedBy)).toBe(true);
+    expect((await s.t.query(internal.roles.progress, { workspaceId, since })).problems).toBeNull();
+  });
+}
+
+// A worker's sort claim of 40 roles is four calls at once. Each holds about $0.04 of $0.15, so the budget refuses the
 // fourth for what the other three hold while they run.
 test("a sort claim whose last call the budget refuses saves the roles of the calls that came back and lets go only the rest: nothing paid for is lost", async () => {
   const s = await setup();
   const all = await queued(s, Array.from({ length: 40 }, (_, i) => ({ title: `r${i}`, queue: "sort" as const })));
   const { sorted } = stubWorld({ jobs: [] });
-  await budget(s, 0.3);
+  await budget(s, 0.15);
   // Each call is answered only once three are out, so all four have asked the budget before any settles.
   const world = globalThis.fetch;
   const out: (() => void)[] = [];
@@ -1216,10 +1634,28 @@ test("the daily check starts a pass for a workspace whose only watched companies
   expect((await s.postings()).map((p) => p.title)).toEqual(["Account Executive"]);
 });
 
-test("the operator can switch how a workspace's roles are sorted", async () => {
-  const s = await setup();
-  await s.t.mutation(internal.admin.setRoleSort, { workspaceId: s.a.w, method: "jev" });
-  expect((await s.t.run((ctx) => ctx.db.query("discovery").collect())).find((d) => d.workspaceId === s.a.w)?.roleSort).toBe("jev");
+test("the daily check reaches every workspace however many there are, a page at a time: a pass where a company is watched", async () => {
+  const t = convexTest(schema, modules);
+  vi.stubGlobal("fetch", vi.fn());
+  const watching = await t.run(async (ctx) => {
+    const out = [];
+    // More workspaces than a page holds; every third watches a company (with no board, so a pass reads nothing).
+    for (let i = 0; i < 300; i++) {
+      const workspaceId = await ctx.db.insert("workspaces", { name: `W${i}` });
+      const rating = i % 3 === 0 ? { value: "excited" as const, at: 0 } : undefined;
+      await ctx.db.insert("companies", { workspaceId, name: "Example Co", found: [], at: 0, ...(rating ? { rating } : {}) });
+      if (rating) out.push(workspaceId);
+    }
+    return out;
+  });
+  await t.mutation(internal.roles.startAll, {});
+  const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  expect(scheduled.filter((f) => f.scheduledTime <= Date.now()).length).toBeLessThanOrEqual(20);
+  expect(scheduled.some((f) => f.scheduledTime >= Date.now() + 1000)).toBe(true);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  const jobs = await t.run((ctx) => ctx.db.query("jobs").collect());
+  expect(jobs.map((j) => j.workspaceId).sort()).toEqual([...watching].sort());
+  expect(jobs.every((j) => j.kind === "roles" && j.status === "done")).toBe(true);
 });
 
 test("a company with 2,500 roles is cleaned, sorted and listed a page at a time, within what one function may read", async () => {
@@ -1352,6 +1788,52 @@ test("with counting the stretch off, judging uses rubric v1: no stretch asked fo
   expect(p.fit![0].stretch).toBeUndefined();
 });
 
+test("a legacy rubric pages near-limit rows in order and keeps whole-run figures across rated pages", async () => {
+  const s = await setup({ bytesRead: 4 * 1024 * 1024 });
+  const [postingId] = await queued(s, [{ title: "Field CTO", sorted: true }]);
+  const row = { postingId, directionId: s.direction, oldLevel: "some" as const, oldScore: 50, newLevel: "strong" as const, newScore: 70, stretch: [] };
+  const workspaceId = s.a.w;
+  const runId = await s.t.run(async (ctx) => {
+    await ctx.db.patch(postingId, { rating: { value: "interested", at: 0 } });
+    return ctx.db.insert("rubricRuns", { workspaceId, rubric: "v2", at: 1, sample: 30, status: "running",
+      rows: Array.from({ length: 120 }, (_, i) => ({ ...row, oldReason: `${i}`, newReason: "é".repeat(4000) })) });
+  });
+  const batch = { runId, batch: postingId, rows: [{ ...row, oldReason: "120", newScore: 10 }], failed: 0, costUsd: 1 };
+  await s.t.mutation(internal.roles.saveRubricRun, batch);
+  await s.t.mutation(internal.roles.saveRubricRun, batch);
+  await s.t.mutation(internal.roles.saveRubricRun, { runId, rows: [], failed: 0, costUsd: 0, status: "done" });
+  const first = await s.t.action(internal.roles.rubricRun, { workspaceId, runId });
+  expect(first).toMatchObject({ roles: 1, costUsd: 1, all: { rows: 121, up: 120, down: 1 }, interested: { rows: 121 }, nextRated: 100, drops: [{ oldReason: "120" }] });
+  const next = await s.t.action(internal.roles.rubricRun, { workspaceId, runId, ratedFrom: first.nextRated! });
+  expect(next.nextRated).toBeNull();
+  expect([...first.rated, ...next.rated].map((r) => r.oldReason)).toEqual(Array.from({ length: 121 }, (_, i) => String(i)));
+  await expect(s.t.query(internal.roles.rubricPage, { workspaceId: s.b.w, runId, start: 0 })).rejects.toThrow("Not found");
+});
+
+test("a rubric write conflict keeps the paid comparison and retries only the save", async () => {
+  const s = await setup();
+  const [id] = await queued(s, [{ title: "Field CTO", sorted: true }]);
+  await s.t.run((ctx) => ctx.db.patch(id, {
+    rating: { value: "no", at: 1 }, fitAt: 1,
+    fit: [{ directionId: s.direction, level: "some", score: 60, reason: "Earlier", directionAt: 0, method: "model" }],
+  }));
+  const { judged } = stubWorld({ jobs: [] });
+  // convex-test serializes writes; inject the same conflict Convex reports when its own retries are exhausted.
+  const write = vi.spyOn(saveRubricRun as typeof saveRubricRun & { _handler: () => Promise<void> }, "_handler");
+  try {
+    write.mockRejectedValueOnce(new Error('Documents in "rubricRuns" changed while this mutation was being run.'));
+    const comparison = s.t.action(internal.roles.compareRubric, { workspaceId: s.a.w, rubric: "v2" });
+    await vi.waitFor(() => expect(write).toHaveBeenCalled(), { timeout: 4000 });
+    await vi.runAllTimersAsync();
+    const runId = await comparison;
+    const run = await s.t.action(internal.roles.rubricRun, { workspaceId: s.a.w, runId });
+    expect(run).toMatchObject({ status: "done", failed: 0, costUsd: 0.001, rated: [{ postingId: id, oldScore: 60, newScore: 90 }] });
+    expect(judged.map((p) => p.id)).toEqual([id]);
+  } finally {
+    write.mockRestore();
+  }
+});
+
 test("a comparison judges the roles they rated, the best per direction and some at random under a rubric, beside their live verdicts, and never touches those", async () => {
   const s = await setup();
   stubWorld({ jobs: [{ id: 1, title: "Field CTO", location: "New York, NY" }, { id: 2, title: "Account Executive", location: "Austin, TX" }, { id: 3, title: "Sales Engineer", location: "Remote, US" }] });
@@ -1367,7 +1849,7 @@ test("a comparison judges the roles they rated, the best per direction and some 
   const runId = await s.t.action(internal.roles.compareRubric, { workspaceId: s.a.w, rubric: "v2", sample: 2 });
   expect(await live()).toEqual(before);
 
-  const run = await s.t.query(internal.roles.rubricRun, { workspaceId: s.a.w, runId });
+  const run = await s.t.action(internal.roles.rubricRun, { workspaceId: s.a.w, runId });
   // Rated (Field CTO), the best two for Sales, and two more at random: every role here.
   expect(run).toMatchObject({ rubric: "v2", status: "done", sample: 2, failed: 0, roles: 3 });
   expect(run.all).toEqual({ rows: 3, scored: 3, up: 0, down: 3, same: 0, meanChange: -21.7, levelUp: 0, levelDown: 0 });

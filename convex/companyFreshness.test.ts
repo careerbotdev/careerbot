@@ -42,7 +42,7 @@ async function setup(opts: { aiUsd?: number; board?: Doc<"companies">["details"]
     const direction = await ctx.db.insert("items", {
       workspaceId: w, kind: "direction", status: "approved", data: { name: "Sales", criteria: { industries: [], sizes: [], stages: [], titles: ["Account Executive"], keywords: [] }, criteriaStatus: "approved" }, sources: [], at: 0,
     });
-    await ctx.db.insert("items", { workspaceId: w, kind: "limit", status: "approved", data: { kind: "location", label: "Location", value: "US, remote is fine", rule: { countries: ["US"], modes: ["remote", "onsite"] } }, sources: [], at: 0 });
+    await ctx.db.insert("items", { workspaceId: w, kind: "limit", status: "approved", data: { kind: "location", label: "Location", value: "US, remote is fine", firm: true, rule: { countries: ["US"], modes: ["remote", "onsite"] } }, sources: [], at: 0 });
     const company = await ctx.db.insert("companies", {
       workspaceId: w, name: "Acme", domain: "acme.com", found: [{ via: "hand", at: 0 }], rating: { value: "excited", at: 0 }, screened: { employer: true, kind: "employer", by: "ai", at: 0 }, at: 0,
       details: opts.board ?? {
@@ -84,11 +84,15 @@ function stubWorld(board: { jobs: GhJob[] }) {
 // One read of Acme's board as the roles pass saves it: its roles, then the end of the read.
 async function read(s: Awaited<ReturnType<typeof setup>>, jobs: { id: number; title: string; location: string; remote?: boolean }[], end: { complete: boolean; total?: number }) {
   const at = Date.now();
+  for (let cursor: string | null = null, done = false; !done; )
+    ({ cursor, isDone: done } = await s.t.mutation(internal.roles.indexCompany, { workspaceId: s.w, companyId: s.company, cursor }));
   const touched = await s.t.mutation(internal.roles.saveJobs, {
     workspaceId: s.w, companyId: s.company, provider: "greenhouse", touched: [], at,
     jobs: jobs.map((j) => ({ externalId: String(j.id), title: j.title, url: `https://boards.greenhouse.io/acme/jobs/${j.id}`, location: j.location, remote: j.remote ?? false })),
   });
-  await s.t.mutation(internal.roles.finishRead, { workspaceId: s.w, companyId: s.company, touched, complete: end.complete, read: touched.length, ...(end.total !== undefined ? { total: end.total } : {}), at });
+  if (end.complete) await s.t.mutation(internal.roles.closeUnseen, { workspaceId: s.w, companyId: s.company, at, cursor: null });
+  const found = jobs.map((j) => ({ title: j.title, url: `https://boards.greenhouse.io/acme/jobs/${j.id}`, location: j.location, remote: j.remote ?? false }));
+  await s.t.mutation(internal.roles.finishRead, { workspaceId: s.w, companyId: s.company, jobs: found, complete: end.complete, read: touched.length, ...(end.total !== undefined ? { total: end.total } : {}), at });
 }
 
 const usage = (s: Awaited<ReturnType<typeof setup>>) => s.t.run((ctx) => ctx.db.query("usage").collect());
@@ -134,6 +138,19 @@ test("a roles pass that finds a company's matching roles changed has its fit jud
   await s.t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(fitCalls).toHaveLength(1);
   expect(await enrichJobs(s)).toHaveLength(1);
+});
+
+test("an older location preference without an explicit firm flag cannot suppress a matching job", async () => {
+  const s = await setup();
+  await s.t.run(async (ctx) => {
+    const limit = (await ctx.db.query("items").collect()).find((i) => i.kind === "limit");
+    if (limit?.kind !== "limit") throw new Error("Expected a location limit");
+    const data = { ...limit.data };
+    delete data.firm;
+    await ctx.db.patch(limit._id, { data });
+  });
+  await read(s, [{ id: 3, title: "Account Executive", location: "London, UK" }], { complete: true });
+  expect((await s.get()).details?.jobs?.matching).toMatchObject([{ title: "Account Executive", location: "London, UK" }]);
 });
 
 test("a matching role that appears marks the company's fit to judge again", async () => {

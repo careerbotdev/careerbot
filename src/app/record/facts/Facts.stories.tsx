@@ -9,12 +9,14 @@ import { IDS, itemId, PROJECT, recordFixture, ROLE } from "../fixtures";
 import { RecordStory } from "../RecordStory";
 import { Facts, useFactPane } from "./Facts";
 import { isOwnedBy, type Owner, roleDates, roleName, useRecord } from "./shared";
+import { inPane } from "../../../../.storybook/storyPane";
 
 // The facts of a role or project inside a plain list and item (the Roles and Projects screens give them their real
 // panes), with the fact open beside them: a rewrite to approve, the same work told by Palletwise and Brightwater, two
-// Ironbridge facts that say the same thing (Keep both with a note, asking why), a fact being edited, a fact's ⋯, a rewrite being
-// written and a fact its story no longer says, and the fact pane large, as a drawer and on a phone. Clicks and keys
-// work as in the app.
+// Ironbridge facts that say the same thing (Keep both with a note, asking why), two Kettle & Crane facts that tell one
+// story (Combine, Edit, Keep separate) and Combine with… on a fact's ⋯, a fact being edited, a fact's ⋯, a rewrite
+// being written and a fact its story no longer says, and the fact pane large, as a drawer and on a phone. Clicks and
+// keys work as in the app.
 
 // A role's or project's facts as the item of a plain list, with the fact open beside it (?fact=).
 function Host({ owner, size }: { owner: Owner; size?: "medium" | "small" }) {
@@ -72,7 +74,7 @@ function Host({ owner, size }: { owner: Owner; size?: "medium" | "small" }) {
 }
 
 function Screen({ owner, fact, size }: { owner: Owner; fact?: string; size?: "medium" | "small" }) {
-  const [fx] = useState(() => recordFixture());
+  const [fx] = useState(() => recordFixture({ facts: true }));
   const [path, key] = "roleKey" in owner ? ["/record/roles", `role=${owner.roleKey}`] : ["/record/projects", `project=${itemId("p-palletwise")}`];
   return (
     <RecordStory path={path} query={fact ? `${key}&fact=${fact}` : key} answers={fx.answers}>
@@ -89,29 +91,70 @@ const page = () => within(document.body);
 const bw = { roleKey: ROLE.bw };
 const ib = { roleKey: ROLE.ib };
 const kcLine = { roleKey: ROLE.kcLine };
+const kcPlan = { roleKey: ROLE.kcPlan };
 const palletwise = { projectKey: PROJECT.palletwise };
 const hidden = userEvent.setup({ pointerEventsCheck: 0 });
-const row = async (text: string) => (await page().findByText(text, { exact: false })).closest("li")!;
+const row = async (canvasElement: HTMLElement, text: string) => (await inPane(canvasElement).findByText(text, { exact: false })).closest("li")!;
 
 export const Rewrite: S = { name: "Rewrite card", render: () => <Screen owner={bw} /> };
+
+export const SelectedRewording: S = {
+  name: "Selected facts, optional rewrite guidance",
+  render: () => <Screen owner={bw} />,
+  play: async ({ canvasElement }) => {
+    const pane = inPane(canvasElement);
+    await userEvent.click(await pane.findByRole("button", { name: "Select facts" }));
+    const available = pane.getAllByRole("checkbox").filter((box) => !box.hasAttribute("disabled"));
+    for (const box of available.slice(0, 2)) await userEvent.click(box);
+  },
+};
+
+export const PhoneSelectedRewording: S = {
+  ...SelectedRewording,
+  name: "Phone, selected fact rewrites",
+  globals: { viewport: { value: "mobile2" } },
+  render: () => <Screen owner={bw} size="small" />,
+};
 
 export const SameWork: S = { name: "Same work card", render: () => <Screen owner={palletwise} /> };
 
 export const SameWorkOnRole: S = {
   name: "Same work card, on the role",
   render: () => <Screen owner={bw} />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Next" }));
-    await userEvent.click(await page().findByRole("button", { name: "Next" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Next" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Next" }));
   },
 };
 
 export const Duplicates: S = {
   name: "Duplicates card, Keep both with a note",
   render: () => <Screen owner={ib} />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "More for this looks like the same fact" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for this looks like the same fact" }));
     await userEvent.click(await page().findByRole("menuitem", { name: /^Keep both with a note/ }));
+  },
+};
+
+export const Combine: S = { name: "Tells one story card", render: () => <Screen owner={kcPlan} /> };
+
+export const CombineEdit: S = {
+  name: "Tells one story card, editing the combined wording",
+  render: () => <Screen owner={kcPlan} />,
+  play: async ({ canvasElement }) => {
+    const card = await inPane(canvasElement).findByRole("article");
+    await userEvent.click(within(card).getByRole("button", { name: /^Edit/ }));
+  },
+};
+
+export const CombineWith: S = {
+  name: "Combine with… picker",
+  render: () => <Screen owner={kcPlan} />,
+  play: async ({ canvasElement }) => {
+    const li = await row(canvasElement, "Negotiated a two-year aluminum can contract");
+    await hidden.click(within(li).getByRole("button", { name: "More for this fact" }));
+    await userEvent.click(await page().findByRole("menuitem", { name: /^Combine with…/ }));
+    await userEvent.click(await page().findByRole("checkbox", { name: /^Planned capacity for a second brewhouse/ }));
   },
 };
 
@@ -120,8 +163,8 @@ export const NeedsALook: S = { name: "Writing a rewrite, needs a look", render: 
 export const Editing: S = {
   name: "Editing a fact",
   render: () => <Screen owner={kcLine} />,
-  play: async () => {
-    const li = await row("Raised canning line efficiency");
+  play: async ({ canvasElement }) => {
+    const li = await row(canvasElement, "Raised canning line efficiency");
     await hidden.click(within(li).getByRole("button", { name: /^Edit/ }));
   },
 };
@@ -129,8 +172,8 @@ export const Editing: S = {
 export const FactMenu: S = {
   name: "Fact ⋯ open",
   render: () => <Screen owner={kcLine} />,
-  play: async () => {
-    const li = await row("Raised canning line efficiency");
+  play: async ({ canvasElement }) => {
+    const li = await row(canvasElement, "Raised canning line efficiency");
     await hidden.click(within(li).getByRole("button", { name: "More for this fact" }));
   },
 };
@@ -138,8 +181,8 @@ export const FactMenu: S = {
 export const AddFact: S = {
   name: "Add a fact",
   render: () => <Screen owner={bw} />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: /^Add a fact/ }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /^Add a fact/ }));
   },
 };
 
@@ -159,8 +202,8 @@ export const KeptSeparate: S = {
   name: "Phone, keep separate with a note",
   globals: { viewport: { value: "mobile2" } },
   render: () => <Screen owner={palletwise} size="small" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "More for this same work" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for this same work" }));
     // A sheet of buttons on the phone.
     const noted = await page().findAllByText("Keep separate with a note");
     await userEvent.click(noted.at(-1)!);

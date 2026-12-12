@@ -4,7 +4,9 @@ import { useMutation, useQuery } from "convex/react";
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../../../../convex/_generated/api";
-import { BuiltOnPeek } from "@/components/BuiltOn";
+import { BuiltOnPeek, type BuiltOnSource } from "@/components/BuiltOn";
+import { quotesOf } from "../../storyQuotes";
+import { factsOn } from "../../../../convex/factsSwitch";
 import { Button, type ButtonSize } from "@/components/Button";
 import { StatusTag } from "@/components/StatusTag";
 import { CostEstimate } from "@/components/CostEstimate";
@@ -72,6 +74,9 @@ export function DirectionItem({
   const resumes = useQuery(api.resume.list, { directionId: d.id });
   const notes = useQuery(api.notes.list, { subject: { kind: "item", id: d.id } });
   const addNote = useMutation(api.notes.add);
+  // What its positioning rests on: the facts behind its stories, or, with facts off, the words of the stories it quotes.
+  const stories = useQuery(api.narratives.list, factsOn() ? "skip" : {});
+  const builtOn: BuiltOnSource[] = factsOn() ? facts(positioningFacts(d)) : quotesOf(d.sources, Object.fromEntries((stories ?? []).map((s) => [s.id, s])));
   const editNote = useMutation(api.notes.edit);
   const removeNote = useMutation(api.notes.remove);
   const gains = useQuery(api.goals.mergeGains, others.length ? { id: d.id } : "skip");
@@ -241,9 +246,9 @@ export function DirectionItem({
       onNext={() => setPartAt(parts.indexOf(part) + 1)}
       onPrevious={() => setPartAt(parts.indexOf(part) - 1)}
       builtOn={
-        part === "detail" && positioningFacts(d).length > 0 ? (
+        part === "detail" && builtOn.length > 0 ? (
           <div className="flex">
-            <BuiltOnPeek sources={facts(positioningFacts(d))} onEdit={() => editPart("detail")} />
+            <BuiltOnPeek sources={builtOn} onEdit={() => editPart("detail")} />
           </div>
         ) : undefined
       }
@@ -346,7 +351,7 @@ export function DirectionItem({
                 </Section>
               )}
               {positioning && positioned && (
-                <Section label="Positioning" tag={<StateTag approved />} extra={positioningFacts(d).length > 0 && <BuiltOnPeek sources={facts(positioningFacts(d))} align="end" onEdit={() => edit("detail")} />}>
+                <Section label="Positioning" tag={<StateTag approved />} extra={builtOn.length > 0 && <BuiltOnPeek sources={builtOn} align="end" onEdit={() => edit("detail")} />}>
                   <Text>{positioning.positioning}</Text>
                 </Section>
               )}

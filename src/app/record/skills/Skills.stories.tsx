@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
 import { userEvent, within } from "storybook/test";
+import { inPane } from "../../../../.storybook/storyPane";
 import { RecordStory } from "../RecordStory";
 import { SKILL_IDS, skillsFixture } from "./fixtures";
 import { Skills } from "./Skills";
@@ -25,8 +26,8 @@ type Story = StoryObj<typeof meta>;
 
 const page = () => within(document.body);
 // Checks a row from the keyboard, as X does.
-const check = async (name: RegExp) => {
-  (await page().findByRole("button", { name })).focus();
+const check = async (canvasElement: HTMLElement, name: RegExp) => {
+  (await inPane(canvasElement).findByRole("button", { name })).focus();
   await userEvent.keyboard("x");
 };
 
@@ -35,10 +36,10 @@ export const Duplicate: Story = { name: "Looks like a duplicate", render: () => 
 export const SeveralSelected: Story = {
   name: "Several selected",
   render: () => <Fixture />,
-  play: async () => {
-    await check(/^Route design/);
-    await check(/^Inventory optimization/);
-    await check(/^Capacity planning/);
+  play: async ({ canvasElement }) => {
+    await check(canvasElement, /^Route design/);
+    await check(canvasElement, /^Inventory optimization/);
+    await check(canvasElement, /^Capacity planning/);
   },
 };
 
@@ -47,9 +48,9 @@ export const Review: Story = { name: "One at a time", render: () => <Fixture que
 export const Reject: Story = {
   name: "Reject with a note",
   render: () => <Fixture query={`item=${SKILL_IDS.recall}`} />,
-  play: async () => {
-    await page().findByRole("heading", { name: "Lot traceability and recalls" });
-    const more = await page().findAllByRole("button", { name: "More for Lot traceability and recalls" });
+  play: async ({ canvasElement }) => {
+    await inPane(canvasElement).findByRole("heading", { name: "Lot traceability and recalls" });
+    const more = await inPane(canvasElement).findAllByRole("button", { name: "More for Lot traceability and recalls" });
     await userEvent.click(more.at(-1)!);
     await userEvent.click(await page().findByRole("menuitem", { name: /^Reject with a note/ }));
   },
@@ -58,8 +59,8 @@ export const Reject: Story = {
 export const Edit: Story = {
   name: "Approved, editing",
   render: () => <Fixture query={`tab=approved&item=${SKILL_IDS.sop}`} leftOut={[SKILL_IDS.postgres]} />,
-  play: async () => {
-    await page().findByRole("heading", { name: "Sales and operations planning" });
+  play: async ({ canvasElement }) => {
+    await inPane(canvasElement).findByRole("heading", { name: "Sales and operations planning" });
     await userEvent.keyboard("e");
   },
 };
@@ -69,8 +70,8 @@ export const Approved: Story = { render: () => <Fixture query={`tab=approved&ite
 export const ItemMenu: Story = {
   name: "Skill ⋯",
   render: () => <Fixture query={`tab=approved&item=${SKILL_IDS.sop}`} />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "More for Sales and operations planning" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Sales and operations planning" }));
   },
 };
 

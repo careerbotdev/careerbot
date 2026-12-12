@@ -8,10 +8,10 @@ import { Icons } from "@/components/icons";
 import { usd } from "./settings/Budgets";
 import { Tag } from "./site/Tag";
 import { INVITE, SIGN_IN } from "./site/words";
-import { linkLook, OAuthButtons, type OAuthProvider, SignInFrame, SignInHeading } from "./signInParts";
+import { Agreement, linkLook, OAuthButtons, type OAuthProvider, SignInFrame, SignInHeading } from "./signInParts";
 
-// An invite's page on careerbot.dev (/invite/<token>; Invite in Paper's Sign in and getting started): what the beta is
-// (AI included up to the monthly allowance, no charge, invite-only) and Google and GitHub, for the invited email. An
+// An invite's page on careerbot.dev (/invite/<token>; Invite in Paper's Sign in and getting started): what its plan
+// includes (AI up to its monthly allowance, and its price or no charge) and Google and GitHub, for the invited email. An
 // invite that expired, was withdrawn or used, or a link that's no invite's, says so and still offers sign-in for
 // people who already signed up. A refused sign-in says why: another account than the invited one, or suspended.
 
@@ -49,7 +49,7 @@ export function InviteScreen({
         <p className="pt-3 text-site-body-lg-sm leading-site-body-lg-sm text-muted">{words.body}</p>
         {welcome && (
           <ul aria-label="Included" className="flex flex-col gap-2 pt-5">
-            {INVITE.included(invite.allowanceUsd === null ? null : usd(invite.allowanceUsd)).map((line) => (
+            {INVITE.included(invite.allowanceUsd === null ? null : usd(invite.allowanceUsd), invite.offer.price ? `${usd(invite.offer.price.cents / 100)} a ${invite.offer.price.interval}` : null).map((line) => (
               <li key={line} className="flex items-center gap-2.5 text-site-note leading-site-note text-text">
                 <Icons.approve aria-hidden className="size-4 shrink-0 text-good" />
                 {line}
@@ -71,6 +71,7 @@ export function InviteScreen({
         ) : (
           <div className={`w-full ${failed ? "pt-4" : "pt-8"}`}>
             <OAuthButtons methods={methods} going={going} invited onSignIn={onSignIn} />
+            <Agreement />
           </div>
         )}
       </div>

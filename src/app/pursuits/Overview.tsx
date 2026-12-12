@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useState } from "react";
 import { api } from "../../../convex/_generated/api";
@@ -18,11 +18,12 @@ import { toast } from "@/components/Toast";
 import { Snooze } from "../today/Snooze";
 import { day } from "./dates";
 import { type FollowUp, FollowUpDraft } from "./FollowUp";
+import { WhatYouKnow } from "./Known";
 import { type Pursuit, reminderTitle } from "./words";
 
 // A pursuit's Overview: its next step (the reminder due, with Snooze and what marks it done; else their own step or
 // the one it suggests, which they can change), Choose a path while it's being prepared, the follow-up when one is due
-// or waiting to be sent, the interview day, and the timeline. A closed pursuit shows how it ended, its notes and the
+// or waiting to be sent, the interview day, What you know on an internal move (Known.tsx), and the timeline. A closed pursuit shows how it ended, its notes and the
 // timeline.
 
 const failed = (e: unknown, fallback: string) => toast({ message: e instanceof ConvexError ? String(e.data) : fallback, icon: "failed" });
@@ -70,6 +71,7 @@ export function PursuitOverview({ p, f, due, step = true, onPeople }: { p: Pursu
           />
         </div>
       )}
+      {p.internal.on && <WhatYouKnow p={p} />}
       <Timeline p={p} />
     </div>
   );
@@ -246,17 +248,19 @@ export function Notes({ subject, heading = true }: { subject: { kind: "pursuit";
 
 // What happened, newest first, dated.
 export function Timeline({ p }: { p: Pursuit }) {
+  const history = usePaginatedQuery(api.pursuits.timeline, p.pagedTimeline ? { id: p.id } : "skip", { initialNumItems: 24 });
   return (
     <section aria-label="Timeline" className="flex flex-col gap-2">
       <Text size="label">Timeline</Text>
       <ol className="flex flex-col gap-1.5">
-        {p.timeline.map((e, i) => (
+        {(p.pagedTimeline ? history.results : p.timeline).map((e, i) => (
           <li key={i} className="flex gap-4 text-body-sm leading-body-sm">
             <span className="w-14 shrink-0 text-muted tabular-nums">{day(e.at)}</span>
             <span className="min-w-0 text-text">{timelineWords(e, day)}</span>
           </li>
         ))}
       </ol>
+      {history.status === "CanLoadMore" && <Button detail="Show the next 24 events on this timeline." note="Free" variant="ghost" size="sm" onClick={() => history.loadMore(24)}>Earlier events</Button>}
     </section>
   );
 }

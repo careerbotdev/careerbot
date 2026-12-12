@@ -1,9 +1,17 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import schema from "./schema";
 import { ensureWorkspace } from "./workspaces";
+
+// Rejected facts steering a read is a fact feature: that test switches facts on (factsSwitch); the rest run as
+// shipped, with facts off.
+const facts = vi.hoisted(() => ({ on: false }));
+vi.mock("./factsSwitch", () => ({ factsOn: () => facts.on }));
+beforeEach(() => {
+  facts.on = false;
+});
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -35,6 +43,17 @@ test("saving without changes doesn't add a version", async () => {
   const id = await asA.mutation(api.narratives.create, { kind: "career", title: "Acme", body: "same" });
   await asA.mutation(api.narratives.save, { id, title: "Acme", body: "same" });
   expect((await asA.query(api.narratives.get, { id }))?.versions).toHaveLength(1);
+});
+
+test("an interrupted save can retry, but a stale draft cannot replace a concurrent edit", async () => {
+  const { asA } = await setup();
+  const id = await asA.mutation(api.narratives.create, { kind: "career", title: "Acme", body: "original" });
+  const edit = { id, title: "Acme", body: "revision", expectedVersion: 1 };
+  await asA.mutation(api.narratives.save, edit);
+  await expect(asA.mutation(api.narratives.save, edit)).resolves.toBe(2);
+  await expect(asA.mutation(api.narratives.save, { ...edit, body: "other edit" })).rejects.toThrow("newer version");
+  expect(await asA.query(api.narratives.get, { id })).toMatchObject({ body: "revision", version: 2 });
+  await expect(asA.mutation(api.narratives.save, { ...edit, body: "merged", expectedVersion: 2 })).resolves.toBe(3);
 });
 
 test("restoring an old version adds it as the newest, without losing history", async () => {
@@ -91,7 +110,10 @@ test("deleting a narrative keeps its facts, flagged, and only works in your work
   expect(items.find((i) => i._id === factId)).toMatchObject({ status: "approved", data: { sourceDeleted: "Acme" } });
 });
 
-test("deleting a story takes its passages out of every item; what the person approved stays, unreviewed facts wait flagged, rejections resting on it alone go", async () => {
+test("deleting a story takes its passages out of every item; what the person approved stays, unreviewed facts wait flagged, rejections resting on it alone go", async ({ onTestFinished }) => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  facts.on = true;
   const { t, asA } = await setup();
   const acme = await asA.mutation(api.narratives.create, { kind: "career", title: "Acme", body: "At Acme I rebuilt onboarding and cut churn." });
   const beta = await asA.mutation(api.narratives.create, { kind: "career", title: "Beta", body: "I rebuilt onboarding at Acme." });
@@ -114,6 +136,8 @@ test("deleting a story takes its passages out of every item; what the person app
     const contender = { model: "test/model", status: "done" as const, output };
     await ctx.db.insert("comparisons", { workspaceId, task: "extract", narrativeId: acme, narrativeTitle: "Acme", narrativeVersion: 1, contenders: [contender], at: 0 });
     const kept = await ctx.db.insert("comparisons", { workspaceId, task: "extract", narrativeId: beta, narrativeTitle: "Beta", narrativeVersion: 1, contenders: [contender], at: 0 });
+    const more = await ctx.db.insert("comparisons", { workspaceId, task: "extract", narrativeId: acme, narrativeTitle: "Acme", narrativeVersion: 1, contenders: [contender], at: 2 });
+    for (const comparisonId of [kept, more]) await ctx.db.insert("comparisonOutputs", { workspaceId, comparisonId, index: 0, output: { raw: "Result" } });
     return { workspaceId, both, approved, proposed, rejected, rejectedShared, insight, question, kept };
   });
   const guard = async () => (await t.query(internal.extract.inputs, { workspaceId: ids.workspaceId, narrativeId: beta })).rejected.map((r) => r.text);
@@ -139,6 +163,8 @@ test("deleting a story takes its passages out of every item; what the person app
   expect(get(ids.insight)).toMatchObject({ status: "approved", sources: [] });
   expect(get(ids.question)).toMatchObject({ status: "proposed", sources: [] });
   // A comparison that read the story goes with it; one that read another story stays.
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await t.run((ctx) => ctx.db.query("comparisonOutputs").collect())).map((c) => c.comparisonId)).toEqual([ids.kept]);
   expect((await t.run((ctx) => ctx.db.query("comparisons").collect())).map((c) => c._id)).toEqual([ids.kept]);
 });
 
@@ -156,6 +182,8 @@ async function provenance() {
     const role = await ctx.db.insert("items", { workspaceId, kind: "role", status: "approved", roleKey: "acme", data: { key: "acme", title: "Analyst", employer: "Acme" }, sources: from(acme), at: 0 });
     const sharedRole = await ctx.db.insert("items", { workspaceId, kind: "role", status: "approved", roleKey: "bc", data: { key: "bc", title: "Operations Lead", employer: "Brightwater Provisions" }, sources: from(acme, side), at: 0 });
     await ctx.db.insert("items", { workspaceId, kind: "project", status: "approved", projectKey: "tool", data: { name: "ZIP tool", repo: "a/tool", url: "u" }, sources: [], at: 0 });
+    // A change this story proposed to a role already approved.
+    const roleChange = await ctx.db.insert("items", { workspaceId, kind: "role", status: "proposed", roleKey: "bc", data: { key: "bc", title: "Operations Lead", employer: "Brightwater Provisions", skills: ["Planning"] }, sources: from(acme), at: 0 });
     const waiting = await fact("proposed", "Waiting.", from(acme));
     const waitingShared = await fact("proposed", "Waiting, also Side.", from(acme, side), { roleKey: "bc" });
     const approved = await fact("approved", "Approved.", from(acme));
@@ -169,7 +197,7 @@ async function provenance() {
     const insight = await ctx.db.insert("items", { workspaceId, kind: "insight", status: "proposed", data: { text: "You wait.", factIds: [waiting] }, sources: from(acme), at: 0 });
     const bullet = { text: "Did it.", factIds: [inResume] };
     await ctx.db.insert("resumes", { workspaceId, doc: { summary: "", experience: [{ roleKey: "acme", employer: "Acme", title: "Analyst", bullets: [bullet] }], skills: [] }, model: "m", at: 1 });
-    return { role, sharedRole, waiting, waitingShared, approved, inResume, approvedShared, projectBacked, rejected, note, question, questionOnKept, insight };
+    return { role, sharedRole, roleChange, waiting, waitingShared, approved, inResume, approvedShared, projectBacked, rejected, note, question, questionOnKept, insight };
   });
   const left = async () => new Set((await t.run((ctx) => ctx.db.query("items").collect())).map((i) => String(i._id)));
   return { t, asA, acme, side, ids, left };
@@ -180,7 +208,7 @@ test("what deleting a story would take: counts only what it alone backs, and nam
   expect(await asA.query(api.narratives.removal, { id: acme })).toEqual({
     versions: 1,
     notes: 0,
-    unreviewed: { facts: 1, roles: 0, insights: 1, questions: 1 },
+    unreviewed: { facts: 1, roles: 1, insights: 1, questions: 1 },
     // The question on an approved fact goes only with that fact.
     approved: { facts: 2, roles: 1, insights: 0, questions: 1 },
     inResumes: 1,
@@ -194,7 +222,7 @@ test("deleting a story as offered: what's waiting goes, what's approved stays, a
   const { t, asA, side, acme, ids, left } = await provenance();
   expect(await asA.mutation(api.narratives.remove, { id: acme, unreviewed: true, approved: false })).toEqual({ facts: 1 });
   const kept = await left();
-  for (const gone of [ids.waiting, ids.question, ids.insight, ids.rejected]) expect(kept.has(gone)).toBe(false);
+  for (const gone of [ids.waiting, ids.roleChange, ids.question, ids.insight, ids.rejected]) expect(kept.has(gone)).toBe(false);
   for (const stays of [ids.role, ids.sharedRole, ids.waitingShared, ids.approved, ids.inResume, ids.approvedShared, ids.projectBacked, ids.note, ids.questionOnKept]) expect(kept.has(stays)).toBe(true);
   const items = await t.run((ctx) => ctx.db.query("items").collect());
   expect(items.flatMap((i) => i.sources).every((s) => s.narrativeId === side)).toBe(true);

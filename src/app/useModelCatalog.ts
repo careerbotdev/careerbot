@@ -22,14 +22,18 @@ export function useModelCatalog() {
 
 const price = (n: number) => `$${n < 0.01 && n > 0 ? n.toFixed(3) : n.toFixed(2)}`;
 
-// Tasks that read structured replies need models that support JSON output.
-export function modelOptions(models: CatalogModel[] | undefined, needsJson: boolean): ComboboxOption[] {
+// Tasks that read structured replies need chat models that support JSON output. Decision models (they answer typed
+// questions with a probability, not text) are offered only where a task can take one (`decisions`, aiTasks.DECISIONS_OK),
+// marked as such; their answers are free, so only what they read is priced.
+export function modelOptions(models: CatalogModel[] | undefined, needsJson: boolean, decisions = false): ComboboxOption[] {
   return (models ?? [])
-    .filter((m) => !needsJson || m.json)
+    .filter((m) => (m.decisions ? decisions : !needsJson || m.json))
     .map((m) => ({
       value: m.id,
       label: m.name,
-      detail: `${price(m.inPerM)} in · ${price(m.outPerM)} out per million tokens${m.reasoning ? " · reasoning" : ""}`,
+      detail: m.decisions
+        ? `Decision model · ${price(m.inPerM)} per million tokens read`
+        : `${price(m.inPerM)} in · ${price(m.outPerM)} out per million tokens${m.reasoning ? " · reasoning" : ""}`,
     }));
 }
 

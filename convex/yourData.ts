@@ -1,8 +1,9 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id, TableNames } from "./_generated/dataModel";
+import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { httpAction, internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
+import { recordUsage } from "./adminTotals";
 import { DEMO_REFUSAL } from "./demoRefusal";
 import { planFor } from "./drive";
 import { CHUNK_BYTES, MAX_IMPORT_BYTES, STALLED_MS, TOO_LARGE } from "./exportRules";
@@ -408,6 +409,31 @@ export const clearSettings = internalMutation({
   },
 });
 
+// Defense-in-depth on untrusted import files: strip deployment-local billing/platform fields and clamp negatives so an
+// uploaded ZIP can never forge platform allowance credit or inject hosted platform AI cost into operator totals.
+function sanitizeImportRow(table: string, doc: Record<string, unknown>) {
+  if (table === "aiSpend") {
+    const out = { ...doc };
+    delete out.platformUsd;
+    delete out.platformHeld;
+    return { ...out, usd: Math.max(0, typeof out.usd === "number" && Number.isFinite(out.usd) ? out.usd : 0), held: 0 };
+  }
+  if (table === "usage") {
+    const out = { ...doc };
+    delete out.adminUsd;
+    delete out.adminPending;
+    delete out.platform;
+    delete out.reservedUsd;
+    delete out.remainingUsd;
+    delete out.leaseId;
+    if (out.state === "reserved") out.state = "settled";
+    if (typeof out.costUsd === "number") out.costUsd = Math.max(0, Number.isFinite(out.costUsd) ? out.costUsd : 0);
+    if (typeof out.credits === "number") out.credits = Math.max(0, Number.isFinite(out.credits) ? out.credits : 0);
+    return out;
+  }
+  return doc;
+}
+
 // A batch of rows, each with what it was in the file, written together with the row so it never goes in twice.
 export const insertRows = internalMutation({
   args: { importId: v.id("imports"), table: v.string(), rows: v.array(v.object({ old: v.string(), doc: v.any(), later: v.array(v.string()) })), step: v.string(), done: v.number() },
@@ -421,7 +447,9 @@ export const insertRows = internalMutation({
         ids.push(already.id);
         continue;
       }
-      const id = await ctx.db.insert(table as TableNames, { ...doc, workspaceId } as never);
+      const clean = sanitizeImportRow(table, doc);
+      const id = await ctx.db.insert(table as TableNames, { ...clean, workspaceId } as never);
+      if (table === "usage") await recordUsage(ctx, { ...clean, workspaceId, _id: id as Id<"usage"> } as Doc<"usage">);
       await ctx.db.insert("importIds", { workspaceId, importId, old, id, later });
       ids.push(id);
     }
@@ -460,7 +488,7 @@ export const importFinished = internalMutation({
       name: v.string(),
       began: v.number(),
       setupHidden: v.optional(v.boolean()),
-      setupSkipped: v.optional(v.array(v.union(v.literal("drive"), v.literal("apollo"), v.literal("people")))),
+      setupSkipped: v.optional(v.array(v.union(v.literal("drive"), v.literal("apollo"), v.literal("people"), v.literal("seeds")))),
       toursOffered: v.optional(v.array(v.string())),
     }),
     result: v.object({ rows: v.number(), files: v.number(), left: v.number(), omitted: v.array(v.object({ kind: v.string(), n: v.number() })) }),

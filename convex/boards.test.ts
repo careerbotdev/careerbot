@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import { type Board, boardsIn, interleave, pageText, payFromText, publicHost, readBoard, readDescription, setSearchTitles } from "./boards";
+import { type Board, boardsIn, boundedText, directEmployersAt, get, interleave, PAGE_BYTES, pageText, payFromText, publicHost, readBoard, readDescription, viaReader } from "./boards";
 
 test("job boards are found in a page's links", () => {
   const html = `<a href="https://boards.greenhouse.io/copperlinerobotics">Jobs</a> <a href="https://jobs.ashbyhq.com/loadstar/123">x</a> <script src="https://boards.greenhouse.io/embed/job_board/js?for=acme"></script> <a href="https://jobs.lever.co/kestrelfreight">`;
@@ -16,6 +16,67 @@ test("page text drops scripts and markup and keeps the meta description", () => 
 test("only public hostnames are fetched", () => {
   for (const h of ["scale.com", "job-boards.greenhouse.io"]) expect(publicHost(h)).toBe(true);
   for (const h of ["localhost", "127.0.0.1", "10.0.0.5", "169.254.169.254", "db.internal", "printer.local", "[::1]", "a"]) expect(publicHost(h)).toBe(false);
+});
+
+test("bounded page reads trim an oversized chunk and cancel without reading the rest", async () => {
+  const cancel = vi.fn();
+  const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => controller.enqueue(new TextEncoder().encode("useful prefix".repeat(100))));
+  const response = new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 }));
+  const text = vi.spyOn(response, "text");
+  expect(await boundedText(response, 6)).toBe("useful");
+  expect(pull).toHaveBeenCalledTimes(1);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(text).not.toHaveBeenCalled();
+});
+
+test("bounded page reads preserve UTF-8 across chunks and count bytes rather than characters", async () => {
+  const bytes = new TextEncoder().encode("A€B");
+  const cancel = vi.fn();
+  let at = 0;
+  const response = new Response(new ReadableStream({
+    pull(controller) {
+      controller.enqueue(bytes.subarray(at, ++at));
+    },
+    cancel,
+  }, { highWaterMark: 0 }));
+  expect(await boundedText(response, 4)).toBe("A€");
+  expect(at).toBe(4);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(await boundedText(new Response("A€B"))).toBe("A€B");
+  expect(await boundedText(null)).toBe("");
+  expect(await boundedText(new Response(null))).toBe("");
+});
+
+test("failed page streams remain unreadable and are cancelled", async () => {
+  const cancel = vi.fn();
+  const reader = { read: vi.fn().mockRejectedValue(new Error("body failed")), cancel: cancel.mockResolvedValue(undefined) };
+  const response = { body: { getReader: () => reader } } as unknown as Response;
+  expect(await boundedText(response)).toBe("");
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+test("reader responses are bounded but retain normal Markdown and site refusal handling", async () => {
+  const cancel = vi.fn();
+  const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => controller.enqueue(new TextEncoder().encode("Useful page\n".padEnd(PAGE_BYTES + 100, "x"))));
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 })))
+    .mockResolvedValueOnce(new Response("[Careers](https://jobs.lever.co/acme)"))
+    .mockResolvedValueOnce(new Response("Warning: Target URL returned error 403: Forbidden"));
+  vi.stubGlobal("fetch", fetch);
+  const text = await viaReader("https://acme.com");
+  expect(text).toHaveLength(PAGE_BYTES);
+  expect(text.startsWith("Useful page\n")).toBe(true);
+  expect(pull).toHaveBeenCalledTimes(1);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(await viaReader("https://acme.com")).toBe("[Careers](https://jobs.lever.co/acme)");
+  expect(await viaReader("https://acme.com")).toBe("");
+  expect(String(fetch.mock.calls[0][0])).toBe("https://r.jina.ai/https://acme.com");
+});
+
+test("public-host checks still reject a redirect into an internal host", async () => {
+  const fetch = vi.fn(async () => new Response(null, { status: 302, headers: { location: "https://db.internal/page" } }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await get("https://acme.com")).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 test("newer job boards are recognised in links", () => {
@@ -161,8 +222,7 @@ async function replay(provider: Board["provider"]) {
       return new Response(r.body, { status: r.status, headers: { "content-type": r.contentType, ...(r.location ? { location: r.location } : {}) } });
     }),
   );
-  setSearchTitles(["Software Engineer"]);
-  const read = (await readBoard({ ...rec.board, url: "" }))!;
+  const read = (await readBoard({ ...rec.board, url: "" }, ["Software Engineer"]))!;
   const description = (await readDescription(read.board, read.jobs[0]))!;
   return { read, first: read.jobs[0], description };
 }
@@ -260,7 +320,45 @@ test("pay given only as words is kept only when its currency and period are cert
   expect(payFromText("USD 25-30 per hour")).toEqual({ min: 25, max: 30, currency: "USD", period: "hour" });
   expect(payFromText("€60k–€75k annually")).toEqual({ min: 60000, max: 75000, currency: "EUR", period: "year" });
   expect(payFromText("£450 a day")).toEqual({ min: 450, max: 450, currency: "GBP", period: "day" });
+  expect(payFromText("From USD 150k")).toEqual({ min: 150000, currency: "USD", period: "year" });
+  expect(payFromText("Up to USD 150k")).toEqual({ max: 150000, currency: "USD", period: "year" });
   expect(payFromText("£450")).toBeUndefined();
   expect(payFromText("Competitive")).toBeUndefined();
   expect(payFromText("USD 100,000 - 120,000 plus 10% bonus")).toBeUndefined();
+});
+
+// A fictional group's DirectEmployers career site: its page names the site and its companies; its search lists 15 a page.
+function directEmployersSite(total: number) {
+  const calls: URL[] = [];
+  const page = `<html><script>window.__NUXT__.config={public:{filters:[{display:"Companies",key:"company2",name:"company2",solr_queries:{"Fernhill Foods":"company_exact:(\\"Fernhill Foods\\")",Kestrel:"company_exact:(\\"Kestrel\\")"}}],source:"solr","x-origin":"careers.fernhillgroup.com"}}</script><img src="https://seo.nlx.org/fernhill/logo.webp"></html>`;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const u = new URL(String(input));
+      calls.push(u);
+      if (u.hostname === "careers.fernhillgroup.com") return new Response(page, { headers: { "content-type": "text/html" } });
+      if (u.hostname !== "prod-search-api.jobsyn.org" || (init?.headers as Record<string, string>)["x-origin"] !== "careers.fernhillgroup.com" || u.searchParams.get("company2") !== "Fernhill Foods") return new Response("", { status: 404 });
+      const n = Number(u.searchParams.get("page"));
+      const jobs = Array.from({ length: Math.max(0, Math.min(15, total - (n - 1) * 15)) }, (_, i) => ({ guid: `G${(n - 1) * 15 + i}`, title_exact: `Planner ${(n - 1) * 15 + i}`, location_exact: i ? "Columbus, OH" : "Remote, OH", date_new: "2026-11-01T12:00:00Z", description: "Plans   production.\n\n\n\nApply now." }));
+      return Response.json({ jobs, pagination: { total, has_more_pages: n * 15 < total } });
+    }),
+  );
+  return calls;
+}
+
+test("a DirectEmployers career site: the link's company picks the site's filter, and every page of its roles is read with descriptions", async () => {
+  directEmployersSite(32);
+  const board = (await directEmployersAt("careers.fernhillgroup.com/companies/fernhill-foods/jobs/"))!;
+  expect(board).toEqual({ provider: "directemployers", slug: "careers.fernhillgroup.com|company2|Fernhill Foods", url: "" });
+  const read = (await readBoard(board))!;
+  expect([read.jobs.length, read.total, read.board.url]).toEqual([32, 32, "https://careers.fernhillgroup.com/jobs/?company2=Fernhill%20Foods"]);
+  expect(read.jobs[0]).toEqual({ title: "Planner 0", url: "https://careers.fernhillgroup.com/G0/job/", location: "Remote, OH", remote: true, externalId: "G0", postedAt: Date.parse("2026-11-01T12:00:00Z"), description: "Plans production.\n\nApply now." });
+  expect((await readDescription(read.board, read.jobs[31]))?.text).toBe("Plans production.\n\nApply now.");
+});
+
+test("a group's site with no company named in the link, or a page that isn't such a site, is no board", async () => {
+  directEmployersSite(1);
+  expect(await directEmployersAt("https://careers.fernhillgroup.com/jobs/")).toBeNull();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Careers at Acme</html>", { headers: { "content-type": "text/html" } })));
+  expect(await directEmployersAt("https://careers.acme.com")).toBeNull();
 });

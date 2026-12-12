@@ -293,16 +293,17 @@ export function gateProblems({
     const shown = releasable.slice(0, 5).join(", ") + (releasable.length > 5 ? ` and ${releasable.length - 5} more` : "");
     return [`${shown} changed since the last release, with no new change file in ${CHANGES}/. Add one (docs/BUILD.md, "Releases").`];
   }
-  if (added.some((c) => c.reviewed)) return [];
+  // Map and setup changes are release-wide: they cannot be attributed to an individual note.
+  if (added.every((c) => c.reviewed)) return [];
   const problems: string[] = [];
   if (mapAdded.length && largestBump(added) === "patch")
     problems.push(
-      `The system map gains ${mapAdded.slice(0, 5).join(", ")}${mapAdded.length > 5 ? " and more" : ""}, but the change files only say patch. Make the change minor, or set reviewed: true if patch is right.`,
+      `The system map gains ${mapAdded.slice(0, 5).join(", ")}${mapAdded.length > 5 ? " and more" : ""}, but the change files only say patch. Make the change minor, or confirm patch is right with reviewed: true on every new change file.`,
     );
   const setup = changed.map((c) => c.path).filter((p) => p === ".env.example" || p === "compose.yaml");
   if (setup.length && added.every((c) => c.selfHost === null))
     problems.push(
-      `${setup.join(" and ")} changed, but no change file says what self-hosters do (selfHost). Add the steps, or set reviewed: true if they need none.`,
+      `${setup.join(" and ")} changed, but no change file says what self-hosters do (selfHost). Add the steps, or confirm none are needed with reviewed: true on every new change file.`,
     );
   return problems;
 }

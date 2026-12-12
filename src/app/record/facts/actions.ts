@@ -3,6 +3,7 @@
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { MenuEntry } from "@/components/Menu";
+import { COMBINE_WITH, combinable } from "./CombinePicker";
 import { toast } from "@/components/Toast";
 import { act, connectedOf, type Fact, failed, FREE_UNDO, type RecordData, roleName, short } from "./shared";
 
@@ -61,13 +62,14 @@ export function useFactActions(r: RecordData | undefined, f: Fact | undefined): 
   };
 }
 
-// What opens in place for a fact: its words to edit, a note to rewrite it with, or why it's rejected (Reject with a note).
-export type FactFields = { edit: () => void; context: () => void; why: () => void; open?: () => void };
+// What opens in place for a fact: its words to edit, a note to rewrite it with, why it's rejected (Reject with a
+// note), and Combine with…'s picker (with what combining costs).
+export type FactFields = { edit: () => void; context: () => void; why: () => void; open?: () => void; combine?: { open: () => void; cost: string } };
 
-// The fact's ⋯ menu (and its right-click menu): Edit, Add context or rewrite, Move to role, Approve or Undo approval,
-// Reject (at once) and Reject with a note (asks why first) or Restore, and Keep it or Not the same work when those apply.
-// `notes`: the notes on what approves it (Approve, Edit) and rejects it, which say when that starts a fresh look
-// (record/freshLook).
+// The fact's ⋯ menu (and its right-click menu): Edit, Add context or rewrite, Combine with…, Move to role, Approve or
+// Undo approval, Reject (at once) and Reject with a note (asks why first) or Restore, and Keep it or Not the same work
+// when those apply. `notes`: the notes on what approves it (Approve, Edit) and rejects it, which say when that starts a
+// fresh look (record/freshLook).
 export function factMenu(r: RecordData, f: Fact, a: FactActions, fields: FactFields, cost: string, notes: { approve: string; reject: string }): MenuEntry[] {
   const rejected = f.status === "rejected";
   const roles = f.projectKey ? [] : r.roles.filter((x) => x.roleKey && x.roleKey !== f.roleKey && x.status !== "rejected");
@@ -84,8 +86,21 @@ export function factMenu(r: RecordData, f: Fact, a: FactActions, fields: FactFie
       detail: EXPLAIN.rewrite.detail,
       note: cost,
       onSelect: fields.context,
-      ...(suggestion ? { disabled: true, reason: f.data.suggestion?.pending ? "A rewrite is being written" : "A rewrite is waiting" } : {}),
+      ...(!f.counts ? { disabled: true, reason: "Restore its story or project before rewriting" } : suggestion ? { disabled: true, reason: f.data.suggestion?.pending ? "A rewrite is being written" : "A rewrite is waiting" } : {}),
     },
+    ...(fields.combine && !rejected
+      ? [
+          {
+            label: "Combine with…",
+            icon: "builtOn" as const,
+            hint: fields.combine.cost,
+            detail: COMBINE_WITH,
+            note: fields.combine.cost,
+            onSelect: fields.combine.open,
+            ...(combinable(r, f).length ? {} : { disabled: true, reason: `No other approved facts on this ${f.projectKey ? "project" : "role"}` }),
+          },
+        ]
+      : []),
     ...(roles.length
       ? [{ label: "Move to role", icon: "roles" as const, items: roles.map((x) => ({ label: roleName(x), onSelect: () => a.move(x.roleKey!) })) }]
       : []),
@@ -108,6 +123,6 @@ export function factMenu(r: RecordData, f: Fact, a: FactActions, fields: FactFie
 export const EXPLAIN = {
   edit: { detail: "Your wording, approved as you write it.", note: FREE_UNDO },
   sources: { detail: "Opens where the fact came from and how its wording changed.", note: "Free" },
-  rewrite: { detail: "Writes a new wording from the fact, its sources and your note, for you to approve or reject." },
+  rewrite: { detail: "Suggests fresh wording for this record fact from its current meaning, sources and your corrections. It does not reread for new facts or edit resume bullets. Accept or reject the suggestion; history keeps the old wording." },
   context: "Say what it leaves out (“a team of three, and I led it”) or how to say it (“lead with the savings”).",
 };

@@ -7,6 +7,10 @@ import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
 
+// What a story's facts do when it's rejected or read again: pinned on, the contract for the dormant facts-on code
+// (factsSwitch).
+vi.mock("./factsSwitch", () => ({ factsOn: () => true }));
+
 const modules = import.meta.glob("./**/*.ts");
 const modelReply = (o: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(o) } }], usage: { cost: 0.001 } });
 
@@ -65,8 +69,8 @@ async function setup() {
   const fact = async (text: string) => (await items()).find((i) => i.kind === "fact" && i.data.text === text)!;
   const all = () => t.run(async (ctx) => ctx.db.query("items").withIndex("by_workspace_kind_status", (q) => q.eq("workspaceId", a.w)).collect());
   const statusOf = async (text: string) => (await all()).find((i) => i.kind === "fact" && i.data.text === text)?.status;
-  // What every reader of the approved record gets: the resume's inputs and the questions check's.
-  const counted = async () => (await t.query(internal.resume.inputs, { workspaceId: a.w })).record.facts.map((f) => f.text).sort();
+  // What every reader of the approved record gets (approvedRecord, as follow-up questions read it).
+  const counted = async () => (await t.query(internal.followups.inputs, { workspaceId: a.w })).record.facts.map((f) => f.text).sort();
   return { t, a, asA, asB, acme, beta, read, readAgain, items, fact, statusOf, counted, sent };
 }
 

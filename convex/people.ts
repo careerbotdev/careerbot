@@ -7,18 +7,23 @@ import { modelFor } from "./aiSettings";
 import { BUDGET_REACHED, type BudgetReached } from "./budgets";
 import { CONTACT_GROUPS, type ContactGroup, grouped, groupOf, inOrder, RECRUITING_TITLES, teamTitle } from "./contactGroups";
 import { apollo, chatJson, spendingFor } from "./metering";
-import { type ReplySchema, strictObject, string, strings } from "./replyJson";
+import { type ReplySchema, strictObject, string } from "./replyJson";
 import { change, own } from "./pursuits";
+import { undoEvent } from "./pursuitHistory";
 import { beforeConversation, PURSUIT_STATUSES } from "./pursuitSteps";
-import { outreachStyle, PLAIN_LANGUAGE } from "./writingGuides";
+import { claimSources, requireCurrent, STORY_QUOTES } from "./recordContext";
+import { storiesOf, storiesText, TELL_FIRST } from "./resume";
+import { storySource } from "./resumeDoc";
+import { outreachStyle, PLAIN_LANGUAGE, STORIES } from "./writingGuides";
 import { PEOPLE_BY_HAND } from "./findCompanies";
 import { requireWorkspace } from "./workspaces";
+import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
 
 // Contacts at a pursuit's company, only when they ask. Finding them is free Apollo searches, for all three groups
 // (contactGroups.ts); an email is revealed only for the person they choose (1 credit), through metering, so it never
 // goes past the Apollo balance or their own cap and nothing is spent when the balance can't be read. An outreach
-// message is written from the approved record; they send it from their own email and mark it sent. Each step goes on
-// the pursuit's timeline.
+// message is written from their stories and the approved record; they send it from their own email and mark it sent.
+// Each step goes on the pursuit's timeline.
 
 // The leaders search: who could be the hiring manager.
 const SENIORITIES = ["owner", "founder", "c_suite", "partner", "vp", "head", "director", "manager"];
@@ -171,14 +176,14 @@ export const setGroup = mutation({
 });
 
 // The contacts found for a pursuit, in their groups (Hiring manager, Team, Recruiting) and the order found, with the
-// approved facts their drafts cite.
+// stories (and, on drafts from before, approved facts) their drafts cite.
 export const list = query({
   args: { pursuitId: v.id("pursuits") },
   handler: async (ctx, { pursuitId }) => {
     const { workspaceId } = await requireWorkspace(ctx);
     const p = await own(ctx, workspaceId, pursuitId);
     const rows = inOrder(p.title, await ctx.db.query("contacts").withIndex("by_pursuit", (q) => q.eq("pursuitId", pursuitId)).collect());
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
+    const runs = await Promise.all(rows.map((c) => jobsOfKind(ctx, workspaceId, "outreach").filter((q) => q.eq(q.field("args.contactId"), c._id)).first()));
     const facts: Record<string, string> = {};
     for (const id of new Set(rows.flatMap((c) => c.draft?.factIds ?? []))) {
       const f = await ctx.db.get(id as Id<"items">);
@@ -186,8 +191,9 @@ export const list = query({
     }
     return {
       facts,
-      people: rows.map((c) => {
-        const last = jobs.find((j) => j.kind === "outreach" && j.args.contactId === c._id);
+      stories: (await storiesOf(ctx, workspaceId)).names,
+      people: rows.map((c, index) => {
+        const last = runs[index];
         return {
           id: c._id,
           name: c.name,
@@ -204,6 +210,7 @@ export const list = query({
           sent: [...(c.sent ?? [])].reverse(),
           draftSent: !!c.draft && (c.sent ?? []).some((x) => x.at >= c.draft!.at),
           writing: last?.status === "queued" || last?.status === "running",
+          ...(last?.status === "paused" ? { paused: { jobId: last._id, error: last.error ?? null } } : {}),
           failed: last?.status === "failed" ? (last.error ?? "") : null,
         };
       }),
@@ -240,8 +247,8 @@ export const draft = mutation({
     const { workspaceId } = await requireWorkspace(ctx);
     const c = await ctx.db.get(contactId);
     if (!c || c.workspaceId !== workspaceId) throw new ConvexError("Not found.");
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
-    if (jobs.some((j) => j.kind === "outreach" && j.args.contactId === contactId && (j.status === "queued" || j.status === "running"))) return null;
+    const active = await pendingJobsOfKind(ctx, workspaceId, "outreach").filter((q) => q.eq(q.field("args.contactId"), contactId)).first();
+    if (active) return active.status === "paused" ? active._id : null;
     const jobId = await ctx.db.insert("jobs", { workspaceId, kind: "outreach", args: { contactId, pursuitId: c.pursuitId }, status: "queued", origin: "you" });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
     return jobId;
@@ -305,34 +312,35 @@ export const unmarkReplied = mutation({
     if (at === undefined) return;
     await ctx.db.patch(contactId, { repliedAt: undefined });
     const others = (await ctx.db.query("contacts").withIndex("by_pursuit", (q) => q.eq("pursuitId", p._id)).collect()).flatMap((x) => (x._id !== contactId && x.repliedAt !== undefined ? [x.repliedAt] : []));
-    const timeline = p.timeline.filter((e) => !(e.at === at && (e.event === "replied" || (e.event === "status" && e.status === "inConversation"))));
+    const undo = await undoEvent(ctx, p, "replied", at);
     const back = status && p.status === "inConversation" ? { status } : {};
-    await ctx.db.patch(p._id, { ...back, repliedAt: others.length ? Math.min(...others) : undefined, timeline });
+    await ctx.db.patch(p._id, { ...back, repliedAt: others.length ? Math.min(...others) : undefined, ...undo });
   },
 });
 
 // Written in the record's voice (writingGuides.outreachStyle).
-const SYSTEM = (style: string) => `You write an outreach message: a short first email from someone to one person at a company, about a role there or, when there's no open role, about the kind of work they're after. You get their approved career record (the only source of claims about them), the role (or what they're after), and who they are writing to.
+const SYSTEM = (style: string) => `You write an outreach message: a short first email from someone to one person at a company, about a role there or, when there's no open role, about the kind of work they're after. You get their stories and approved career record (the only source of claims about them), the role (or what they're after), and who they are writing to.
 
 It has four parts, in a few sentences, short enough to read on a phone:
 1. Who they are: one line, the strongest true framing for this role.
 2. Why this role: why this company and team, from the posting and what the company does.
-3. Why they fit: the one or two things from the record that matter most here.
+3. Why they fit: the one or two things they told that matter most here.
 4. One small ask that suits the person: of a hiring manager, a short call; of someone on the team, what the team needs or whether they'd pass the name on; of a recruiter, a place in the process or who the hiring manager is.
 
 When they already wrote to someone else there, this is a new message, not a copy; it may say so, never that the other person didn't answer. When they applied, say so in a clause; when they haven't, it may offer to. When there's no open role, "why this role" is why this company and team, and the ask is a short conversation about the team and roles to come.
 
-Give it a subject line. Never add a claim, number, tool or title the record doesn't have. First person; sign off with their name when it's given.
+Give it a subject line. Never add a claim, number, tool or title they didn't tell. First person; sign off with their name when it's given.
 
-List the ids of the approved facts it rests on ("factIds"), and say in a few words what each part says ("parts").
+${STORIES}
+Say in a few words what each part says ("parts").
 
 ${style}
 ${PLAIN_LANGUAGE}
 
-Reply with JSON only: {"subject": "...", "text": "...", "factIds": ["..."], "parts": {"who": "...", "why": "...", "fit": "...", "ask": "..."}}.`;
+Reply with JSON only: {"subject": "...", "text": "...", "quotes": [{"story": "...", "quote": "..."}], "parts": {"who": "...", "why": "...", "fit": "...", "ask": "..."}}.`;
 export const OUTREACH_SCHEMA: ReplySchema = {
   name: "outreach",
-  schema: strictObject({ subject: string, text: string, factIds: strings, parts: strictObject({ who: string, why: string, fit: string, ask: string }) }),
+  schema: strictObject({ subject: string, text: string, quotes: STORY_QUOTES, parts: strictObject({ who: string, why: string, fit: string, ask: string }) }),
 };
 
 // Who an outreach message is for: the contact, their group, whether the pursuit was applied to (and when), and the
@@ -358,8 +366,11 @@ export const outreachTarget = internalQuery({
 const parts = v.object({ who: v.string(), why: v.string(), fit: v.string(), ask: v.string() });
 
 export const saveDraft = internalMutation({
-  args: { contactId: v.id("contacts"), subject: v.string(), text: v.string(), factIds: v.array(v.string()), parts: v.optional(parts) },
+  args: { contactId: v.id("contacts"), subject: v.string(), text: v.string(), factIds: v.array(v.string()), sources: v.optional(v.array(storySource)), parts: v.optional(parts) },
   handler: async (ctx, { contactId, ...d }) => {
+    const c = await ctx.db.get(contactId);
+    if (!c) return;
+    await requireCurrent(ctx, c.workspaceId, d.sources ?? []);
     await ctx.db.patch(contactId, { draft: { ...d, at: Date.now() } });
   },
 });
@@ -371,7 +382,7 @@ export async function runOutreach(ctx: ActionCtx, job: Doc<"jobs">) {
   const c = await ctx.runQuery(internal.people.outreachTarget, { contactId });
   const g = await ctx.runQuery(internal.pursuits.grounding, { pursuitId });
   if (!c || !g) return null;
-  if (!g.record.facts.length) throw new Error("Approve some facts first; messages are written only from your approved record.");
+  if (!g.stories.length) throw new Error(TELL_FIRST);
   const choice = await modelFor(ctx, job.workspaceId, "outreach");
   const voice = await ctx.runQuery(internal.resume.recordVoice, { workspaceId: job.workspaceId });
   const who = `${c.name}${c.title ? `, ${c.title}` : ""}`;
@@ -381,7 +392,7 @@ export async function runOutreach(ctx: ActionCtx, job: Doc<"jobs">) {
   const role = g.role.open
     ? `The role: ${g.role.title} at ${g.role.company}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}\n\n${g.role.description ?? "(no description)"}`
     : `No open role: they're after ${g.role.title} work at ${g.role.company}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}`;
-  const reply = await chatJson<{ subject?: unknown; text?: unknown; factIds?: unknown; parts?: Record<string, unknown> }>(ctx, {
+  const reply = await chatJson<{ subject?: unknown; text?: unknown; quotes?: unknown; parts?: Record<string, unknown> }>(ctx, {
     workspaceId: job.workspaceId,
     purpose: "outreach",
     model: choice.model,
@@ -391,17 +402,16 @@ export async function runOutreach(ctx: ActionCtx, job: Doc<"jobs">) {
       { role: "system", content: SYSTEM(outreachStyle(voice)) },
       {
         role: "user",
-        content: `Their name: ${g.name ?? "(not given)"}\n\nTheir approved record (cite facts by id):\n${JSON.stringify(g.record)}\n\n${role}\n\nWriting to: ${who} (${group})${wrote}${applied}`,
+        content: `Their name: ${g.name ?? "(not given)"}\n\nTheir approved record:\n${JSON.stringify(g.record)}\n\n${storiesText(g.stories, g.goals)}\n\n${role}\n\nWriting to: ${who} (${group})${wrote}${applied}`,
       },
     ],
   });
-  const approved = new Set(g.record.facts.map((f) => String(f.id)));
   const out = reply.out;
   const text = typeof out.text === "string" ? out.text.trim() : "";
   if (!text) throw new Error("The reply wasn't a message. Try again.");
   const subject = typeof out.subject === "string" && out.subject.trim() ? out.subject.trim() : `${g.role.title}`;
-  const factIds = [...new Set((Array.isArray(out.factIds) ? out.factIds : []).map(String).filter((id) => approved.has(id)))];
+  const sources = claimSources(g.stories, out.quotes);
   const said = PART_KEYS.map((k) => (typeof out.parts?.[k] === "string" ? (out.parts[k] as string).trim() : ""));
-  await ctx.runMutation(internal.people.saveDraft, { contactId, subject, text, factIds, ...(said.every(Boolean) ? { parts: { who: said[0], why: said[1], fit: said[2], ask: said[3] } } : {}) });
+  await ctx.runMutation(internal.people.saveDraft, { contactId, subject, text, factIds: [], ...(sources.length ? { sources } : {}), ...(said.every(Boolean) ? { parts: { who: said[0], why: said[1], fit: said[2], ask: said[3] } } : {}) });
   return { costUsd: reply.costUsd, model: reply.model };
 }

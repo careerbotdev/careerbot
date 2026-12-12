@@ -3,7 +3,7 @@
 import { useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { type Bullet, type Contact, type ResumeDoc, bulletStates, keptOf, orderFor } from "../../../convex/resumeDoc";
+import { type Bullet, type BulletScope, type Contact, type ResumeDoc, bulletStates, keptOf, orderFor, sharedQuotes } from "../../../convex/resumeDoc";
 import { BuiltOnPeek } from "@/components/BuiltOn";
 import { Select } from "@/components/Select";
 import { StatusTag } from "@/components/StatusTag";
@@ -19,11 +19,12 @@ import { day } from "./words";
 
 export type Choice = { id: Id<"resumes">; label: string };
 
-const lines = (d: ResumeDoc) => [...d.experience.flatMap((e) => [...e.bullets, ...(e.projects ?? []).flatMap((p) => p.bullets)]), ...(d.projects ?? []).flatMap((p) => p.bullets)];
-// Whether a line says something the other page doesn't: none of its facts are behind a line there (or, with none, no
-// line there has its words).
+const lines = (d: ResumeDoc) => [...(d.highlights ?? []), ...d.experience.flatMap((e) => [...e.bullets, ...(e.projects ?? []).flatMap((p) => p.bullets)]), ...(d.projects ?? []).flatMap((p) => p.bullets)];
+// Whether a line says something the other page doesn't: no line there rests on any of its passages (or, from before,
+// its facts), or, resting on neither, no line there has its words.
 const newTo = (b: Bullet, other: ResumeDoc) => {
   const all = lines(other);
+  if (b.sources?.length) return !all.some((x) => sharedQuotes(b.sources, x.sources) > 0);
   if (!b.factIds.length) return !all.some((x) => x.text === b.text);
   const cited = new Set(all.flatMap((x) => x.factIds));
   return !b.factIds.some((f) => cited.has(f));
@@ -58,11 +59,12 @@ export function Compare({
     // On a version waiting to be kept, the choices it carried over from the version before.
     const carried = v.waiting ? (v.layout.bullets ?? []).filter((x) => x.kept) : [];
     const kept = bulletStates(carried);
-    const pinned = (x: Bullet, at: { roleKey?: string; projectKey?: string }) => kept(at, x.original ?? x.text) === "pinned";
-    const hiddenAt = (at: { roleKey?: string; projectKey?: string }) =>
-      (at.projectKey ? (v.written?.projects ?? []).filter((p) => p.projectKey === at.projectKey) : (v.written?.experience ?? []).filter((e) => e.roleKey === at.roleKey))
-        .flatMap((x) => x.bullets)
-        .filter((x) => kept(at, x.text) === "hidden");
+    const pinned = (x: Bullet, at: BulletScope) => kept(at, x.original ?? x.text) === "pinned";
+    const hiddenAt = (at: BulletScope) =>
+      (at.highlights
+        ? (v.written?.highlights ?? [])
+        : (at.projectKey ? (v.written?.projects ?? []).filter((p) => p.projectKey === at.projectKey) : (v.written?.experience ?? []).filter((e) => e.roleKey === at.roleKey)).flatMap((x) => x.bullets)
+      ).filter((x) => kept(at, x.text) === "hidden");
     return (
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <Select label={left ? "Older version" : "Newer version"} value={pick as string} onChange={(id) => onPick(id as Id<"resumes">)} options={choices.map((c) => ({ value: c.id as string, label: c.label }))} className="w-60 max-w-full" />
@@ -86,7 +88,7 @@ export function Compare({
                       aside: (
                         <>
                           {pin}
-                          {x.factIds.length > 0 && <BuiltOnPeek align="end" sources={sourcesOf(x.factIds, facts, at)} />}
+                          {(x.factIds.length > 0 || !!x.sources?.length) && <BuiltOnPeek align="end" sources={sourcesOf(x, facts, v.stories, at)} />}
                         </>
                       ),
                     }}
@@ -121,7 +123,7 @@ export function Compare({
           </h3>
           <ul className="flex flex-col border-b">
             {changes.changes.map((c, i) => (
-              <ChangeRow key={i} c={c} facts={facts} wide />
+              <ChangeRow key={i} c={c} facts={facts} stories={changes.stories} wide />
             ))}
             {kept && <KeptRow kept={kept} wide />}
           </ul>

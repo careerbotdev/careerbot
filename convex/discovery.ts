@@ -1,10 +1,11 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { type ActionCtx, internalMutation, internalQuery, type QueryCtx, query } from "./_generated/server";
+import { type ActionCtx, internalMutation, internalQuery, type MutationCtx, type QueryCtx, query } from "./_generated/server";
 import { mutation } from "./functions";
 import { refuseCancelled, stopIfCancelled } from "./cancel";
 import { activeLimits, itemsOf, liveDirection, recordRedirect } from "./itemShapes";
+import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
 import { apollo } from "./metering";
 import { DEFAULT_LENS } from "./lens";
 import { industryGoals, searchIndustries, wantedFor } from "./goalIndustries";
@@ -90,6 +91,36 @@ export const setLikes = mutation({
     const row = await settings(ctx, workspaceId);
     if (row) await ctx.db.patch(row._id, { likes: [...kept.values()], seeds: undefined, named: undefined });
     else await ctx.db.insert("discovery", { workspaceId, likes: [...kept.values()], resolved: [] });
+    // Undo leaves a company added here in the list (it may have been rated since); they can archive it.
+    await addNamed(ctx, workspaceId, [...kept.values()], row?.resolved ?? []);
+  },
+});
+
+// A company they name shows in their companies at once, to rate and read, not only after the next search finds it,
+// when its name is known (picked from the matches, or a lookup found it). A company is never saved under its website:
+// one named by website alone is added by the next search, which reads its name.
+async function addNamed(ctx: MutationCtx, workspaceId: Id<"workspaces">, likes: Like[], resolved: Doc<"discovery">["resolved"]) {
+  const at = Date.now();
+  let added = 0;
+  for (const l of likes) {
+    if (await ctx.db.query("companies").withIndex("by_workspace_domain", (q) => q.eq("workspaceId", workspaceId).eq("domain", l.domain)).first()) continue;
+    const name = l.name ?? resolved.find((r) => r.domain === l.domain)?.name;
+    if (!name) continue;
+    await ctx.db.insert("companies", { workspaceId, name, domain: l.domain, websiteUrl: `https://${l.domain}`, found: [{ via: "hand", at }], talliedFound: true, at });
+    added++;
+  }
+  if (added) await tally(ctx, workspaceId, "companies", dayOf(at), added);
+  return added;
+}
+
+// Operator, once per deployment: companies named in Search settings before they were added at once (addNamed) are
+// added now. Running it again changes nothing.
+export const addLiked = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    let added = 0;
+    for (const row of await ctx.db.query("discovery").collect()) added += await addNamed(ctx, row.workspaceId, likesOf(row), row.resolved);
+    return { added };
   },
 });
 
@@ -129,8 +160,8 @@ export const start = mutation({
     const { workspaceId } = await requireWorkspace(ctx);
     const targets = (await itemsOf(ctx, workspaceId, "direction", "approved")).filter((d) => d.data.criteriaStatus === "approved");
     if (!targets.length) throw new ConvexError("Approve a direction's search criteria first.");
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
-    if (jobs.some((j) => j.kind === "discover" && (j.status === "queued" || j.status === "running"))) return null;
+    const active = await pendingJobsOfKind(ctx, workspaceId, "discover").first();
+    if (active) return null;
     const jobId = await ctx.db.insert("jobs", { workspaceId, kind: "discover", args: {}, status: "queued", origin: "you" });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
     return jobId;
@@ -197,7 +228,13 @@ export const saveCompanies = internalMutation({
     let added = 0;
     const at = Date.now();
     for (const o of orgs) {
-      const row = await ctx.db.query("companies").withIndex("by_workspace_apollo", (q) => q.eq("workspaceId", workspaceId).eq("apolloId", o.apolloId)).unique();
+      let row = await ctx.db.query("companies").withIndex("by_workspace_apollo", (q) => q.eq("workspaceId", workspaceId).eq("apolloId", o.apolloId)).unique();
+      // One they named before Apollo knew it (added by its website alone, from Search settings) becomes this one.
+      const named = !row && o.domain ? await ctx.db.query("companies").withIndex("by_workspace_domain", (q) => q.eq("workspaceId", workspaceId).eq("domain", o.domain)).first() : null;
+      if (named && !named.apolloId && named.found.every((f) => f.via === "hand")) {
+        await ctx.db.patch(named._id, { ...o, name: named.name });
+        row = { ...named, ...o };
+      }
       const seen = { directionId, via, runId, at };
       if (!row) {
         const id = await ctx.db.insert("companies", { workspaceId, ...o, found: [seen], talliedFound: true, at });
@@ -370,9 +407,8 @@ export const list = query({
     const companies = await ctx.db.query("companies").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").collect();
     const learn = learns(row);
     const targets = learn ? targetSeeds(companies) : [];
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
-    const last = jobs.find((j) => j.kind === "discover");
-    const lastEnrich = jobs.find((j) => j.kind === "enrich");
+    const last = await jobsOfKind(ctx, workspaceId, "discover").first();
+    const lastEnrich = await jobsOfKind(ctx, workspaceId, "enrich").first();
     const likes = likesOf(row);
     const nameOf = knownNames(row);
     return {

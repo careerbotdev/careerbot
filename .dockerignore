@@ -8,6 +8,8 @@
 .claude
 .codex
 .storybook
+# Plays import their pane helper, and next build type-checks the stories.
+!.storybook/storyPane.ts
 # The launch tooling (private, and built on .storybook) has no place in the image.
 scripts/launch
 launch

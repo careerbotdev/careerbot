@@ -5,6 +5,7 @@ import { ConvexError } from "convex/values";
 import { useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { BuiltOnPeek } from "@/components/BuiltOn";
+import { lineSources } from "../storyQuotes";
 import { Button } from "@/components/Button";
 import { CostAction, CostEstimate } from "@/components/CostEstimate";
 import { Textarea } from "@/components/Field";
@@ -17,6 +18,7 @@ import { day } from "./dates";
 import { aboutUsd } from "../costs";
 import type { Pursuit } from "./words";
 import { FactChanges } from "../resumes/FactChanges";
+import { PausedRequest } from "./PausedRequest";
 
 // The cover letter: once sent, as it was sent; before that, the newest version, with Write again (with a note on what
 // should change), Edit and Copy, and what it's built on.
@@ -49,28 +51,32 @@ export function LetterTab({ p }: { p: Pursuit }) {
   const busy = data.last?.status === "queued" || data.last?.status === "running";
   const letter = data.versions[0];
   const text = letter?.paragraphs.map((x) => x.text).join("\n\n") ?? "";
-  const factIds = [...new Set(letter?.paragraphs.flatMap((x) => x.factIds) ?? [])];
+  const sources = (letter?.paragraphs ?? []).flatMap((x) => lineSources(x, data.facts, data.stories)).filter((s, i, all) => all.findIndex((o) => o.text === s.text && o.source === s.source) === i);
   const save = () => {
     if (!draft?.trim()) return;
     void edit({ pursuitId: p.id, text: draft }).then(() => setDraft(null), (e: unknown) => failed(e, "Couldn’t save it."));
   };
   const amount = aboutUsd(costs?.letter) ?? "Uses your AI budget";
-  const detail = "Writes a cover letter for this role from your approved record and the resume tailored to it, with an optional note on what should change. Earlier versions stay.";
+  const detail = "Writes a cover letter for this role from your stories, your approved record and the resume tailored to it, with an optional note on what should change. Earlier versions stay.";
   const run = (note?: string) =>
     void write({ pursuitId: p.id, ...(note ? { note } : {}) }).then(
-      () => setAgain({ open: false, note: "" }),
+      () => setAgain((draft) => draft.note.trim() === (note ?? "") ? { open: false, note: "" } : draft),
       (e: unknown) => failed(e, "Couldn’t start."),
     );
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        {letter ? (
+        {data.last?.pausedId ? (
+          <PausedRequest jobId={data.last.pausedId} amount={amount} error={data.last.error}>
+            The cover letter is paused.{data.last.note && ` You asked for “${data.last.note}”.`} Resume or Cancel it before requesting another version.
+          </PausedRequest>
+        ) : letter ? (
           <div className="flex min-w-0 items-center gap-3">
             <WriteAgain
               title="Write again"
               subject="Cover letter"
               examples={["Shorter", "Warmer opening", "Lead with results"]}
-              line="Written only from your approved record and this posting. Earlier letters stay in its versions."
+              line="Written from your stories, your approved record and this posting. Earlier letters stay in its versions."
               amount={amount}
               note={again.note}
               onNote={(note) => setAgain((a) => ({ ...a, note }))}
@@ -93,7 +99,7 @@ export function LetterTab({ p }: { p: Pursuit }) {
         <span className="flex-1" />
         {letter && draft === null && (
           <>
-            {factIds.length > 0 && <BuiltOnPeek align="end" sources={factIds.flatMap((id) => (data.facts[id] ? [{ kind: "fact" as const, text: data.facts[id], source: "Approved fact", approved: true }] : []))} onEdit={() => setDraft(text)} />}
+            {sources.length > 0 && <BuiltOnPeek align="end" sources={sources} onEdit={() => setDraft(text)} />}
             <Button size="sm" variant="ghost" icon="copy" detail="Copies the letter." note="Free" onClick={() => copy(text)}>
               Copy
             </Button>
@@ -142,7 +148,7 @@ export function LetterTab({ p }: { p: Pursuit }) {
           </Text>
         </>
       ) : (
-        !busy && <Text size="sm" muted>No cover letter yet.</Text>
+        !busy && !data.last?.pausedId && <Text size="sm" muted>No cover letter yet.</Text>
       )}
     </div>
   );

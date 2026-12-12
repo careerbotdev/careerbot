@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
-import { userEvent, within } from "storybook/test";
+import { userEvent } from "storybook/test";
+import { inPane } from "../../../../.storybook/storyPane";
 import { RecordStory } from "../RecordStory";
 import { SKILL_IDS, skillsFixture } from "./fixtures";
 import { Skills } from "./Skills";
@@ -22,15 +23,13 @@ const meta = { title: "Screens/Tools", parameters: { layout: "fullscreen", nextj
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const page = () => within(document.body);
-
 export const Review: Story = { name: "Review while gathering", render: () => <Fixture query={`item=${SKILL_IDS.samsara}`} gathering="running" /> };
 
 export const ResumeBeside: Story = {
   name: "Approved, a resume beside it",
   render: () => <Fixture query={`tab=approved&item=${SKILL_IDS.netsuite}`} />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Base resume" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Base resume" }));
   },
 };
 

@@ -558,7 +558,7 @@ function Produced({ produced, size }: { produced: Produced; size: ScreenSize }) 
       <Section label="Limits" count={produced.limits.length} extra={<MoreLink href="/goals/limits">Limits</MoreLink>}>
         <Rows>
           {produced.limits.map((l) => (
-            <Row key={l.id} href={hrefOf(l)} lane={LIMIT_BUCKETS[l.data.kind as LimitBucket] ?? l.data.label} tag={l.status === "proposed" ? <StatusTag tone="info">To review</StatusTag> : <StatusTag tone="neutral">{l.data.firm === false ? "Preference" : "Firm"}</StatusTag>}>
+            <Row key={l.id} href={hrefOf(l)} lane={LIMIT_BUCKETS[l.data.kind as LimitBucket] ?? l.data.label} tag={l.status === "proposed" ? <StatusTag tone="info">To review</StatusTag> : <StatusTag tone="neutral">{l.data.firm === true ? "Firm" : "Preference"}</StatusTag>}>
               {limitSummary(l.data.kind, l.data.rule, l.data.value)}
               {l.data.appliesTo?.length ? <span className="text-muted"> · {l.data.appliesTo.join(", ")}</span> : null}
             </Row>

@@ -48,6 +48,7 @@
         "/record/story",
         "/record/roles",
         "/record/projects",
+        "/record/education",
         "/record/skills",
         "/record/tools",
         "/record/certifications",
@@ -84,7 +85,8 @@
       "key": "settings",
       "name": "Settings",
       "paths": [
-        "/settings"
+        "/settings",
+        "/connect"
       ],
       "page": "/docs/using/settings"
     },
@@ -99,12 +101,12 @@
     {
       "id": "stories",
       "name": "Your stories",
-      "line": "Turning what you wrote into facts you can approve."
+      "line": "Reading what you wrote into roles you can approve."
     },
     {
       "id": "record",
       "name": "Your record",
-      "line": "Reading across what you approved."
+      "line": "Reading across your stories and what you approved."
     },
     {
       "id": "goals",
@@ -139,11 +141,11 @@
           "filter": "yours"
         },
         {
-          "text": "Your roles and facts",
+          "text": "Your roles",
           "filter": "approved"
         },
         {
-          "text": "Roles and facts already waiting in Review, so it doesn’t repeat them",
+          "text": "Roles already waiting in Review, so it doesn’t repeat them",
           "filter": "unreviewed"
         },
         {
@@ -153,14 +155,10 @@
         {
           "text": "Your directions and limits",
           "filter": "approved"
-        },
-        {
-          "text": "Facts you rejected, with your reasons",
-          "filter": "rejected"
         }
       ],
-      "may": "Propose roles, facts and context, each with the words it came from.",
-      "mayNot": "Take a fact from any story but this one, or invent a customer, number, result or skill.",
+      "may": "Propose roles (employer, title, dates, skills and tools) and background, each with the words it came from.",
+      "mayNot": "Take a role from any story but this one, or invent an employer, title or date.",
       "tasks": [
         "Reading narratives"
       ],
@@ -184,49 +182,20 @@
           "filter": "yours"
         },
         {
-          "text": "Your roles and facts",
+          "text": "Your roles",
           "filter": "approved"
         },
         {
-          "text": "This story’s facts, approved or waiting",
+          "text": "Roles already waiting in Review, so it doesn’t repeat them",
           "filter": "unreviewed"
-        },
-        {
-          "text": "Facts you rejected, with your reasons",
-          "filter": "rejected"
         }
       ],
-      "may": "Propose new facts and updates to facts the change affects, and flag facts the story no longer says.",
-      "mayNot": "Touch facts from other stories, or change an approved fact without your okay.",
+      "may": "Propose new roles and background from what changed.",
+      "mayNot": "Change a role you approved without your okay.",
       "tasks": [
         "Reading narratives"
       ],
       "screens": [
-        "record"
-      ]
-    },
-    {
-      "id": "rework",
-      "name": "Rewrite a fact",
-      "stage": "stories",
-      "starts": "You choose Add context or rewrite on a fact.",
-      "reads": [
-        {
-          "text": "The fact, its history and its role’s context",
-          "filter": "approved"
-        },
-        {
-          "text": "The story the fact came from",
-          "filter": "yours"
-        }
-      ],
-      "may": "Suggest new wording, with your note as the final word.",
-      "mayNot": "Replace the fact. The new wording waits for you to accept it.",
-      "tasks": [
-        "Rewriting facts"
-      ],
-      "screens": [
-        "resumes",
         "record"
       ]
     },
@@ -241,7 +210,7 @@
           "filter": "approved"
         },
         {
-          "text": "Your stories, for background only",
+          "text": "Your stories, whole",
           "filter": "yours"
         },
         {
@@ -249,11 +218,11 @@
           "filter": "rejected"
         },
         {
-          "text": "Your projects and their facts",
+          "text": "Your projects",
           "filter": "approved"
         }
       ],
-      "may": "Ask a few short questions where an answer would add or change a resume line.",
+      "may": "Ask a few short questions where an answer would add or change a resume line, each pointing at the passage it asks about.",
       "mayNot": "Ask again what you set aside.",
       "tasks": [
         "Follow-up questions"
@@ -269,15 +238,15 @@
       "starts": "You choose Check for disagreements on Record, or Look for conflicts on Review.",
       "reads": [
         {
-          "text": "Your roles and facts, and answers you’ve given",
+          "text": "Your roles, and answers you’ve given",
           "filter": "approved"
         },
         {
-          "text": "Every story",
+          "text": "Every story you haven’t rejected",
           "filter": "yours"
         }
       ],
-      "may": "Ask which version is right when a story and your record disagree.",
+      "may": "Ask which version is right when a story and your roles disagree.",
       "mayNot": "Pick one for you.",
       "tasks": [
         "Reading narratives"
@@ -290,14 +259,14 @@
       "id": "insights",
       "name": "Insights",
       "stage": "record",
-      "starts": "After a story or project is fully reviewed, and when you choose Find new insights.",
+      "starts": "After a story is read or you approve a role or project, and when you choose Find new insights.",
       "reads": [
         {
-          "text": "Your roles, facts, context and directions",
+          "text": "Your roles, background and directions",
           "filter": "approved"
         },
         {
-          "text": "Your stories, for background only",
+          "text": "Your stories, whole",
           "filter": "yours"
         },
         {
@@ -305,12 +274,12 @@
           "filter": "rejected"
         },
         {
-          "text": "Your projects and their facts",
+          "text": "Your projects",
           "filter": "approved"
         }
       ],
-      "may": "Propose what’s true of you across roles and projects, each citing approved facts.",
-      "mayNot": "Bring back an insight you rejected, or cite a fact you haven’t approved.",
+      "may": "Propose what’s true of you across roles and projects, each quoting the words of your stories it rests on.",
+      "mayNot": "Bring back an insight you rejected, or quote words that aren’t in your stories.",
       "tasks": [
         "Insights"
       ],
@@ -322,7 +291,7 @@
       "id": "gatherSkills",
       "name": "Gather skills",
       "stage": "record",
-      "starts": "After a story or project is fully reviewed, when you approve a role after that, and when you choose Gather on Skills.",
+      "starts": "After a story is read or you approve a role or project, and when you choose Gather on Skills.",
       "reads": [
         {
           "text": "The skills and tools of your roles",
@@ -333,8 +302,8 @@
           "filter": "approved"
         },
         {
-          "text": "Your facts",
-          "filter": "approved"
+          "text": "Your stories, whole, to find skills and certifications in",
+          "filter": "yours"
         },
         {
           "text": "Skills, tools and certifications you approved or that are waiting in Review",
@@ -345,58 +314,10 @@
           "filter": "rejected"
         }
       ],
-      "may": "Propose each skill, tool and certification once, with where your record shows it, and offer near-duplicates as merges.",
+      "may": "Propose each skill, tool and certification once, with where your roles, projects and stories show it, and offer near-duplicates as merges.",
       "mayNot": "Bring back a skill you rejected, in any spelling, or change one you approved beyond adding where it shows.",
       "tasks": [
         "Gathering skills"
-      ],
-      "screens": [
-        "record"
-      ]
-    },
-    {
-      "id": "duplicatesStep",
-      "name": "Find duplicates",
-      "stage": "record",
-      "starts": "You choose Find duplicates on Record, or Find facts said twice on Review.",
-      "reads": [
-        {
-          "text": "Facts you approved or that are waiting in Review, by role, and the pairs you kept apart",
-          "filter": "unreviewed"
-        }
-      ],
-      "may": "Flag facts in the same role that say the same thing, for you to merge or keep both.",
-      "mayNot": "Merge anything itself, or flag a pair you kept apart.",
-      "tasks": [
-        "Finding duplicates"
-      ],
-      "screens": [
-        "record"
-      ]
-    },
-    {
-      "id": "sameWorkStep",
-      "name": "Find same work",
-      "stage": "record",
-      "starts": "You choose Find same work on Record, or you link a project to a role.",
-      "reads": [
-        {
-          "text": "The project: its name, summary and stack, and the role it’s linked to",
-          "filter": "approved"
-        },
-        {
-          "text": "That role’s title, employer and dates",
-          "filter": "approved"
-        },
-        {
-          "text": "The facts of the project and of its role not yet connected, and the pairs you kept apart",
-          "filter": "approved"
-        }
-      ],
-      "may": "Suggest pairs of a project’s facts and its role’s facts that describe the same work.",
-      "mayNot": "Connect facts without you, or pair facts you kept separate.",
-      "tasks": [
-        "Finding same work"
       ],
       "screens": [
         "record"
@@ -413,20 +334,12 @@
           "filter": "yours"
         },
         {
-          "text": "This project’s facts, approved or waiting, so it doesn’t repeat them",
-          "filter": "unreviewed"
-        },
-        {
-          "text": "This project’s facts you rejected, with your reasons",
-          "filter": "rejected"
-        },
-        {
-          "text": "Your directions, for what matters to you",
-          "filter": "approved"
+          "text": "For a big repository, the story written so far from the parts already read",
+          "filter": null
         }
       ],
-      "may": "Propose the project and facts about it, each citing the files it came from.",
-      "mayNot": "Fetch anything that looks secret, like .env files, keys or certificates. It can open that one repository and nothing else.",
+      "may": "Propose the project and write its story in your voice from what the repository shows, for you to edit like any story.",
+      "mayNot": "Fetch anything that looks secret, like .env files, keys or certificates, or overwrite a project’s story you already have. It can open that one repository and nothing else.",
       "tasks": [
         "Reading projects"
       ],
@@ -445,8 +358,12 @@
           "filter": "yours"
         },
         {
-          "text": "Your roles and facts",
+          "text": "Your roles",
           "filter": "approved"
+        },
+        {
+          "text": "Your stories, whole",
+          "filter": "yours"
         },
         {
           "text": "Your directions and limits, kept as they are",
@@ -495,7 +412,7 @@
           "filter": "approved"
         },
         {
-          "text": "Your stories, for background only",
+          "text": "Your stories, whole",
           "filter": "yours"
         },
         {
@@ -503,7 +420,7 @@
           "filter": "rejected"
         },
         {
-          "text": "Your projects and their facts",
+          "text": "Your projects",
           "filter": "approved"
         }
       ],
@@ -624,8 +541,7 @@
       "may": "Decide which of your directions a role could be for, leaning toward including it.",
       "mayNot": "Judge how well it fits. That’s the next step.",
       "tasks": [
-        "Sorting roles",
-        "Sorting roles with Jev"
+        "Sorting roles"
       ],
       "screens": []
     },
@@ -636,7 +552,7 @@
       "starts": "Right after sorting.",
       "reads": [
         {
-          "text": "Your projects and their facts",
+          "text": "Your projects",
           "filter": "approved"
         },
         {
@@ -656,8 +572,16 @@
           "filter": "public"
         },
         {
-          "text": "Your roles and their facts, and your years of work",
+          "text": "Your roles and your years of work",
           "filter": "approved"
+        },
+        {
+          "text": "Your stories, whole",
+          "filter": "yours"
+        },
+        {
+          "text": "Your goals story, in your own words, for what you want next; never quoted",
+          "filter": "yours"
         },
         {
           "text": "Whether to count how big a stretch a role is",
@@ -679,14 +603,22 @@
       "id": "resume",
       "name": "Resume",
       "stage": "writing",
-      "starts": "You choose Write, Write again, Add what’s new or Update all on Resumes, Write the resume or Rewrite on Goals, or Tailor a resume on a direction or a role.",
+      "starts": "You choose Write, Write again or Update all on Resumes, Write the resume or Rewrite on Goals, or Tailor a resume on a direction or a role.",
       "reads": [
+        {
+          "text": "Your stories, whole, as your own account to write from",
+          "filter": "yours"
+        },
+        {
+          "text": "Your goals story, in your own words, for what you want next; never quoted",
+          "filter": "yours"
+        },
         {
           "text": "Your skills, tools and certifications",
           "filter": "approved"
         },
         {
-          "text": "Your roles, facts, insights and context",
+          "text": "Your roles, insights and background",
           "filter": "approved"
         },
         {
@@ -698,7 +630,7 @@
           "filter": "approved"
         },
         {
-          "text": "How each role shows on this resume: a role left out, or folded with its lines left out, gives no facts",
+          "text": "How each role shows on this resume: a role left out, or folded with its lines left out, gets no lines",
           "filter": "approved"
         },
         {
@@ -706,15 +638,11 @@
           "filter": "approved"
         },
         {
-          "text": "For a tailored resume, the direction resume it starts from; and the facts behind the lines you pinned, so the new version keeps them",
+          "text": "For a tailored resume, the direction resume it starts from; and the passages behind the lines you pinned, so the new version keeps them",
           "filter": null
         },
         {
-          "text": "Your projects and their facts",
-          "filter": "approved"
-        },
-        {
-          "text": "Facts that describe the same work, as one",
+          "text": "Your projects",
           "filter": "approved"
         },
         {
@@ -728,10 +656,14 @@
         {
           "text": "For a tailored resume, the role’s description",
           "filter": "public"
+        },
+        {
+          "text": "For a resume tailored to a role at the company you work at now, whether its pursuit is an internal move",
+          "filter": null
         }
       ],
-      "may": "Write a base resume, one for each direction and one tailored to a role, each line citing approved facts, with how well you cover each requirement: strong, partial or thin.",
-      "mayNot": "Cite anything you haven’t approved. A line with no approved fact behind it is marked No approved basis.",
+      "may": "Write a base resume, one for each direction and one tailored to a role, from your stories, each line quoting the words it rests on, with how well you cover each requirement: strong, partial or thin.",
+      "mayNot": "Claim what your stories don’t say. Words it can’t find in a story are never kept as a line’s basis.",
       "tasks": [
         "Writing resumes"
       ],
@@ -748,8 +680,20 @@
       "starts": "You choose Write a cover letter in a pursuit.",
       "reads": [
         {
-          "text": "Your record: roles, facts, projects, context, insights, skills and directions",
+          "text": "The job description saved with this pursuit, when you confirmed one",
+          "filter": "unreviewed"
+        },
+        {
+          "text": "Your roles, projects, context, insights, skills and directions",
           "filter": "approved"
+        },
+        {
+          "text": "Your stories, whole, to write from and quote",
+          "filter": "yours"
+        },
+        {
+          "text": "Your goals story, in your own words, for what you want next; never quoted",
+          "filter": "yours"
         },
         {
           "text": "The resume tailored to the role, or the one you sent",
@@ -776,7 +720,7 @@
           "filter": null
         }
       ],
-      "may": "Write a first-person letter whose paragraphs cite approved facts. Your edits become a new version.",
+      "may": "Write a first-person letter from your stories, each paragraph quoting the words it rests on. Your edits become a new version.",
       "mayNot": "Write one before a resume is tailored to the role, or once the pursuit was sent.",
       "tasks": [
         "Writing cover letters"
@@ -792,8 +736,20 @@
       "starts": "You ask a question in a pursuit.",
       "reads": [
         {
-          "text": "Your record: roles, facts, projects, context, insights, skills and directions",
+          "text": "The job description saved with this pursuit, when you confirmed one",
+          "filter": "unreviewed"
+        },
+        {
+          "text": "Your roles, projects, context, insights, skills and directions",
           "filter": "approved"
+        },
+        {
+          "text": "Your stories, whole, to write from and quote",
+          "filter": "yours"
+        },
+        {
+          "text": "Your goals story, in your own words, for what you want next; never quoted",
+          "filter": "yours"
         },
         {
           "text": "The conversation so far and your latest message",
@@ -818,10 +774,18 @@
         {
           "text": "The company’s summary",
           "filter": "public"
+        },
+        {
+          "text": "On an internal move, what you approved about the pursuit and the people who back you",
+          "filter": "approved"
+        },
+        {
+          "text": "When sorting What you know: the pursuit’s title and company, and the items already sorted",
+          "filter": "unreviewed"
         }
       ],
-      "may": "Answer application questions in the first person, ready to paste, and say when your record doesn’t support something.",
-      "mayNot": "Claim what your record doesn’t support. Anything new you tell it comes back as proposals to review.",
+      "may": "Answer application questions in the first person, ready to paste, quoting your stories, and say when your stories don’t support something.",
+      "mayNot": "Claim what your stories don’t support. Anything new you tell it is kept as a note story of yours.",
       "tasks": [
         "Ask about this role"
       ],
@@ -836,8 +800,20 @@
       "starts": "You choose Draft a message for a person in a pursuit.",
       "reads": [
         {
-          "text": "Your record: roles, facts, projects, context, insights, skills and directions",
+          "text": "The job description saved with this pursuit, when you confirmed one",
+          "filter": "unreviewed"
+        },
+        {
+          "text": "Your roles, projects, context, insights, skills and directions",
           "filter": "approved"
+        },
+        {
+          "text": "Your stories, whole, to write from and quote",
+          "filter": "yours"
+        },
+        {
+          "text": "Your goals story, in your own words, for what you want next; never quoted",
+          "filter": "yours"
         },
         {
           "text": "Who it’s to: their name, title, group and whether they’re likely the hiring manager; who else you already wrote to there",
@@ -876,8 +852,20 @@
       "starts": "A follow-up is due after a quiet application or an interview, and you choose Write the follow-up in its pursuit or Write follow-up on Today.",
       "reads": [
         {
-          "text": "Your record: roles, facts, projects, context, insights, skills and directions",
+          "text": "The job description saved with this pursuit, when you confirmed one",
+          "filter": "unreviewed"
+        },
+        {
+          "text": "Your roles, projects, context, insights, skills and directions",
           "filter": "approved"
+        },
+        {
+          "text": "Your stories, whole, to write from and quote",
+          "filter": "yours"
+        },
+        {
+          "text": "Your goals story, in your own words, for what you want next; never quoted",
+          "filter": "yours"
         },
         {
           "text": "Where your application stands: its status, dates and timeline",
@@ -912,20 +900,20 @@
     },
     {
       "id": "lineCheck",
-      "name": "Check against facts",
+      "name": "Check against your stories",
       "stage": "writing",
-      "starts": "You choose Check against facts on a resume line you put in your own words.",
+      "starts": "You choose Check against your stories on a resume line you put in your own words.",
       "reads": [
         {
-          "text": "The facts the line rests on (for the summary, the facts the whole resume rests on)",
-          "filter": "approved"
+          "text": "The stories the line rests on, as they read now (for the summary, the stories the whole resume rests on)",
+          "filter": "yours"
         },
         {
           "text": "Your words, and where the line sits",
           "filter": null
         }
       ],
-      "may": "Say whether your words say only what their facts support, and which words go beyond them.",
+      "may": "Say whether your words say only what the stories the line rests on support, and which words go beyond them.",
       "mayNot": "Change your words. It only answers.",
       "tasks": [
         "Checking edited lines"
@@ -935,22 +923,70 @@
       ]
     },
     {
-      "id": "resumeLine",
-      "name": "Write a resume line",
+      "id": "resumePart",
+      "name": "Rewrite a summary or bullet",
       "stage": "writing",
-      "starts": "You choose Write it for this resume under Add a line on a resume.",
+      "starts": "You choose Rewrite summary or Rewrite bullet on a resume, with optional guidance.",
       "reads": [
         {
-          "text": "The approved fact you picked",
+          "text": "Your stories as they read now, and the passages that summary or bullet rests on",
+          "filter": "yours"
+        },
+        {
+          "text": "The wording you see, including your edits, and the saved posting as context rather than factual authority",
+          "filter": "unreviewed"
+        },
+        {
+          "text": "The direction’s approved positioning",
           "filter": "approved"
         },
         {
-          "text": "The resume as it shows, and the role or project the line goes under",
+          "text": "This resume’s voice and presentation settings",
           "filter": null
         }
       ],
-      "may": "Write one line from one approved fact the resume doesn’t use yet, in the resume’s voice.",
-      "mayNot": "Add a claim the fact doesn’t make, or change the resume’s other lines.",
+      "may": "Suggest new wording for that part only, using the resume model and voice, with Keep, Discard and wording history.",
+      "mayNot": "Claim what your stories don’t say, rewrite unrelated lines, keep a draft once a story it rests on changed, or alter a sent application snapshot.",
+      "tasks": [
+        "Writing resumes"
+      ],
+      "screens": [
+        "resumes"
+      ]
+    },
+    {
+      "id": "reviseResume",
+      "name": "Revise a resume by conversation",
+      "stage": "writing",
+      "starts": "You send a message in the Revise pane on a base or direction resume.",
+      "reads": [
+        {
+          "text": "Your stories, whole, to write from and quote",
+          "filter": "yours"
+        },
+        {
+          "text": "Your goals story, in your own words, for what you want next; never quoted",
+          "filter": "yours"
+        },
+        {
+          "text": "Your roles, projects, context, insights, skills and directions",
+          "filter": "approved"
+        },
+        {
+          "text": "Your current resume draft (or waiting revision)",
+          "filter": null
+        },
+        {
+          "text": "The conversation so far and your latest message",
+          "filter": null
+        },
+        {
+          "text": "This resume’s voice, length and layout settings",
+          "filter": null
+        }
+      ],
+      "may": "Revise the whole resume across summary, Highlights, roles, projects and skills, and save a draft to Compare, Keep or Discard.",
+      "mayNot": "Claim what your stories don’t say or replace your current resume before you choose Keep. Anything new you share is saved as a note in your stories first.",
       "tasks": [
         "Writing resumes"
       ],
@@ -962,14 +998,18 @@
       "id": "lineUpdate",
       "name": "Update lines",
       "stage": "writing",
-      "starts": "You choose Update lines on a document whose facts changed since it was written.",
+      "starts": "You choose Update lines on a document whose lines rest on a story that changed (Story changed since) or that you rejected (Story rejected).",
       "reads": [
         {
-          "text": "The facts the lines cite, as they read now and as they read when the lines were written",
-          "filter": "approved"
+          "text": "Each story the lines rest on, as it reads now",
+          "filter": "yours"
         },
         {
-          "text": "A rejected fact a line cites, as what to take out",
+          "text": "How that story read when the lines were written",
+          "filter": "yours"
+        },
+        {
+          "text": "A story you rejected or deleted, as what to take out",
           "filter": "rejected"
         },
         {
@@ -985,7 +1025,7 @@
           "filter": null
         }
       ],
-      "may": "Rewrite just the lines that cite a changed fact.",
+      "may": "Rewrite just the lines that rest on a changed story, from the whole story as it reads now.",
       "mayNot": "Change a document until you choose Apply.",
       "tasks": [
         "Writing resumes",
@@ -994,7 +1034,8 @@
       "screens": [
         "today",
         "pursuits",
-        "resumes"
+        "resumes",
+        "shell"
       ]
     },
     {
@@ -1006,10 +1047,18 @@
         {
           "text": "One story, without your record",
           "filter": "yours"
+        },
+        {
+          "text": "Up to 30 ranked open roles and their verdicts",
+          "filter": "public"
+        },
+        {
+          "text": "Those roles’ descriptions",
+          "filter": "public"
         }
       ],
-      "may": "Run one of three tasks (reading a story, the base resume or insights) on up to four models, for you to judge.",
-      "mayNot": "Add anything to your record.",
+      "may": "Run one of five tasks (reading a story, the base resume, insights, sorting roles or role fit) on up to four models, for you to judge.",
+      "mayNot": "Add anything to your record, resumes or roles.",
       "tasks": [],
       "screens": [
         "settings"
@@ -1061,6 +1110,18 @@
       "label": "Save and continue",
       "detail": "Checks the key with OpenRouter, then saves it with your budget and model. You can change any of them in Settings.",
       "note": "Free"
+    },
+    {
+      "screen": "today",
+      "label": "Continue",
+      "detail": "Goes on to finding and rating companies. You can change this list any time in Companies, Search settings.",
+      "note": "Free"
+    },
+    {
+      "screen": "today",
+      "label": "Skip",
+      "detail": "Leaves this step out. Searches still find companies from your directions; you can name companies you like any time in Companies.",
+      "note": "Free · Undo with U"
     },
     {
       "screen": "today",
@@ -1148,6 +1209,12 @@
     },
     {
       "screen": "review",
+      "label": "Back to cards",
+      "detail": "Returns to the company cards without changing any ratings.",
+      "note": "Free"
+    },
+    {
+      "screen": "review",
       "label": "Suggest questions",
       "detail": "Looks for questions whose answers would sharpen your record. They wait here for your answers.",
       "note": "About $0.02 of your AI budget"
@@ -1172,9 +1239,9 @@
     },
     {
       "screen": "review",
-      "label": "Skip",
-      "detail": "Moves on to the next one; this one comes back at the end of the group.",
-      "note": "Free"
+      "label": "Select companies",
+      "detail": "Choose companies from this review group, then rate only those selected as Target, Maybe or Not for me.",
+      "note": "Free to select · Each rating can be undone"
     },
     {
       "screen": "pursuits",
@@ -1232,6 +1299,12 @@
     },
     {
       "screen": "pursuits",
+      "label": "Put back",
+      "detail": "Puts it back to wait for your approval.",
+      "note": "Free · Undo with U"
+    },
+    {
+      "screen": "pursuits",
       "label": "Copy",
       "detail": "Copies the letter as it was sent.",
       "note": "Free"
@@ -1264,6 +1337,12 @@
       "screen": "pursuits",
       "label": "Change",
       "detail": "Write your own next step; clear it to go back to the suggested one.",
+      "note": "Free"
+    },
+    {
+      "screen": "pursuits",
+      "label": "Earlier events",
+      "detail": "Show the next 24 events on this timeline.",
       "note": "Free"
     },
     {
@@ -1304,20 +1383,56 @@
     },
     {
       "screen": "pursuits",
+      "label": "More roles",
+      "detail": "Show the next 20 saved roles at this company.",
+      "note": "Free"
+    },
+    {
+      "screen": "pursuits",
+      "label": "Review saved role",
+      "detail": "Check the description before attaching this existing role.",
+      "note": "Free"
+    },
+    {
+      "screen": "pursuits",
+      "label": "Review",
+      "detail": "Check the role and look for duplicates before saving.",
+      "note": "Free · nothing saved yet"
+    },
+    {
+      "screen": "pursuits",
+      "label": "Paste a posting",
+      "detail": "Add text or a link when there’s no readable listing.",
+      "note": "Free · review before linking"
+    },
+    {
+      "screen": "pursuits",
+      "label": "Add the missing description",
+      "detail": "Paste the description for this link and review it before saving.",
+      "note": "Free"
+    },
+    {
+      "screen": "pursuits",
+      "label": "Saved description",
+      "detail": "Read the exact posting saved for interview preparation.",
+      "note": "Free"
+    },
+    {
+      "screen": "pursuits",
+      "label": "Back to Pursuits",
+      "detail": "Return to the list of roles and pursuits.",
+      "note": "Free"
+    },
+    {
+      "screen": "pursuits",
+      "label": "Add a role",
+      "detail": "Choose a company and paste a posting or link to start a pursuit.",
+      "note": "Free · review before saving"
+    },
+    {
+      "screen": "pursuits",
       "label": "By direction",
       "detail": "Shows how your pursuits went for each direction, and where roles come from.",
-      "note": "Free"
-    },
-    {
-      "screen": "pursuits",
-      "label": "Copy link",
-      "detail": "Copies a link that opens this role in Pursuits.",
-      "note": "Free"
-    },
-    {
-      "screen": "pursuits",
-      "label": "Start",
-      "detail": "Starts a pursuit of this role: its status, resume, letter, answers and people in one place.",
       "note": "Free"
     },
     {
@@ -1502,6 +1617,30 @@
     },
     {
       "screen": "resumes",
+      "label": "Keep",
+      "detail": "Uses this wording and these passages on this resume only. The previous wording remains in Wording history.",
+      "note": "Free · Restore from Wording history"
+    },
+    {
+      "screen": "resumes",
+      "label": "Discard",
+      "detail": "Leaves the current wording unchanged and keeps this proposal in Wording history.",
+      "note": "Free"
+    },
+    {
+      "screen": "resumes",
+      "label": "Restore previous wording",
+      "detail": "Restores just this wording if it and the stories it rests on haven't changed. Other edits, pins, hidden choices and order stay as they are. Sent copies never change.",
+      "note": "Free"
+    },
+    {
+      "screen": "resumes",
+      "label": "Earlier wording",
+      "detail": "Show the previous version of this part.",
+      "note": "Free"
+    },
+    {
+      "screen": "resumes",
       "label": "Compare versions",
       "detail": "Shows two versions side by side, with what changed.",
       "note": "Free"
@@ -1522,6 +1661,12 @@
       "screen": "resumes",
       "label": "Resumes to update",
       "detail": "Shows the resumes your record has changed under, or with a new version waiting.",
+      "note": "Free"
+    },
+    {
+      "screen": "resumes",
+      "label": "Compare",
+      "detail": "Shows this revision beside your current resume, with what changed.",
       "note": "Free"
     },
     {
@@ -1592,6 +1737,66 @@
     },
     {
       "screen": "record",
+      "label": "Open",
+      "detail": "Opens this entry.",
+      "note": "Free"
+    },
+    {
+      "screen": "record",
+      "label": "Save",
+      "detail": "Saves this education entry to your record.",
+      "note": "Free"
+    },
+    {
+      "screen": "record",
+      "label": "Edit",
+      "detail": "Changes the school, degree, field, dates or honors.",
+      "note": "Free"
+    },
+    {
+      "screen": "record",
+      "label": "Add a note",
+      "detail": "Adds a dated note to this entry.",
+      "note": "Free"
+    },
+    {
+      "screen": "record",
+      "label": "Undo approval",
+      "detail": "Takes the entry back to review, so resumes stop using it.",
+      "note": "Free · Undo with U"
+    },
+    {
+      "screen": "record",
+      "label": "Approve",
+      "detail": "Adds this entry to your record so resumes can show it.",
+      "note": "Free · Undo with U"
+    },
+    {
+      "screen": "record",
+      "label": "Restore",
+      "detail": "Puts this entry back in your record, approved.",
+      "note": "Free · Undo with U"
+    },
+    {
+      "screen": "record",
+      "label": "Remove",
+      "detail": "Takes this entry out of your record and every resume.",
+      "note": "Free · Undo with U"
+    },
+    {
+      "screen": "record",
+      "label": "Remove with a note",
+      "detail": "Takes this entry out of your record and every resume. Asks why first.",
+      "note": "Free · Undo with U"
+    },
+    {
+      "screen": "record",
+      "label": "Copy link",
+      "detail": "Copies a link to this entry.",
+      "note": "Free"
+    },
+    {
+      "screen": "record",
       "label": "Copy the insight",
       "detail": "Copies the insight’s words.",
       "note": "Free"
@@ -1640,12 +1845,6 @@
     },
     {
       "screen": "record",
-      "label": "Add context",
-      "detail": "Adds your own context to this role, to sharpen its facts.",
-      "note": "Free"
-    },
-    {
-      "screen": "record",
       "label": "Add a break before this role",
       "detail": "Starts a break with the months between this role and the one before.",
       "note": "Free"
@@ -1661,12 +1860,6 @@
       "label": "Undo approval",
       "detail": "Takes the role back to review; resumes stop using it.",
       "note": "Free · Undo with U"
-    },
-    {
-      "screen": "record",
-      "label": "Delete role…",
-      "detail": "Deletes the role with its facts, context and notes.",
-      "note": "Free · Asks first · can’t be undone"
     },
     {
       "screen": "record",
@@ -1706,18 +1899,6 @@
     },
     {
       "screen": "record",
-      "label": "Save",
-      "detail": "Keeps this with the role; rewrites of its facts use it.",
-      "note": "Free"
-    },
-    {
-      "screen": "record",
-      "label": "Add context",
-      "detail": "Adds something true about this role in your words; rewrites of its facts use it.",
-      "note": "Free"
-    },
-    {
-      "screen": "record",
       "label": "Change why",
       "detail": "Changes why you rejected it.",
       "note": "Free · Undo with U"
@@ -1745,6 +1926,30 @@
       "label": "Save",
       "detail": "Saves what you wrote as a new version.",
       "note": "Free · Earlier versions stay in Versions"
+    },
+    {
+      "screen": "record",
+      "label": "Save as new version",
+      "detail": "Makes your draft the latest version.",
+      "note": "Free · Earlier versions stay in Versions"
+    },
+    {
+      "screen": "record",
+      "label": "Discard draft",
+      "detail": "Deletes the unsaved draft on this device and shows the latest saved version.",
+      "note": "Free · Asks first · can’t be undone"
+    },
+    {
+      "screen": "record",
+      "label": "Update story",
+      "detail": "Saves the story with these changes as a new version. Your earlier version stays in History.",
+      "note": "Free"
+    },
+    {
+      "screen": "record",
+      "label": "Leave it as it is",
+      "detail": "Keeps the story as it is. These corrections aren’t offered for it again, and a note offered here stays a note.",
+      "note": "Free"
     },
     {
       "screen": "goals",
@@ -1875,7 +2080,13 @@
     {
       "screen": "goals",
       "label": "Roles in Pursuits",
-      "detail": "Opens every role in Pursuits, to see what your limits hide and rank lower.",
+      "detail": "Opens All roles, including the ones listed separately under Against your limits.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Allow",
+      "detail": "Lets this chat read your record, stories, goals and any extras you selected. It can’t change anything. Disconnect any time in Settings, Connections.",
       "note": "Free"
     },
     {
@@ -1916,9 +2127,33 @@
     },
     {
       "screen": "settings",
+      "label": "Manage payment",
+      "detail": "Opens Stripe, to change your card, see receipts or cancel.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
       "label": "Use the main model",
       "detail": "Goes back to the model every other task uses.",
       "note": "Free · Undo with U"
+    },
+    {
+      "screen": "settings",
+      "label": "Copy address",
+      "detail": "Copies the address to add CareerBot at in Claude or ChatGPT.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Disconnect",
+      "detail": "Stops this chat reading your CareerBot at once. Asks first.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Earlier comparisons",
+      "detail": "Load the previous eight comparisons.",
+      "note": "Free"
     },
     {
       "screen": "settings",
@@ -1943,6 +2178,84 @@
       "label": "Disconnect",
       "detail": "Stops syncing and ends CareerBot’s access to your Drive. Your CareerBot folder and its Docs stay in Drive.",
       "note": "Free · Asks first · Connect again any time"
+    },
+    {
+      "screen": "settings",
+      "label": "Invite",
+      "detail": "Invites someone by email, on a plan you choose.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Use the plan’s",
+      "detail": "Puts their allowance back to their plan’s.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Set allowance",
+      "detail": "Sets how much of CareerBot’s AI they can use each month. Paused work picks up when it’s raised.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Change plan",
+      "detail": "Moves them to this plan now. An allowance set for them alone stays.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "New plan",
+      "detail": "Makes a new plan.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Save",
+      "detail": "Saves the plan. Those on it get the change at once; a paid plan’s Stripe price follows.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Save",
+      "detail": "Saves who emails come from.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Send me a test",
+      "detail": "Sends a test email to your address.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Email the waitlist",
+      "detail": "Tells everyone on the waitlist that CareerBot is open, once each, with a link to be taken off the list. Anyone already invited or with an account is left out.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Send a notice",
+      "detail": "Asks for the day the new Terms apply and what changes, then emails every account once.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Send a notice",
+      "detail": "Asks for the plan, its new price and the earliest day it applies, then emails everyone paying for it once.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Save key",
+      "detail": "Checks the key with OpenRouter, then keeps it encrypted.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Connect",
+      "detail": "Checks the key with Stripe, sets up payment updates, and puts paid plans in Stripe.",
+      "note": "Free"
     },
     {
       "screen": "settings",
@@ -1989,7 +2302,7 @@
     {
       "screen": "settings",
       "label": "Export first",
-      "detail": "Closes this and makes a .zip of everything in this workspace. Download it before you reset: a reset clears past exports too.",
+      "detail": "Closes this and makes a .zip of everything in this workspace. Reset waits until it's made; download it before you reset, since a reset clears past exports.",
       "note": "Free"
     },
     {

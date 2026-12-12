@@ -1,6 +1,8 @@
-import type { FunctionReturnType } from "convex/server";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
+import { ConvexError } from "convex/values";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import type { Decision } from "../../../convex/limitBuckets";
 import {
   CONTACT_GROUPS,
   type ContactGroup,
@@ -11,7 +13,7 @@ import {
   pathOf,
   type PursuitStatus,
 } from "../../../convex/pursuitSteps";
-import type { ResumeDoc } from "../../../convex/resumeDoc";
+import type { ResumeDoc, StorySource } from "../../../convex/resumeDoc";
 import { answer, type Answers } from "../storyConvex";
 
 // Fixture data for the Pursuits stories: Orchard Forecasting's demand-planning role not started, eight pursuits under
@@ -48,6 +50,19 @@ const FACTS: Record<string, string> = {
   f4: "Kept the case fill rate above 98% for eight straight quarters.",
 };
 
+// The stories the lines quote (facts are switched off, cb-81p: stories are the record), and a line's citation of them.
+const STORIES: Record<string, { title: string; kind: string }> = {
+  "n-bw": { title: "Brightwater Provisions", kind: "career" },
+  "n-ironbridge": { title: "Ironbridge Logistics", kind: "career" },
+};
+const QUOTES: Record<string, [string, number, string]> = {
+  f1: ["n-ironbridge", 2, "I led the move to the new TMS for about 180 dispatchers and planners at four terminals"],
+  f2: ["n-bw", 3, "I built a little load-planning calculator, and now the docks at both plants use it on every outbound truck"],
+  f3: ["n-bw", 3, "I threw out the 40-tab forecast spreadsheet for a Python model we rerun every Monday, and accuracy went from 61% to 74%"],
+  f4: ["n-bw", 3, "case fill has stayed above 98% for eight quarters running"],
+};
+const cites = (...ids: string[]) => ({ factIds: [] as string[], sources: ids.map((id) => ({ narrativeId: QUOTES[id][0] as Id<"narratives">, version: QUOTES[id][1], quotes: [QUOTES[id][2]] })) });
+
 const DOC: ResumeDoc = {
   summary:
     "Supply planning manager who builds the tools planners and shippers use, from forecast models to load planners.",
@@ -58,8 +73,8 @@ const DOC: ResumeDoc = {
       start: "2023-04",
       roleKey: "bw",
       bullets: [
-        { text: FACTS.f4, factIds: ["f4"] },
-        { text: FACTS.f2, factIds: ["f2"] },
+        { text: FACTS.f4, ...cites("f4") },
+        { text: FACTS.f2, ...cites("f2") },
         {
           text: "Moved production out of a closing plant into the second plant and two co-packers over one summer.",
           factIds: [],
@@ -72,7 +87,7 @@ const DOC: ResumeDoc = {
       start: "2020-02",
       end: "2023-04",
       roleKey: "ib",
-      bullets: [{ text: FACTS.f1, factIds: ["f1"] }],
+      bullets: [{ text: FACTS.f1, ...cites("f1") }],
     },
   ],
   skills: [
@@ -166,10 +181,19 @@ const COMPANIES: Company[] = [
     rating: "excited",
   },
 ];
-const company = (name: string) => COMPANIES.find((c) => c.name === name)!;
+// Where the persona works now: a pursuit there is an internal move. Not one of the companies the lists show.
+const BRIGHTWATER: Company = {
+  id: "co-brightwater" as Id<"companies">,
+  name: "Brightwater Provisions",
+  domain: "brightwater.example.com",
+  rating: "excited",
+};
+const company = (name: string) =>
+  [...COMPANIES, BRIGHTWATER].find((c) => c.name === name)!;
 
 type Seed = {
   key: string;
+  decision?: Decision;
   title: string;
   company: string;
   place: string;
@@ -183,6 +207,7 @@ type Seed = {
   rating?: "interested" | "no";
   // A pursuit started from a company's details with no open role (Start outreach): no posting, never listed as a role.
   noRole?: boolean;
+  noDirection?: boolean;
   // Started: its pursuit. outreach: its contacts, each with when an outreach message to them was sent; followedUpDaysAgo:
   // a follow-up to the last of them.
   pursuit?: {
@@ -226,6 +251,7 @@ const SEEDS: Seed[] = [
   },
   {
     key: "sc-coldchain",
+    decision: { conflicts: ["On-site in Chicago; you work hybrid in Pittsburgh or remote"], preferences: [], unknowns: [] },
     title: "Solutions Consultant, Food & Beverage",
     company: "Meridian Coldchain",
     place: "Chicago, IL",
@@ -261,6 +287,7 @@ const SEEDS: Seed[] = [
   },
   {
     key: "pm-robotics",
+    decision: { conflicts: [], preferences: ["30% travel exceeds your preferred 25%"], unknowns: ["Base pay not listed"] },
     title: "Product Manager, Fulfillment Software",
     company: "Copperline Robotics",
     place: "Pittsburgh, PA",
@@ -268,10 +295,10 @@ const SEEDS: Seed[] = [
     level: "strong",
     direction: dir.product,
     postedDaysAgo: 3,
-    rating: "interested",
   },
   {
     key: "sc-enterprise",
+    decision: { conflicts: [], preferences: [], unknowns: ["Base pay not listed"] },
     title: "Senior Solutions Consultant, Enterprise",
     company: "Lumen Planning",
     place: "Remote, US",
@@ -372,8 +399,9 @@ const SEEDS: Seed[] = [
     title: "Director, Supply Planning",
     company: "Fernhill Foods",
     place: "Columbus, OH",
-    score: 76,
-    level: "some",
+    score: 85,
+    level: "strong",
+    decision: { conflicts: ["On-site in Columbus; you work hybrid in Pittsburgh or remote"], preferences: [], unknowns: ["Base pay not listed"] },
     direction: dir.planning,
     postedDaysAgo: 5,
   },
@@ -483,6 +511,99 @@ const SEEDS: Seed[] = [
   },
 ];
 
+// An internal move: a role at Brightwater Provisions, where the persona works now, and what they know about it as an
+// insider in each state the stories show (nothing said yet; sorted and waiting; some approved, sent to Review and
+// left out; a long name and long sentences).
+const INTERNAL: Seed = {
+  key: "pm-planning",
+  title: "Product Manager, Planning Systems",
+  company: BRIGHTWATER.name,
+  place: "Pittsburgh, PA",
+  score: 57,
+  level: "weak",
+  direction: dir.product,
+  postedDaysAgo: 6,
+  pursuit: { status: "preparing", changedDaysAgo: 0, hasLetter: false },
+};
+type Known = Omit<Pursuit["known"][number], "at">;
+const known = (
+  kind: Known["kind"],
+  text: string,
+  more: Partial<Known> = {},
+): Known => ({
+  kind,
+  text,
+  about: null,
+  name: null,
+  state: null,
+  read: false,
+  ...more,
+});
+const KNOWN_WAITING: Known[] = [
+  known(
+    "record",
+    "Brought the idea for lot-level recall tracing to the planning systems team, who built it.",
+  ),
+  known(
+    "record",
+    "Wrote the integration requirements for the co-packer order feed.",
+  ),
+  known("pursuit", "The role is open again: the first hire declined.", {
+    about: "Why it’s open",
+  }),
+  known("pursuit", "It’s a step up in pay and a move into product.", {
+    about: "What you want from it",
+  }),
+  known("advocate", "“Nobody would be a better fit.”", {
+    name: "Marcus Hale, your director",
+    about: "Can speak for you to the hiring manager",
+  }),
+  known("advocate", "Suggested you apply", {
+    name: "Tomas Reyes, Senior Product Manager",
+    about: "Ask him to introduce you to Dana Whitfield",
+  }),
+  known("advocate", "Thinks you’d fit the product team", {
+    name: "Lena Okafor, Product Manager",
+    about: "A second voice from inside it",
+  }),
+];
+const decided: Partial<Known>[] = [
+  { state: "approved", read: true },
+  {},
+  { state: "approved" },
+  { state: "out" },
+  { state: "approved" },
+  {},
+  { state: "out" },
+];
+export type InternalMove = "empty" | "waiting" | "mixed" | "long";
+const KNOWN: Record<InternalMove, Known[]> = {
+  empty: [],
+  waiting: KNOWN_WAITING,
+  mixed: KNOWN_WAITING.map((k, i) => ({ ...k, ...decided[i] })),
+  long: [
+    known(
+      "record",
+      "Rebuilt the weekly demand review for the frozen and shelf-stable lines with the planning systems team, moving 640 SKUs from a 40-tab spreadsheet onto the forecast model the plants and the co-packers now plan from.",
+    ),
+    known(
+      "pursuit",
+      "The role reports into demand planning and supply systems for the first year, then moves under product once the planning platform replacement is funded.",
+      { about: "Who it reports to, and when that changes" },
+    ),
+    known(
+      "advocate",
+      "Told the hiring manager in the quarterly planning review that nobody outside the company could learn the co-packer order feed, the recall tracing and the plant calendars in under a year, and that you already run all three.",
+      {
+        name: "Shubhangi Venkataraghavan-Srivastava, Senior Director of Demand Planning and Supply Systems",
+        about:
+          "Can speak for you to the hiring manager and introduce you to the product team",
+      },
+    ),
+    ...KNOWN_WAITING.slice(4, 5),
+  ],
+};
+
 const postingId = (key: string) => `post-${key}` as Id<"postings">;
 const pursuitId = (key: string) => `pur-${key}` as Id<"pursuits">;
 
@@ -490,10 +611,25 @@ const pursuitId = (key: string) => `pur-${key}` as Id<"pursuits">;
 export function pursuitsFixtures({
   now = Date.now(),
   empty = false,
-}: { now?: number; empty?: boolean } = {}): Answers {
-  const seeds = empty
+  internal,
+  pausedAsk = false,
+  failUndo = false,
+  posting,
+}: { now?: number; empty?: boolean; internal?: InternalMove; pausedAsk?: boolean; failUndo?: boolean; posting?: "attach" | "saved" } = {}): Answers {
+  const pausedId = "ask-lumen" as Id<"jobs">;
+  let lastAsk: FunctionReturnType<typeof api.ask.conversation>["last"] = pausedAsk ? { status: "paused", pausedId, error: "This month’s AI budget is used up." } : null;
+  const questions = new Map<Id<"pursuits">, FunctionReturnType<typeof api.ask.conversation>["messages"]>();
+  const seeds: Seed[] = empty
     ? []
-    : SEEDS.map((s) => ({ ...s, pursuit: s.pursuit && { ...s.pursuit } }));
+    : [...(internal ? [INTERNAL] : []), ...SEEDS].map((s) => ({
+        ...s,
+        pursuit: s.pursuit && { ...s.pursuit },
+      }));
+  // An internal move: their own answer per pursuit (else told from where they work), and what they know about the
+  // internal pursuit, with its last sorting run.
+  const worksAt: Record<string, boolean> = {};
+  let knownItems: Known[] = internal ? KNOWN[internal].map((k) => ({ ...k })) : [];
+  const knownOf = (s: Seed) => (s.key === INTERNAL.key ? knownItems : []);
   const notes: Record<
     string,
     { id: Id<"notes">; text: string; at: number; editedAt: number | null }[]
@@ -513,20 +649,30 @@ export function pursuitsFixtures({
       },
     ],
   };
+  if (posting === "attach") {
+    const copperline = seeds.find((s) => s.key === "outreach-copperline")!;
+    copperline.pursuit = { ...copperline.pursuit!, status: "interviewing", interviewInDays: 1 };
+    seeds.push({
+      ...seeds.find((s) => s.key === "pm-robotics")!,
+      key: "pm-columbus", place: "Columbus, OH", direction: dir.solutions,
+      pursuit: { status: "closed", closedReason: "withdrawn", changedDaysAgo: 3 },
+    });
+    notes[pursuitId(copperline.key)] = [{ id: "n3" as Id<"notes">, text: "Ask Dmitri about the first warehouse pilot.", at: ago(2, now), editedAt: null }];
+  }
   const answers: Record<string, Pursuit["answers"]> = {
     [pursuitId("se-lumen")]: [
       {
         question: "Tell us about a software rollout you owned end to end.",
         answer:
           "At Ironbridge Logistics I led our move to a new transportation management system. I chose the vendor with the terminal managers, migrated rates and lanes terminal by terminal, and trained about 180 dispatchers and planners. We switched one terminal at a time, so freight never stopped moving.",
-        factIds: ["f1", "f2", "f3"],
+        ...cites("f1", "f2", "f3"),
         at: ago(1, now),
       },
       {
         question: "Why Lumen Planning?",
         answer:
           "I’ve run supply planning on spreadsheets and know where they break. At Brightwater I replaced a 40-tab forecast with a Python model and accuracy rose from 61% to 74%. I want manufacturers to get that jump in their first quarter without writing the code themselves.",
-        factIds: ["f3", "f4"],
+        ...cites("f3", "f4"),
         at: ago(2, now),
       },
     ],
@@ -536,6 +682,7 @@ export function pursuitsFixtures({
       subject: string;
       text: string;
       factIds: string[];
+      sources: StorySource[];
       edited: boolean;
       at: number;
     } | null;
@@ -550,7 +697,7 @@ export function pursuitsFixtures({
     draft: {
       subject: "One more thing on my application",
       text: "Hi Ines, last week I applied for the Solutions Consultant role on your food and beverage team. One part my resume undersells: at Brightwater Provisions I plan 640 frozen and shelf-stable SKUs and have kept case fill above 98% for eight straight quarters, and at Ironbridge I moved 180 dispatchers onto a new TMS. Meridian’s food customers live with both problems.\n\nCould we find 20 minutes this week?\n\nWren",
-      factIds: ["f4", "f1", "f3"],
+      ...cites("f4", "f1", "f3"),
       edited: false,
       at: ago(0, now),
     },
@@ -570,8 +717,14 @@ export function pursuitsFixtures({
   const find = (key: string | undefined) =>
     seeds.find((s) => postingId(s.key) === key || pursuitId(s.key) === key);
 
+  const clear: Decision = { conflicts: [], preferences: [], unknowns: [] };
+  const planningConflict: Decision = { conflicts: ["Lead role; you require senior manager or above for Supply Planning"], preferences: [], unknowns: [] };
+  const against = (directionId?: Id<"items">) => seeds.filter((s) =>
+    (s.decision?.conflicts.length && (!directionId || s.direction === directionId)) || (directionId === dir.planning && s.key === "sc-demand"),
+  );
   const roleOf = (s: Seed): Role => ({
     id: postingId(s.key),
+    manual: false,
     title: s.title,
     company: {
       id: company(s.company).id,
@@ -615,6 +768,11 @@ export function pursuitsFixtures({
         "You’ve planned 640 SKUs and moved 180 dispatchers onto a new TMS, and you build your own tools, from a Python forecast to the Palletwise load planner.",
     },
     sort: null,
+    unscored: DIRECTIONS.filter((d) => d.id !== s.direction && d.id !== dir.product && d.id !== dir.planning).map((d) => ({
+      directionId: d.id,
+      name: d.name,
+      decision: s.decision ?? clear,
+    })),
     fit: [
       {
         directionId: s.direction,
@@ -623,7 +781,8 @@ export function pursuitsFixtures({
         score: s.score,
         reason:
           "Palletwise and your Python forecast show you can build what planners use; you led a TMS rollout for 180 dispatchers and planners.",
-        problems: [],
+        decision: s.decision ?? clear,
+        stale: false,
         stretch: [
           "it asks for five years at a software vendor; your software work sits inside operations roles",
         ],
@@ -637,27 +796,82 @@ export function pursuitsFixtures({
               score: s.score - 15,
               reason:
                 "You’d configure the product for customers rather than decide what gets built next.",
-              problems: [],
+              decision: s.decision ?? clear,
+              stale: false,
               stretch: [],
             },
           ]
         : []),
-      {
+      ...(s.direction === dir.planning ? [] : [{
         directionId: dir.planning,
         name: nameOf(dir.planning),
-        level: "weak" as const,
-        score: 52,
-        reason: "Running a plan yourself is a small part of this role.",
-        problems: [],
+        level: s.key === "sc-demand" ? "strong" as const : "weak" as const,
+        score: s.key === "sc-demand" ? 92 : 52,
+        reason: s.key === "sc-demand" ? "You’ve led demand planning for manufacturers." : "Running a plan yourself is a small part of this role.",
+        decision: s.key === "sc-demand" ? planningConflict : s.decision ?? clear,
+        stale: s.key === "sc-demand",
         stretch: [],
-      },
+      }]),
     ],
     rating: s.rating ?? null,
     ratingReason: null,
   });
 
+  // A pursuit keeps its id, notes and sent documents when its posting changes.
+  const postings = new Map(seeds.filter((s) => !s.noRole).map((s) => [postingId(s.key), roleOf(s)]));
+  const copies = new Map<string, NonNullable<Pursuit["savedPosting"]> & { id: Id<"postings"> }>();
+  const links = new Map<string, Pursuit["timeline"]>();
+  const linked = (s: Seed) => copies.get(s.key)?.id ?? (s.noRole ? null : postingId(s.key));
+  const owner = (id: Id<"postings">) => seeds.find((s) => s.pursuit && linked(s) === id);
+  const remember = (s: Seed, role: Role, savedAt = now) => {
+    links.set(s.key, [...(links.get(s.key) ?? []), { at: savedAt, event: "posting", text: role.title }]);
+    copies.set(s.key, {
+      id: role.id, title: role.title, location: role.location, url: role.url || null,
+      description: role.description, manual: role.manual, savedAt, changed: false,
+    });
+  };
+  if (posting === "saved") {
+    const seed = find(pursuitId("pm-load"))!;
+    const role = postings.get(postingId(seed.key))!;
+    remember(seed, { ...role, description: "Lead the warehouse routing team and pilot a new load planner." }, ago(14, now));
+    copies.get(seed.key)!.changed = true;
+    role.description = "Lead the carrier integrations team and build a new pricing service.";
+    role.closedAt = ago(1, now);
+  }
+  const choice = (role: Role) => {
+    const s = owner(role.id);
+    return {
+      postingId: role.id, title: role.title, location: role.location, url: role.url || null,
+      closed: role.closedAt !== null, manual: role.manual, hasDescription: !!role.description,
+      pursuitId: s ? pursuitId(s.key) : null,
+    };
+  };
+  const preview = (role: Role) => ({ ...choice(role), description: role.description, version: role.id });
+  type Manual = FunctionArgs<typeof api.pursuits.addPosting>["manual"];
+  const duplicate = (companyId: Id<"companies">, m: Manual) =>
+    [...postings.values()].find((r) => r.company.id === companyId && ((m.url && m.url === r.url) || (r.title === m.title && r.location === (m.location ?? null))));
+  const addManual = (s: Seed, m: Manual) => {
+    const c = company(s.company);
+    const prior = duplicate(c.id, m);
+    if (prior && !(linked(s) === prior.id && prior.manual && !prior.description && m.description)) throw new ConvexError("This role is already saved.");
+    const role: Role = {
+      id: prior?.id ?? postingId(`manual-${postings.size}`), manual: true, title: m.title, location: m.location ?? null,
+      company: { id: c.id, name: c.name, website: `https://${c.domain}` }, url: m.url ? new URL(m.url).href : "", applyUrl: null, remote: false,
+      firstSeen: now, postedAt: null, closedAt: null, description: m.description ?? null, hasDescription: !!m.description,
+      details: {}, brief: null, sort: null, fit: [], unscored: DIRECTIONS.map((d) => ({ directionId: d.id, name: d.name, decision: clear })),
+      rating: null, ratingReason: null,
+    };
+    postings.set(role.id, role);
+    return role;
+  };
+  const startUnranked = (company: string, title: string, place: string, directionId?: Id<"items">): Seed => ({
+    key: `added-${seeds.length}`, title, company, place, direction: directionId ?? dir.product, noDirection: !directionId,
+    noRole: true, score: 0, level: "weak", postedDaysAgo: 0,
+    pursuit: { status: "preparing", changedDaysAgo: 0, hasLetter: false },
+  });
   const rowOf = (s: Seed): RoleRow => {
     const r = roleOf(s);
+    const started = owner(r.id);
     return {
       id: r.id,
       title: s.title,
@@ -668,7 +882,7 @@ export function pursuitsFixtures({
       reason: null,
       sortedBy: "model",
       details: r.details,
-      problems: [],
+      decision: r.fit[0].decision,
       brief: r.brief?.job ?? null,
       location: s.place,
       remote: r.remote,
@@ -677,11 +891,11 @@ export function pursuitsFixtures({
       url: r.url,
       rating: s.rating ?? null,
       ratingReason: null,
-      pursuit: s.pursuit
+      pursuit: started?.pursuit
         ? {
-            id: pursuitId(s.key),
-            status: s.pursuit.status,
-            closedReason: s.pursuit.closedReason ?? null,
+            id: pursuitId(started.key),
+            status: started.pursuit.status,
+            closedReason: started.pursuit.closedReason ?? null,
           }
         : null,
     };
@@ -762,11 +976,14 @@ export function pursuitsFixtures({
         event: "followedUp",
         text: `${p.outreach?.find((c) => c.sentDaysAgo !== undefined)?.name}: Following up`,
       });
+    t.push(...(links.get(s.key) ?? []));
     return t.sort((a, b) => b.at - a.at);
   };
 
   const listRowOf = (s: Seed): ListRow => {
     const p = s.pursuit!;
+    const copy = copies.get(s.key);
+    const fit = copy && postings.get(copy.id)?.fit.find((f) => f.directionId === s.direction);
     const timeline = timelineOf(s);
     const changedAt = Math.max(
       ago(p.changedDaysAgo, now),
@@ -774,13 +991,13 @@ export function pursuitsFixtures({
     );
     return {
       id: pursuitId(s.key),
-      postingId: s.noRole ? null : postingId(s.key),
-      title: s.title,
+      postingId: linked(s),
+      title: copy?.title ?? s.title,
       company: s.company,
-      directionId: s.direction,
-      direction: nameOf(s.direction),
-      score: s.noRole ? null : s.score,
-      level: s.noRole ? null : s.level,
+      directionId: s.noDirection ? null : s.direction,
+      direction: s.noDirection ? null : nameOf(s.direction),
+      score: copy ? fit?.score ?? null : s.noRole ? null : s.score,
+      level: copy ? fit?.level ?? null : s.noRole ? null : s.level,
       status: p.status,
       path: pathOf({
         path: p.path,
@@ -799,7 +1016,7 @@ export function pursuitsFixtures({
       })),
       closedReason: p.closedReason ?? null,
       nextStep: p.nextStep ?? null,
-      hasResume: p.status !== "preparing" || s.key === "se-lumen" || !!s.noRole,
+      hasResume: copy && copy.id !== postingId(s.key) ? false : p.status !== "preparing" || s.key === "se-lumen" || !!s.noRole,
       hasLetter: p.hasLetter ?? true,
       appliedAt:
         p.appliedDaysAgo !== undefined ? ago(p.appliedDaysAgo, now) : null,
@@ -819,19 +1036,27 @@ export function pursuitsFixtures({
     const l = listRowOf(s);
     const p = s.pursuit!;
     const sent = p.status !== "preparing" && p.appliedDaysAgo !== undefined;
+    const role = l.postingId && postings.get(l.postingId);
     return {
+      internal: {
+        on: worksAt[l.id] ?? s.company === BRIGHTWATER.name,
+        own: worksAt[l.id] ?? null,
+      },
+      known: knownOf(s).map((k, at) => ({ ...k, at })),
+      knownLast: null,
       id: l.id,
       postingId: l.postingId,
+      savedPosting: copies.get(s.key) ?? null,
       companyId: company(s.company).id,
-      title: s.title,
+      title: l.title,
       company: s.company,
-      url: s.noRole ? null : roleOf(s).url,
+      url: role?.url ?? null,
       applyUrl: null,
-      closed: false,
-      brief: s.noRole ? null : roleOf(s).brief,
-      direction: { id: s.direction, name: nameOf(s.direction), matched: true, titled: true, criteriaApproved: true },
-      companySummary: s.noRole ? (company(s.company).summary ?? null) : null,
-      directionSummary: s.noRole
+      closed: !!role?.closedAt,
+      brief: role?.brief ?? null,
+      direction: l.directionId ? { id: l.directionId, name: nameOf(l.directionId), matched: !role?.manual, titled: !role?.manual, criteriaApproved: true } : null,
+      companySummary: !role ? (company(s.company).summary ?? null) : null,
+      directionSummary: !role
         ? "Build the planning and logistics software you used to work around, as a product manager who has run it on a real plant floor."
         : null,
       score: l.score,
@@ -874,10 +1099,11 @@ export function pursuitsFixtures({
                 ? "contacted"
                 : null,
       resumeId: l.hasResume ? (`res-${s.key}` as Id<"resumes">) : null,
-      resume: s.noRole ? DOC : null,
+      resume: !role ? DOC : null,
       hasLetter: l.hasLetter,
       answers: answers[l.id] ?? [],
-      facts: FACTS,
+      facts: {},
+      stories: STORIES,
       sent: sent
         ? {
             at: ago(p.appliedDaysAgo!, now),
@@ -931,10 +1157,11 @@ export function pursuitsFixtures({
   const people = (key: string): People => {
     const s = find(key);
     if (s?.pursuit?.outreach)
-      return { facts: FACTS, people: outreachPeople(s) };
+      return { facts: {}, stories: STORIES, people: outreachPeople(s) };
     return key === pursuitId("pm-load") || key === pursuitId("sc-coldchain")
       ? {
-          facts: FACTS,
+          facts: {},
+          stories: STORIES,
           people: [
             {
               id: "c-rafael" as Id<"contacts">,
@@ -952,7 +1179,7 @@ export function pursuitsFixtures({
               draft: {
                 subject: "Ahead of Thursday’s interview",
                 text: "Hi Rafael, I’m meeting your panel Thursday for the Load Planning product role and wanted to introduce myself first.\n\nAt Brightwater I built a load-planning calculator that the docks at both our plants now use on every outbound truck, and at Ironbridge I took 180 dispatchers and planners onto a new TMS. I’ve been the shipper your product serves, and I’ve built a small version of it myself.\n\nSee you Thursday. Wren",
-                factIds: ["f2", "f1", "f4", "f3"],
+                ...cites("f2", "f1", "f4", "f3"),
                 parts: {
                   who: "Wren, meeting the panel Thursday",
                   why: "I’ve been the shipper the product serves",
@@ -1032,7 +1259,7 @@ export function pursuitsFixtures({
               CONTACT_GROUPS.indexOf(a.group) - CONTACT_GROUPS.indexOf(b.group),
           ),
         }
-      : { facts: {}, people: [] };
+      : { facts: {}, stories: {}, people: [] };
   };
 
   const overview = (directionId?: Id<"items">): Overview => ({
@@ -1042,8 +1269,7 @@ export function pursuitsFixtures({
     stretch: true,
     fitRefresh: true,
     sortedOut: { count: 212, more: false },
-    against: { count: 14, more: false },
-    fromLimits: { clearance: null, visa: false },
+    against: { count: against(directionId).length, more: false },
     companies: COMPANIES.map((c) => ({
       id: c.id,
       name: c.name,
@@ -1101,6 +1327,8 @@ export function pursuitsFixtures({
   const listed = (
     filters: {
       rating?: string;
+      meetsPreferences?: boolean;
+      hasUnknowns?: boolean;
       minScore?: { value: number };
       postedWithinDays?: { value: number };
     },
@@ -1108,7 +1336,9 @@ export function pursuitsFixtures({
     sort?: "posted",
   ) =>
     seeds
-      .filter((s) => !s.noRole)
+      .filter((s) => !s.noRole && !s.decision?.conflicts.length)
+      .filter((s) => filters.meetsPreferences === undefined || filters.meetsPreferences === !s.decision?.preferences.length)
+      .filter((s) => filters.hasUnknowns === undefined || filters.hasUnknowns === !!s.decision?.unknowns.length)
       .filter((s) =>
         filters.rating === "interested"
           ? s.rating === "interested"
@@ -1127,7 +1357,7 @@ export function pursuitsFixtures({
         sort === "posted"
           ? Number(!!a.undated) - Number(!!b.undated) ||
             a.postedDaysAgo - b.postedDaysAgo
-          : b.score - a.score,
+          : Number(!!a.decision?.preferences.length) - Number(!!b.decision?.preferences.length) || b.score - a.score,
       );
 
   const page = <T,>(rows: T[]) => ({
@@ -1146,6 +1376,10 @@ export function pursuitsFixtures({
     value: "interested" | "no" | null;
   }) => {
     const s = find(postId);
+    if (failUndo && value === null && s?.key === "sc-demand") {
+      failUndo = false;
+      throw new Error("Offline");
+    }
     if (s) s.rating = value ?? undefined;
   };
 
@@ -1157,19 +1391,40 @@ export function pursuitsFixtures({
         .map(listRowOf)
         .sort((a, b) => b.changedAt - a.changedAt),
     })),
+    ...answer(api.pursuits.find, ({ id }) => {
+      const s = seeds.find((s) => s.pursuit && pursuitId(s.key) === id);
+      return s ? { id: pursuitId(s.key), postingId: linked(s), directionId: s.noDirection ? null : s.direction } : null;
+    }),
     ...answer(api.pursuits.get, ({ id: pid }) => {
       const s = find(pid);
       return s?.pursuit ? pursuitOf(s) : undefined;
     }),
-    ...answer(api.pursuits.forPosting, ({ postingId: post }) => {
-      const s = find(post);
-      return s?.pursuit
-        ? {
-            id: pursuitId(s.key),
-            status: s.pursuit.status,
-            closedReason: s.pursuit.closedReason ?? null,
-          }
-        : null;
+    ...answer(api.pursuits.companyChoices, ({ search }) => COMPANIES.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()))),
+    ...answer(api.pursuits.postingChoices, ({ id }) => page([...postings.values()].filter((r) => r.company.name === find(id)?.company).map(choice))),
+    ...answer(api.pursuits.postingPreview, ({ id, postingId }) => {
+      const role = postings.get(postingId);
+      return role && role.company.name === find(id)?.company ? preview(role) : null;
+    }),
+    ...answer(api.pursuits.manualDuplicate, ({ companyId, manual }) => {
+      if (manual.url && (!manual.url.startsWith("https://") || !URL.canParse(manual.url))) return { error: "Use an https:// link without sign-in details, up to 2,048 characters." };
+      const role = duplicate(companyId, manual);
+      return role ? preview(role) : null;
+    }),
+    ...answer(api.pursuits.attachPosting, ({ id, postingId, manual, expectedPostingId }) => {
+      const s = find(id)!;
+      if (linked(s) !== expectedPostingId) throw new ConvexError("The linked role changed.");
+      const role = manual ? addManual(s, manual) : postings.get(postingId!)!;
+      const other = owner(role.id);
+      if (other && other !== s) throw new ConvexError("This role already has a pursuit.");
+      remember(s, role);
+      return role.id;
+    }),
+    ...answer(api.pursuits.addPosting, ({ companyId, manual, directionId }) => {
+      const s = startUnranked(COMPANIES.find((c) => c.id === companyId)!.name, manual.title, manual.location ?? "", directionId);
+      const role = addManual(s, manual);
+      seeds.push(s);
+      remember(s, role);
+      return { id: pursuitId(s.key), postingId: role.id };
     }),
     ...answer(api.pursuits.byDirection, () => [
       {
@@ -1222,32 +1477,24 @@ export function pursuitsFixtures({
       page(listed(filters, directionId, sort).map(rowOf)),
     ),
     ...answer(api.roles.count, ({ filters, directionId }) => ({
-      count: Object.keys(filters).length
-        ? listed(filters, directionId).length
-        : 412,
+      count: listed(filters, directionId).length,
       more: false,
     })),
-    ...answer(api.roles.against, () =>
-      page(
-        seeds
-          .filter((s) => s.key === "sc-coldchain" || s.key === "planning-dir-3")
-          .map((s) => ({
-            ...rowOf(s),
-            problems: [
-              `On-site in ${s.place.split(",")[0]}; you work hybrid from Pittsburgh or remote`,
-            ],
-          })),
-      ),
-    ),
+    ...answer(api.roles.against, ({ directionId }) => page(against(directionId).map((s) =>
+      s.key === "sc-demand"
+        ? { ...rowOf(s), direction: { id: dir.planning, name: nameOf(dir.planning) }, decision: planningConflict, score: 92 }
+        : rowOf(s),
+    ))),
     ...answer(api.roles.sortedOut, () => page(seeds.slice(7, 9).map(rowOf))),
     ...answer(api.roles.places, () => [
       { value: "Remote", label: "Remote" },
       { value: "Pittsburgh, PA", label: "Pittsburgh, PA" },
       { value: "Chicago, IL", label: "Chicago, IL" },
     ]),
+    ...answer(api.roles.find, ({ id }) => postings.get(id as Id<"postings">)?.id ?? null),
     ...answer(api.roles.get, ({ id: post }) => {
-      const s = find(post);
-      return s ? roleOf(s) : undefined;
+      const role = postings.get(post);
+      return role && { ...role, rating: find(post)?.rating ?? null };
     }),
     ...answer(api.resume.forPosting, ({ postingId: post }) => {
       const s = find(post);
@@ -1257,11 +1504,13 @@ export function pursuitsFixtures({
           ? s.pursuit.status !== "preparing" || s.key === "se-lumen"
           : s.key === "sc-demand");
       return {
-        facts: FACTS,
+        facts: {},
+        stories: STORIES,
         places: {},
         writingLines: [],
         last: null,
-        settings: { roles: [], projects: [], skills: [] },
+        tailoringFrom: [],
+        settings: { roles: [], projects: [], education: [], skills: [] },
         tailored: has
           ? [
               {
@@ -1281,13 +1530,13 @@ export function pursuitsFixtures({
                     requirement:
                       "Rolling out planning or logistics software to operations teams",
                     strength: "strong" as const,
-                    factIds: ["f1"],
+                    ...cites("f1"),
                   },
                   {
                     requirement:
                       "Building tools that planners and shippers use",
                     strength: "strong" as const,
-                    factIds: ["f2"],
+                    ...cites("f2"),
                   },
                   {
                     requirement: "Experience at a software vendor",
@@ -1314,11 +1563,11 @@ export function pursuitsFixtures({
                 paragraphs: [
                   {
                     text: "For fifteen years I’ve run the plans your software is built for, from a brewery’s brew schedule to 640 SKUs of soups and frozen meals.",
-                    factIds: ["f4"],
+                    ...cites("f4"),
                   },
                   {
                     text: "At Brightwater I replaced a 40-tab spreadsheet forecast with a Python model and raised accuracy from 61% to 74%.",
-                    factIds: ["f3"],
+                    ...cites("f3"),
                   },
                 ],
                 edited: false,
@@ -1327,20 +1576,36 @@ export function pursuitsFixtures({
               },
             ]
           : [],
-      facts: FACTS,
+      facts: {},
+      stories: STORIES,
       last: null,
     })),
+    ...answer(api.jobs.resume, ({ jobId }) => {
+      if (jobId === pausedId) lastAsk = { status: "running", error: null };
+    }),
+    ...answer(api.jobs.cancel, ({ jobId }) => {
+      if (jobId === pausedId) lastAsk = { status: "cancelled", error: null };
+    }),
+    ...answer(api.ask.ask, ({ pursuitId, text }) => {
+      const messages = questions.get(pursuitId) ?? [];
+      messages.push({ id: `q${messages.length}` as Id<"pursuitMessages">, from: "you", text, factIds: [], sources: [], kept: false, learned: false, at: now });
+      questions.set(pursuitId, messages);
+      lastAsk = { status: "queued", error: null };
+      return "next-ask" as Id<"jobs">;
+    }),
     ...answer(api.ask.conversation, ({ pursuitId: pid }) =>
       pid === pursuitId("se-lumen")
         ? {
-            facts: FACTS,
-            last: null,
+            facts: {},
+            stories: STORIES,
+            last: lastAsk,
             messages: [
               {
                 id: "m1" as Id<"pursuitMessages">,
                 from: "you" as const,
                 text: "Application question: “How would you get a new manufacturing customer to their first live plan?” 150 words.",
                 factIds: [],
+                sources: [],
                 kept: false,
                 learned: false,
                 at: ago(1, now),
@@ -1349,7 +1614,7 @@ export function pursuitsFixtures({
                 id: "m2" as Id<"pursuitMessages">,
                 from: "careerbot" as const,
                 text: "Week one: sit with their planners and pull a year of orders, shipments and production history out of the ERP. Find the ten SKUs behind most of the expediting.\n\nBy day 30, those SKUs forecast in Lumen next to the old spreadsheet so planners can compare. By day 90, the weekly plan runs in Lumen, the spreadsheet is retired, and one planner on their side owns it. It’s how I moved four terminals onto a new TMS at Ironbridge.",
-                factIds: ["f1", "f2", "f3"],
+                ...cites("f1", "f2", "f3"),
                 kept: true,
                 learned: false,
                 at: ago(1, now),
@@ -1359,13 +1624,15 @@ export function pursuitsFixtures({
                 from: "you" as const,
                 text: "The Python forecast at Brightwater was my own code, written on weekends.",
                 factIds: [],
+                sources: [],
                 kept: false,
                 learned: true,
                 at: ago(1, now),
               },
+              ...(questions.get(pid) ?? []),
             ],
           }
-        : { facts: {}, last: null, messages: [] },
+        : { facts: {}, stories: {}, last: questions.has(pid) ? lastAsk : null, messages: questions.get(pid) ?? [] },
     ),
     ...answer(api.people.list, ({ pursuitId: pid }) => people(pid)),
     ...answer(api.notes.list, ({ subject }) => notes[subject.id] ?? []),
@@ -1386,6 +1653,7 @@ export function pursuitsFixtures({
       scoreRole: 0.01,
       read: null,
       readRevision: null,
+      storyUpdate: null,
       rewrite: null,
       disagreements: null,
       duplicates: null,
@@ -1395,8 +1663,11 @@ export function pursuitsFixtures({
       repository: null,
       resume: null,
       directionResume: null,
+      resumeRevise: null,
       resumeLines: null,
       resumeLine: null,
+      resumeSummaryRewrite: null,
+      resumeBulletRewrite: null,
       voiceExample: null,
       goals: null,
       limitRule: null,
@@ -1427,7 +1698,8 @@ export function pursuitsFixtures({
             draft: followUp.draft,
             rewrite: null,
             sent: followUp.sent,
-            facts: FACTS,
+            facts: {},
+            stories: STORIES,
             writing: false,
             failed: null,
           }
@@ -1447,6 +1719,7 @@ export function pursuitsFixtures({
                 rewrite: null,
                 sent: [],
                 facts: {},
+                stories: {},
                 writing: false,
                 failed: null,
               };
@@ -1458,15 +1731,26 @@ export function pursuitsFixtures({
               rewrite: null,
               sent: [],
               facts: {},
+              stories: {},
               writing: false,
               failed: null,
             },
     ),
     // What the stories change.
     ...answer(api.roles.rate, (args) => setRating(args)),
-    ...answer(api.pursuits.start, ({ postingId: post }) => {
-      const s = find(post)!;
-      s.pursuit = { status: "preparing", changedDaysAgo: 0, hasLetter: false };
+    ...answer(api.pursuits.start, ({ postingId: post, directionId }) => {
+      const existing = owner(post);
+      if (existing) return pursuitId(existing.key);
+      const role = postings.get(post)!;
+      let s = find(post);
+      if (!s || s.pursuit) {
+        s = startUnranked(role.company.name, role.title, role.location ?? "", directionId);
+        seeds.push(s);
+      } else {
+        s.pursuit = { status: "preparing", changedDaysAgo: 0, hasLetter: false };
+        if (directionId) s.direction = directionId;
+      }
+      remember(s, role);
       return pursuitId(s.key);
     }),
     ...answer(api.pursuits.setStatus, ({ id: pid, status, reason }) => {
@@ -1480,6 +1764,38 @@ export function pursuitsFixtures({
           ? { contactedDaysAgo: 0 }
           : {}),
       };
+    }),
+    ...answer(api.pursuits.setInternal, ({ id: pid, internal: works }) => {
+      if (works === null) delete worksAt[pid];
+      else worksAt[pid] = works;
+    }),
+    // Sort it: what they said joins the items waiting, as something about this pursuit.
+    ...answer(api.known.say, ({ text }) => {
+      knownItems = [
+        ...knownItems,
+        known("pursuit", text.trim(), { about: "What you said" }),
+      ];
+      return "job-known" as Id<"jobs">;
+    }),
+    ...answer(api.known.decide, ({ at, state, text, name }) => {
+      const before = at.map((i) => ({
+        at: i,
+        state: knownItems[i].state,
+        text: knownItems[i].text,
+        name: knownItems[i].name,
+      }));
+      knownItems = knownItems.map((k, i) =>
+        at.includes(i)
+          ? {
+              ...k,
+              text: text?.trim() || k.text,
+              name: name?.trim() || k.name,
+              state,
+              read: k.read,
+            }
+          : k,
+      );
+      return before;
     }),
     ...answer(api.pursuits.setPath, ({ id: pid, path }) => {
       const s = find(pid)!;

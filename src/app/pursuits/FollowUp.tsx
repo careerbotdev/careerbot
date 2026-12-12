@@ -8,6 +8,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { Avatar } from "@/components/Avatar";
 import { BuiltOnPeek } from "@/components/BuiltOn";
+import { lineSources } from "../storyQuotes";
 import { Button, type ButtonSize } from "@/components/Button";
 import { CostAction } from "@/components/CostEstimate";
 import { Input, Textarea } from "@/components/Field";
@@ -18,7 +19,7 @@ import { Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
 import { aboutUsd } from "../costs";
 
-// The follow-up to a pursuit's contact, when an application goes quiet: written from their approved record, the role,
+// The follow-up to a pursuit's contact, when an application goes quiet: written from their stories, the role,
 // the pursuit's timeline and the contact; Copy and open Mail puts it in their own email; Mark as sent keeps it as sent,
 // on the timeline, and the next reminder counts from then (Undo with U). Rewrite writes a new version that waits beside
 // the draft until they keep it.
@@ -87,7 +88,7 @@ export function SendActions({ f, size = "md", small = false, primaryOnly = false
         className={small ? "flex-1" : ""}
         loading={d.writing}
         loadingLabel="Writing"
-        detail={`Writes a short follow-up${d.to ? ` to ${d.to.name}` : ""} from your approved record, this role and how it has gone.`}
+        detail={`Writes a short follow-up${d.to ? ` to ${d.to.name}` : ""} from your stories, this role and how it has gone.`}
         onClick={() => f.write()}
       >
         Write the follow-up
@@ -138,8 +139,8 @@ export function FollowUpDraft({ f, send = false }: { f: FollowUp; send?: boolean
 
   if (!d) return null;
   const pursuitId = f.pursuitId;
-  const sources = (ids: string[]) => ids.flatMap((id) => (d.facts[id] ? [{ kind: "fact" as const, text: d.facts[id], source: "Approved fact", approved: true }] : []));
   const shown = d.rewrite ?? d.draft;
+  const sources = shown ? lineSources(shown, d.facts, d.stories) : [];
 
   return (
     <section aria-label="Follow-up" className="flex max-w-[640px] flex-col gap-3">
@@ -161,7 +162,7 @@ export function FollowUpDraft({ f, send = false }: { f: FollowUp; send?: boolean
               <div className="flex items-start gap-3">
                 <Text className="min-w-0 flex-1 font-semibold">{shown.subject}</Text>
                 {d.rewrite && <StatusTag tone="caution">New version</StatusTag>}
-                {shown.factIds.length > 0 && <BuiltOnPeek sources={sources(shown.factIds)} align="end" onEdit={d.rewrite ? undefined : () => setEditing(true)} />}
+                {sources.length > 0 && <BuiltOnPeek sources={sources} align="end" onEdit={d.rewrite ? undefined : () => setEditing(true)} />}
               </div>
               <Text measure className="whitespace-pre-line">
                 {shown.text}
@@ -189,7 +190,7 @@ export function FollowUpDraft({ f, send = false }: { f: FollowUp; send?: boolean
                     icon="tryAgain"
                     loading={d.writing}
                     loadingLabel="Writing"
-                    detail="Writes the follow-up again from your record and this role. Your current draft stays until you keep the new one."
+                    detail="Writes the follow-up again from your stories and this role. Your current draft stays until you keep the new one."
                     onClick={() => f.write()}
                   >
                     Rewrite

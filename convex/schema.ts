@@ -1,23 +1,50 @@
 import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v, type Validator } from "convex/values";
-import { aiTask, reasoningLevel } from "./aiTasks";
-import { layoutProject, layoutSkill, resumeDoc, resumeLayout, resumeLength, shownDoc } from "./resumeDoc";
+import { aiTask, reasoningLevel, storedTask } from "./aiTasks";
+import { bullet, layoutEducation, layoutProject, layoutSkill, layoutWords, lineCheck, resumeDoc, resumeLayout, resumeLength, shownDoc, storyMarks, storySource } from "./resumeDoc";
+import { known } from "./knownShape";
 import { CLOSED_REASONS, PATHS, PURSUIT_STATUSES, REMINDER_RULES } from "./pursuitSteps";
 import { CONTACT_GROUPS } from "./contactGroups";
 import { BOARD_PROVIDERS } from "./boardProviders";
 import { CLEARANCES, detailsValidator, EMPLOYMENT_TYPES, LEVELS, SETUPS } from "./roleDetails";
-import { conflictData, contextData, directionData, factData, followupData, insightData, itemStatus, limitData, projectData, roleData, skillData } from "./itemShapes";
+import { conflictData, contextData, directionData, educationData, factData, followupData, insightData, itemStatus, limitData, projectData, roleData, skillData } from "./itemShapes";
 import { factMarks, resumeBasis } from "./resumeBasis";
 import { voiceLevel } from "./writingGuides";
 import { release } from "./releases";
 import { compareRow, rubric } from "./roleRubric";
 
+const partState = v.object({ summary: v.optional(v.string()), summarySources: v.optional(v.array(storySource)), summaryCheck: v.optional(lineCheck), word: v.optional(layoutWords) });
+const wording = {
+  text: v.string(), original: v.string(), summary: v.boolean(),
+  roleKey: v.optional(v.string()), projectKey: v.optional(v.string()), highlights: v.optional(v.literal(true)), sourceText: v.optional(v.string()),
+  model: v.string(), note: v.optional(v.string()), at: v.number(), marks: factMarks, stories: v.optional(storyMarks),
+  sources: v.optional(v.array(storySource)), changedClaim: v.optional(v.boolean()),
+};
+const partEdit = v.object({
+  ...wording,
+  state: v.union(v.literal("kept"), v.literal("discarded"), v.literal("restored")),
+  before: partState, after: partState, revision: v.string(),
+});
+
 const pursuitStatus = v.union(...PURSUIT_STATUSES.map((s) => v.literal(s)));
 const closedReason = v.union(...CLOSED_REASONS.map((s) => v.literal(s)));
 const reminderRule = v.union(...REMINDER_RULES.map((s) => v.literal(s)));
 const pursuitPath = v.union(...PATHS.map((s) => v.literal(s)));
+const timelineEntry = v.object({
+  at: v.number(),
+  event: v.union(v.literal("started"), v.literal("status"), v.literal("nextStep"), v.literal("notes"), v.literal("resume"), v.literal("letter"), v.literal("answer"), v.literal("interview"), v.literal("followedUp"), v.literal("prepared"), v.literal("checkedIn"), v.literal("people"), v.literal("revealed"), v.literal("outreach"), v.literal("snoozed"), v.literal("path"), v.literal("replied"), v.literal("added"), v.literal("posting")),
+  status: v.optional(pursuitStatus),
+  reason: v.optional(closedReason),
+  text: v.optional(v.string()),
+});
+const applicationAnswer = v.object({ question: v.string(), answer: v.string(), factIds: v.array(v.string()), sources: v.optional(v.array(storySource)), cites: v.optional(factMarks), at: v.number() });
+const sentAnswer = v.object({ question: v.string(), answer: v.string() });
 const contactGroup = v.union(...CONTACT_GROUPS.map((s) => v.literal(s)));
+// Extra areas the person chose on Connect. Older codes and grants have only the original read access.
+export const mcpPermissions = v.array(v.union(v.literal("strategy"), v.literal("jobs"), v.literal("pursuits"), v.literal("documents")));
+// What sorted a role: a chat model, or a decision model ("jev" from before Sorting roles took any decision model).
+const sortedWith = v.union(v.literal("model"), v.literal("decision"), v.literal("jev"));
 
 // What a note is on: a pursuit, a company, a role posting, an item of the record (fact, role, project, direction…), a
 // resume (a base or direction resume's version, or a tailored resume), or a story (a narrative).
@@ -35,6 +62,20 @@ export const noteSubject = v.union(
 // kept: unknown.
 export const origin = v.union(v.literal("you"), v.literal("automatic"));
 
+// The steps from signing up on careerbot.dev to a first pursuit, each recorded once per workspace when it's first
+// reached (funnel.ts): signed up, chose a plan (asked to pay for one), Stripe's checkout opened, paid (or a trial
+// started), first story written, first fact approved, first resume written, first pursuit started.
+export const FUNNEL_STEPS = ["signedUp", "planChosen", "checkoutStarted", "paid", "firstStory", "firstFact", "firstResume", "firstPursuit"] as const;
+export type FunnelStep = (typeof FUNNEL_STEPS)[number];
+
+// What an email CareerBot sent was for (emails.kind; email.ts, emailMessages.ts): an invite, a test from Settings, the
+// waitlist's one email that the hosted version is open, a Terms or price change notice, a welcome after the first
+// sign-in, the month's AI allowance used up, a failed payment and the payment that then went through, a plan changed or
+// cancelled, and an account deleted.
+export const EMAIL_KINDS = ["invite", "test", "waitlist", "terms", "price", "welcome", "allowance", "payment", "paymentRecovered", "planChanged", "planCancelled", "deleted"] as const;
+export type EmailKind = (typeof EMAIL_KINDS)[number];
+export const emailKind = v.union(...EMAIL_KINDS.map((k) => v.literal(k)));
+
 // One row shape per kind of item; `data` differs by kind.
 function item<K extends string, D extends Validator<Record<string, unknown>, "required", string>>(kind: K, data: D) {
   return v.object({
@@ -44,7 +85,7 @@ function item<K extends string, D extends Validator<Record<string, unknown>, "re
     data,
     // Where it came from: narrative + version + the passages it rests on. Every line has a root. It counts while any of
     // its sources does (recordContext.sourceCheck): a narrative they haven't rejected, or its approved project.
-    sources: v.array(v.object({ narrativeId: v.id("narratives"), version: v.number(), quotes: v.array(v.string()) })),
+    sources: v.array(storySource),
     roleKey: v.optional(v.string()),
     // A project and its facts share the project's key (itemShapes.projectKeyOf).
     projectKey: v.optional(v.string()),
@@ -115,7 +156,7 @@ export default defineSchema({
   workspaces: defineTable({
     name: v.string(),
     setupHidden: v.optional(v.boolean()),
-    setupSkipped: v.optional(v.array(v.union(v.literal("drive"), v.literal("apollo"), v.literal("people")))),
+    setupSkipped: v.optional(v.array(v.union(v.literal("drive"), v.literal("apollo"), v.literal("people"), v.literal("seeds")))),
     toursOffered: v.optional(v.array(v.string())),
     demo: v.optional(v.boolean()),
     began: v.optional(v.number()),
@@ -150,8 +191,10 @@ export default defineSchema({
     outputTokens: v.optional(v.number()),
     costUsd: v.optional(v.number()),
     // An AI call's reservation: the most it could cost (its model's highest prices, the prompt and its max_tokens),
-    // held against the budget until it settles. An indeterminate call keeps it until the daily check settles it.
+    // held against the budget until it settles. An indeterminate group keeps the share of its unknown requests.
     reservedUsd: v.optional(v.number()),
+    // Only this lease can take back the unused part. A worker might hold a different one when the reply arrives.
+    leaseId: v.optional(v.id("aiLeases")),
     credits: v.optional(v.number()),
     ok: v.boolean(),
     // OpenRouter's id for the generation, so a call can be looked up in OpenRouter's activity later.
@@ -173,13 +216,36 @@ export default defineSchema({
     pursuitId: v.optional(v.id("pursuits")),
     // Set once its settled cost is in spendTotals, so it's added once.
     inTotals: v.optional(v.boolean()),
+    // Known cost already included in the operator's monthly totals, including a partial charge before reconciliation.
+    adminUsd: v.optional(v.number()),
+    adminPending: v.optional(v.literal(true)),
     // Paid with CareerBot's own OpenRouter key (plan.ts), not the workspace's: it counts against the platform's
     // monthly limit too (platformAiSpend), and the daily check looks it up with that key.
     platform: v.optional(v.literal(true)),
     at: v.number(),
   })
     .index("by_workspace_service_at", ["workspaceId", "service", "at"])
-    .index("by_workspace_state", ["workspaceId", "state", "at"]),
+    .index("by_workspace_platform_at", ["workspaceId", "platform", "at"])
+    .index("by_workspace_state", ["workspaceId", "state", "at"])
+    .index("by_admin", ["workspaceId", "service", "state", "adminUsd", "at"]),
+
+  // A workspace's monthly money (no task), and its AI by task and model. Same sharding as spendTotals, but
+  // independent of pursuits and origins. Only the summary includes Stripe charges and fees (adminTotals.ts).
+  adminTotals: defineTable({
+    workspaceId: v.id("workspaces"),
+    month: v.number(),
+    task: v.optional(v.string()),
+    model: v.optional(v.string()),
+    shard: v.number(),
+    usd: v.number(),
+    platformUsd: v.number(),
+    settledUsd: v.number(),
+    calls: v.number(),
+    paidCents: v.number(),
+    feeCents: v.number(),
+  })
+    .index("by_workspace", ["workspaceId", "month", "task", "model", "shard"])
+    .index("by_month", ["month", "task", "workspaceId"]),
 
   // Settled spending as running totals for the reports (reports.ts), so a year of calls reads as a few rows a month: per
   // workspace, month (UTC), service, task (the call's purpose without its detail: "find companies", not "find
@@ -235,10 +301,13 @@ export default defineSchema({
     shard: v.number(),
     usd: v.number(),
     held: v.optional(v.number()),
+    // Subset on CareerBot's key. Absent on shard 0 until usage has been split by payer.
+    platformUsd: v.optional(v.number()),
+    platformHeld: v.optional(v.number()),
   }).index("by_workspace_month", ["workspaceId", "month", "shard"]),
 
   // What a worker of a roles pass holds of its workspace's AI budget for its calls (budgets.ts), so its calls take their
-  // share here and settle here instead of reading or writing the month's running total. left: what's left to take;
+  // share here and settle here without writing the month's running total. left: what's left to take;
   // spent: what its settled calls cost. Both are also held in aiSpend for its month (and in platformAiSpend when it's on
   // CareerBot's key, platform), with what its calls still running hold; given back when the worker waits or stops,
   // when what was spent becomes settled there.
@@ -246,10 +315,14 @@ export default defineSchema({
     workspaceId: v.id("workspaces"),
     holder: v.string(),
     month: v.number(),
+    // Starts paid for against the rate limit in the minute of issue. Older leases authorize no more starts.
+    callsLeft: v.optional(v.number()),
     left: v.number(),
     spent: v.number(),
     platform: v.optional(v.literal(true)),
-  }).index("by_workspace_holder", ["workspaceId", "holder"]),
+  })
+    .index("by_workspace_holder", ["workspaceId", "holder"])
+    .index("by_platform_month_spent", ["platform", "month", "spent"]),
 
   // AI spending on CareerBot's own OpenRouter key across every workspace, per month (UTC), as a running total (plan.ts),
   // so workspaces calling at once can't jointly spend past the platform's limit. usd: settled cost; held: reservations
@@ -261,13 +334,215 @@ export default defineSchema({
     held: v.number(),
   }).index("by_month", ["month", "shard"]),
 
-  // A hosted workspace's AI allowance on CareerBot's own key, set by an operator in place of the default
-  // (PLATFORM_AI_ALLOWANCE_USD; plan.ts). No row: the default.
+  // careerbot.dev's plans, made and changed by an operator in Settings (plans.ts): what someone on it gets and pays.
+  // ai: monthlyUsd of AI included on CareerBot's key each month (0: none), startUsd more in a workspace's first 30 days,
+  // ownKey whether they may (optional), must (required) or may not (off) use their own OpenRouter key. models: who
+  // chooses (any model, one from `listed`, or set by the plan), the plan's main model (main) and each task's own (tasks).
+  // price: null for free, else cents a month or a year, with trialDays; stripe: the product and price CareerBot made for
+  // it (stripe.ts). Public plans show on the pricing page and at sign-up; archived ones take no one new.
   plans: defineTable({
+    name: v.string(),
+    summary: v.optional(v.string()),
+    features: v.optional(v.array(v.string())),
+    visibility: v.union(v.literal("public"), v.literal("private")),
+    archived: v.optional(v.boolean()),
+    order: v.number(),
+    // topUps: the amounts (dollars of AI) someone on it can buy at a time when their allowance isn't enough; none: no
+    // top-ups. topUpMarginPct: what a top-up costs over the AI it buys, in percent (prices.ts); none: at cost.
+    ai: v.object({
+      monthlyUsd: v.number(),
+      startUsd: v.number(),
+      ownKey: v.union(v.literal("optional"), v.literal("required"), v.literal("off")),
+      topUps: v.optional(v.array(v.number())),
+      topUpMarginPct: v.optional(v.number()),
+    }),
+    apollo: v.union(v.literal("ownKey"), v.literal("off")),
+    models: v.object({
+      choice: v.union(v.literal("any"), v.literal("listed"), v.literal("locked")),
+      listed: v.array(v.string()),
+      main: v.optional(v.object({ model: v.string(), reasoning: v.optional(reasoningLevel) })),
+      tasks: v.array(v.object({ task: aiTask, model: v.string(), reasoning: v.optional(reasoningLevel) })),
+    }),
+    price: v.union(v.null(), v.object({ cents: v.number(), interval: v.union(v.literal("month"), v.literal("year")), trialDays: v.number() })),
+    stripe: v.optional(v.object({ productId: v.string(), priceId: v.optional(v.string()), priceKey: v.optional(v.string()) })),
+    at: v.number(),
+  }).index("by_order", ["order"]),
+
+  // A workspace's plan (plans) and what an operator set for it alone (allowanceUsd). No row: the default plan
+  // (platform.defaultPlanId). status: active, or for a paid plan where its payment stands (Stripe, stripe.ts): trialing,
+  // pastDue (AI work pauses), canceled (back to the default plan at the period's end), pending (checkout not finished).
+  // credit: AI bought as top-ups and not used yet (plan.ts): usd left when `month` began (UTC month start), used each
+  // month only past that month's allowance (baseUsd, on CareerBot's AI: platform), and carried into the next.
+  // stripe.cancelAt: when a subscription cancelled in Stripe's portal ends (it runs to the end of the period paid for).
+  subscriptions: defineTable({
     workspaceId: v.id("workspaces"),
-    allowanceUsd: v.number(),
-    setAt: v.number(),
-  }).index("by_workspace", ["workspaceId"]),
+    planId: v.optional(v.id("plans")),
+    allowanceUsd: v.optional(v.number()),
+    credit: v.optional(v.object({
+      usd: v.number(), month: v.number(), baseUsd: v.number(), platform: v.boolean(),
+      // Prior months with calls still out: the portion above paidThrough hasn't been deducted yet.
+      pending: v.optional(v.array(v.object({ month: v.number(), paidThrough: v.number() }))),
+    })),
+    status: v.union(v.literal("active"), v.literal("trialing"), v.literal("pastDue"), v.literal("canceled"), v.literal("pending")),
+    stripe: v.optional(v.object({ customerId: v.string(), subscriptionId: v.optional(v.string()), periodEnd: v.optional(v.number()), cancelAt: v.optional(v.number()) })),
+    at: v.number(),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_plan", ["planId"])
+    .index("by_stripe_customer", ["stripe.customerId"]),
+
+  // careerbot.dev's own settings, one row, set by an operator in Settings (platform.ts): who can join (signups), the
+  // plan new people start on, CareerBot's OpenRouter key (sealed, secretBox) and the most it spends a month across
+  // everyone, the address emails come from, and Stripe (its secret key and webhook signing secret, sealed).
+  platform: defineTable({
+    signups: v.union(v.literal("invite"), v.literal("waitlist"), v.literal("open")),
+    defaultPlanId: v.optional(v.id("plans")),
+    ai: v.optional(v.object({ sealed: v.string(), last4: v.string(), limitUsd: v.number(), setAt: v.number() })),
+    email: v.optional(v.object({ fromAddress: v.string(), fromName: v.string(), replyTo: v.optional(v.string()) })),
+    stripe: v.optional(
+      v.object({ sealed: v.string(), last4: v.string(), live: v.boolean(), accountId: v.string(), accountName: v.optional(v.string()), webhookId: v.optional(v.string()), webhookSealed: v.optional(v.string()), setAt: v.number() }),
+    ),
+    at: v.number(),
+  }),
+
+  // Work held for CareerBot's AI being looked through to start again (plan.resumePlatformHeld), one look at a time:
+  // since when (a look older than a few minutes counts as over) and whether another was asked for meanwhile. One row.
+  // Not on the platform row, which every AI reservation reads, so writing it doesn't conflict with reservations.
+  platformResume: defineTable({
+    scanningSince: v.optional(v.number()),
+    again: v.optional(v.boolean()),
+  }),
+
+  // One keyed digest per paid top-up session handled, even if unmatched. No person or workspace reference:
+  // a replay after account deletion must not restore credit or send an already handled payment for a refund.
+  topUpReceipts: defineTable({ hash: v.string() }).index("by_hash", ["hash"]),
+
+  // Each top-up bought (stripe.ts): the Stripe Checkout session it was paid in, so a webhook sent twice adds it once.
+  topUps: defineTable({
+    workspaceId: v.id("workspaces"),
+    usd: v.number(),
+    sessionId: v.string(),
+    at: v.number(),
+  })
+    .index("by_session", ["sessionId"])
+    .index("by_workspace", ["workspaceId", "at"]),
+
+  // What a workspace paid through Stripe (stripe.ts), once per payment (stripeId: a top-up's Checkout session, a plan's
+  // invoice): cents charged, and feeCents, Stripe's fee on it (prices.stripeFeeCents, an estimate). The operators' margin
+  // per person and plan reads it (adminPeople.ts).
+  charges: defineTable({
+    workspaceId: v.id("workspaces"),
+    kind: v.union(v.literal("plan"), v.literal("topUp")),
+    cents: v.number(),
+    feeCents: v.number(),
+    stripeId: v.string(),
+    at: v.number(),
+    counted: v.optional(v.literal(true)),
+  })
+    .index("by_stripe_id", ["stripeId"])
+    .index("by_admin", ["workspaceId", "counted", "at"])
+    .index("by_workspace", ["workspaceId", "at"]),
+
+  // Free trials used, one per person (stripe.ts trialKeys): one row per keyed one-way digest (HMAC-SHA-256 under a key
+  // from MASTER_KEY_V1) of the normalized email they signed in with and of each sign-in account (provider and its id),
+  // never the email or id itself. Belongs to no workspace, so it stays when an account is deleted, and a new account
+  // with the same email or the same Google or GitHub account gets no second trial. claimedAt: written when a checkout
+  // offering a trial opens (stripe.checkoutInput), so a second checkout opened meanwhile gets none; unset once Stripe
+  // says the trial started. A claim no trial came of stops counting when its checkout expires (TRIAL_CLAIM_MS).
+  trialUses: defineTable({
+    hash: v.string(),
+    at: v.number(),
+    claimedAt: v.optional(v.number()),
+  }).index("by_hash", ["hash"]),
+
+  // Stripe subscriptions to cancel because their account is being deleted (billingCancels.ts). Kept outside any
+  // workspace, so deleting the workspace goes on while cancelling is tried again until Stripe confirms it (or says it
+  // has no such subscription). tries and lastError: how it's gone so far; nextAt: when it's tried next (a try under way
+  // holds it a few minutes); loggedAt: when it was last written to the operators' log; doneAt: when Stripe confirmed,
+  // and the row goes 30 days after.
+  billingCancels: defineTable({
+    subscriptionId: v.string(),
+    customerId: v.string(),
+    tries: v.number(),
+    lastError: v.optional(v.string()),
+    nextAt: v.number(),
+    loggedAt: v.optional(v.number()),
+    doneAt: v.optional(v.number()),
+    at: v.number(),
+  })
+    .index("by_subscription", ["subscriptionId"])
+    .index("by_open", ["doneAt", "nextAt"]),
+
+  // How fast a workspace starts work this minute (rateLimits.ts): AI calls (ai) and jobs started (jobs), one row per
+  // workspace and kind for the minute that starts at `window`; the last minute's row goes when a new one starts.
+  rateLimits: defineTable({
+    workspaceId: v.id("workspaces"),
+    kind: v.union(v.literal("ai"), v.literal("jobs")),
+    window: v.number(),
+    n: v.number(),
+  }).index("by_workspace_kind", ["workspaceId", "kind", "window"]),
+
+  // When a workspace first reached each step from sign-up to its first pursuit (FUNNEL_STEPS; funnel.ts), once each.
+  funnel: defineTable({
+    workspaceId: v.id("workspaces"),
+    step: v.union(...FUNNEL_STEPS.map((s) => v.literal(s))),
+    at: v.number(),
+  })
+    .index("by_workspace_step", ["workspaceId", "step"])
+    .index("by_step", ["step", "at"]),
+
+  // What one AI call of each step (task: the call's purpose without its detail, adminTotals.taskOf) costs across everyone,
+  // the median of each workspace's average over this month and last (estimates.ts), refreshed daily: the estimate
+  // before a person's own first call. workspaces: how many it's the median of.
+  stepCosts: defineTable({
+    task: v.string(),
+    medianUsd: v.number(),
+    workspaces: v.number(),
+    at: v.number(),
+  }).index("by_task", ["task"]),
+
+  // Every email CareerBot sent (email.ts): to whom, what for, and how it went.
+  emails: defineTable({
+    to: v.string(),
+    kind: emailKind,
+    subject: v.string(),
+    status: v.union(v.literal("sent"), v.literal("failed")),
+    error: v.optional(v.string()),
+    by: v.optional(v.id("users")),
+    at: v.number(),
+  }).index("by_at", ["at"]),
+
+  // Emails that go once per event (email.ts, sendOnce): the event's key (the kind and what it's about, like a workspace
+  // and a month, or a notice and a workspace), claimed in the same transaction that decides to send, so a webhook
+  // delivered again or work paused twice sends nothing more. status: pending while it's being sent (tried again after a
+  // failure that may pass), then sent, or failed with why (a bounce, a refusal that won't change, or every try used);
+  // attempts: how many tries it took. A failed one isn't sent again on its own. Names no workspace or person by id field.
+  emailOnce: defineTable({
+    key: v.string(),
+    status: v.union(v.literal("pending"), v.literal("sent"), v.literal("failed")),
+    attempts: v.number(),
+    error: v.optional(v.string()),
+    at: v.number(),
+  }).index("by_key", ["key"]),
+
+  // Notices an operator sent from Settings, Platform (notices.ts): a change to the Terms (to every account) or to a
+  // plan's price (to everyone paying for it), when it applies (effectiveAt, UTC day start), what changes (the Terms'
+  // changes in plain words; the plan, its new price in cents and the interval), who sent it, and how many emails went
+  // out (sent) as its pages ran; doneAt once every page ran.
+  notices: defineTable({
+    kind: v.union(v.literal("terms"), v.literal("price")),
+    effectiveAt: v.number(),
+    changes: v.optional(v.array(v.string())),
+    planId: v.optional(v.id("plans")),
+    planName: v.optional(v.string()),
+    fromCents: v.optional(v.number()),
+    cents: v.optional(v.number()),
+    interval: v.optional(v.union(v.literal("month"), v.literal("year"))),
+    by: v.id("users"),
+    at: v.number(),
+    sent: v.number(),
+    doneAt: v.optional(v.number()),
+  }).index("by_at", ["at"]),
 
   // Each AI model's highest prices across the providers OpenRouter may route it to (USD per token, and per request),
   // what AI calls reserve against the budget (modelPrices.ts). fixed: false for routers whose price depends on the
@@ -286,6 +561,8 @@ export default defineSchema({
     structured: v.optional(v.boolean()),
     // No provider of it takes JSON mode (response_format json_object; Perplexity refuses it): asked for JSON in words only.
     noJsonMode: v.optional(v.boolean()),
+    // A decision model (OpenRouter's output_modalities "decisions"): answered through the Decisions API, not chat.
+    decisions: v.optional(v.boolean()),
     target: v.optional(v.string()),
     at: v.number(),
   }).index("by_model", ["model"]),
@@ -295,6 +572,9 @@ export default defineSchema({
     workspaceId: v.id("workspaces"),
     aiMonthlyUsd: v.number(),
     apolloMonthlyCredits: v.number(),
+    // Maximum cycle usage authorized by Apollo, including local calls already made. A delayed
+    // balance response can't restore debits. Exclude consumption predating our first balance.
+    apolloWindow: v.optional(v.object({ start: v.number(), end: v.optional(v.number()), ceiling: v.number(), limit: v.number(), prior: v.number() })),
     // "on": automated Apollo work runs; "onRequest": only when the person asks; "paused": never.
     apolloMode: v.union(v.literal("on"), v.literal("onRequest"), v.literal("paused")),
   }).index("by_workspace", ["workspaceId"]),
@@ -303,7 +583,7 @@ export default defineSchema({
   // from Activity (jobs.cancel); a running one stops at its next step, and what it already finished stays.
   jobs: defineTable({
     workspaceId: v.id("workspaces"),
-    kind: v.union(v.literal("firstCall"), v.literal("extract"), v.literal("rework"), v.literal("compare"), v.literal("goals"), v.literal("check"), v.literal("limitRule"), v.literal("insights"), v.literal("followups"), v.literal("resume"), v.literal("directions"), v.literal("duplicates"), v.literal("discover"), v.literal("enrich"), v.literal("roles"), v.literal("roleFit"), v.literal("project"), v.literal("skills"), v.literal("sameWork"), v.literal("letter"), v.literal("ask"), v.literal("outreach"), v.literal("followUp"), v.literal("driveSync"), v.literal("lineCheck"), v.literal("lineUpdate"), v.literal("merge"), v.literal("unmerge")),
+    kind: v.union(v.literal("firstCall"), v.literal("extract"), v.literal("storyUpdate"), v.literal("rework"), v.literal("compare"), v.literal("goals"), v.literal("check"), v.literal("limitRule"), v.literal("insights"), v.literal("followups"), v.literal("resume"), v.literal("directions"), v.literal("duplicates"), v.literal("discover"), v.literal("enrich"), v.literal("roles"), v.literal("roleFit"), v.literal("project"), v.literal("skills"), v.literal("sameWork"), v.literal("letter"), v.literal("ask"), v.literal("outreach"), v.literal("followUp"), v.literal("driveSync"), v.literal("lineCheck"), v.literal("lineUpdate"), v.literal("merge"), v.literal("unmerge")),
     args: v.any(),
     status: v.union(v.literal("queued"), v.literal("running"), v.literal("paused"), v.literal("done"), v.literal("failed"), v.literal("cancelled")),
     pausedFor: v.optional(v.union(v.literal("openrouter"), v.literal("apollo"))),
@@ -322,7 +602,13 @@ export default defineSchema({
     clearedAt: v.optional(v.number()),
   })
     .index("by_workspace", ["workspaceId"])
-    .index("by_status", ["status"]),
+    .index("by_workspace_kind", ["workspaceId", "kind"])
+    .index("by_status", ["status"])
+    // by_workspace_status: a workspace's paused work (jobs.resumePaused); by_status_started: running work past STALE_MS
+    // (jobs.recoverStuck).
+    .index("by_workspace_status", ["workspaceId", "status"])
+    .index("by_status_started", ["status", "startedAt"])
+    .index("by_status_cleared", ["status", "clearedAt"]),
 
   // A person's own account of a job, project or what they want next. Written in any order.
   // "goals" is the single goals narrative; "career" covers an employer or project; "note" is a quick addition.
@@ -339,9 +625,27 @@ export default defineSchema({
     rejectedBecause: v.optional(v.string()),
     // The role it's about, when they linked it to one (a quick note on Brightwater): the role item's roleKey.
     roleKey: v.optional(v.string()),
+    // The project it tells, when it's a project's story: written from its repository when the project is read, theirs
+    // to edit like any story (the project item's projectKey).
+    projectKey: v.optional(v.string()),
+    // Update my story (storyUpdate.ts): changes waiting to be taken or left. Each is a passage found once in
+    // `version`'s words and how it should read, with the fact it comes from, or (`add`) a paragraph of their own words
+    // to add at the end (storyAdditions.ts), with the note it comes from (`noteId`), folded in once taken. `runId`: the
+    // run that proposed corrections (none when only additions wait). `caughtUpAt`: when the story last held every
+    // correction made by then.
+    update: v.optional(v.object({
+      runId: v.optional(v.id("jobs")), at: v.number(), version: v.number(),
+      changes: v.array(v.object({ find: v.string(), put: v.string(), why: v.string(), factId: v.optional(v.id("items")), add: v.optional(v.boolean()), noteId: v.optional(v.id("narratives")) })),
+    })),
+    caughtUpAt: v.optional(v.number()),
+    // A note taken into a job's story (storyAdditions.ts): kept, so what cites it still resolves, but out of the
+    // evidence and the list; a line citing it counts as resting on a changed story (the one it's folded into).
+    foldedInto: v.optional(v.id("narratives")),
   })
     .index("by_workspace", ["workspaceId", "updatedAt"])
-    .index("by_workspace_kind", ["workspaceId", "kind"]),
+    .index("by_workspace_kind", ["workspaceId", "kind"])
+    .index("by_rejected", ["workspaceId", "rejectedAt"])
+    .index("by_project", ["workspaceId", "projectKey"]),
 
   // Every saved version of a narrative, so changes can be compared and rolled back.
   narrativeVersions: defineTable({
@@ -378,16 +682,21 @@ export default defineSchema({
       item("skill", skillData),
       item("tool", skillData),
       item("certification", skillData),
+      item("education", educationData),
     ),
   )
     .index("by_workspace_kind_status", ["workspaceId", "kind", "status"])
-    .index("by_run", ["runId"]),
+    .index("by_run", ["runId"])
+    // Search (⌘K, search.everything): facts and insights by their words, and the named kinds (projects, skills, tools,
+    // certifications, directions) by their names.
+    .searchIndex("search_text", { searchField: "data.text", filterFields: ["workspaceId", "kind"] })
+    .searchIndex("search_name", { searchField: "data.name", filterFields: ["workspaceId", "kind"] }),
 
   // A task's own model and reasoning effort, when it has one. No row: the task uses the workspace's default
   // (aiDefaults), except decision tasks (aiTasks.ts DECISION_TASKS), which only ever use their own.
   aiSettings: defineTable({
     workspaceId: v.id("workspaces"),
-    task: aiTask,
+    task: storedTask,
     model: v.string(),
     reasoning: v.optional(reasoningLevel),
   }).index("by_workspace_task", ["workspaceId", "task"]),
@@ -445,6 +754,8 @@ export default defineSchema({
     // (for a company that isn't a Target or Maybe, read once).
     roles: v.optional(v.object({ at: v.optional(v.number()), failedAt: v.optional(v.number()), read: v.number(), total: v.optional(v.number()), searched: v.optional(v.boolean()) })),
     rolesCheckAt: v.optional(v.number()),
+    // The compact posting crawl index has been built for this company's pre-existing postings.
+    postingsIndexed: v.optional(v.boolean()),
     // A roles worker working out what the company repeats across its postings, so others wait instead of doing it too.
     textsCleaning: v.optional(v.object({ by: v.string(), at: v.number() })),
     // AI judgment against their approved company goals: a signal with a reason, never a verdict. keep: their override.
@@ -477,6 +788,7 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId", "at"])
     .index("by_workspace_apollo", ["workspaceId", "apolloId"])
     .index("by_workspace_domain", ["workspaceId", "domain"])
+    .index("by_rating", ["workspaceId", "rating.value"])
     // Companies you like: their own companies as a name is typed (companyLookup.suggest).
     .searchIndex("search_name", { searchField: "name", filterFields: ["workspaceId"] }),
 
@@ -486,7 +798,7 @@ export default defineSchema({
   postings: defineTable({
     workspaceId: v.id("workspaces"),
     companyId: v.id("companies"),
-    provider: v.union(...BOARD_PROVIDERS.map((p) => v.literal(p))),
+    provider: v.union(v.literal("manual"), ...BOARD_PROVIDERS.map((p) => v.literal(p))),
     // The board's own id for the role, or its link when the board has none.
     externalId: v.string(),
     url: v.string(),
@@ -507,7 +819,8 @@ export default defineSchema({
     details: v.optional(v.object({ ...detailsValidator.fields, at: v.number() })),
     brief: v.optional(v.object({ job: v.string(), forYou: v.string(), at: v.number() })),
     firstSeen: v.number(),
-    lastSeen: v.number(),
+    // Old exports may carry this; indexing consumes it once. New crawl freshness lives in postingCrawls.
+    lastSeen: v.optional(v.number()),
     closedAt: v.optional(v.number()),
     // How well it fits each approved direction, judged from its description. Judged only for directions the sort passed
     // it to; "none" when judged and not fitting. score: 0 to 100 (unset on verdicts from before scores). method: what
@@ -523,7 +836,7 @@ export default defineSchema({
           reason: v.optional(v.string()),
           score: v.optional(v.number()),
           method: v.union(v.literal("model"), v.literal("jev")),
-          sortedBy: v.optional(v.union(v.literal("model"), v.literal("jev"))),
+          sortedBy: v.optional(sortedWith),
           directionAt: v.optional(v.number()),
           rubric: v.optional(rubric),
           stretch: v.optional(v.array(v.string())),
@@ -537,7 +850,7 @@ export default defineSchema({
       v.object({
         directionIds: v.array(v.id("items")),
         against: v.array(v.object({ directionId: v.id("items"), directionAt: v.number() })),
-        method: v.union(v.literal("model"), v.literal("jev")),
+        method: sortedWith,
         at: v.number(),
       }),
     ),
@@ -558,20 +871,46 @@ export default defineSchema({
   })
     .index("by_workspace", ["workspaceId", "closedAt"])
     .index("by_company", ["companyId", "closedAt"])
-    .index("by_external", ["workspaceId", "companyId", "externalId"])
+    .index("by_external", ["workspaceId", "companyId", "provider", "externalId"])
+    .index("by_url", ["workspaceId", "companyId", "url"])
     .index("by_queue", ["workspaceId", "queue", "claimedAt", "spot"])
+    .index("by_closed_queue", ["workspaceId", "queue", "closedAt"])
     // Roles they turned down, for ranking's preferences.
     .index("by_rating", ["workspaceId", "rating.value"])
-    // A company's roles by title, for its page in Companies.
-    .searchIndex("search_title", { searchField: "title", filterFields: ["companyId"] }),
+    // Roles by title: a company's, for its page in Companies; the workspace's, for search (⌘K, search.everything).
+    .searchIndex("search_title", { searchField: "title", filterFields: ["companyId", "workspaceId"] }),
+
+  // Crawl identity and freshness, separate from content so an unchanged daily board read doesn't wake role lists.
+  postingCrawls: defineTable({
+    workspaceId: v.id("workspaces"),
+    companyId: v.id("companies"),
+    postingId: v.id("postings"),
+    roleKey: v.string(),
+    lastSeen: v.number(),
+    closedAt: v.optional(v.number()),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_posting", ["postingId"])
+    .index("by_company_seen", ["companyId", "closedAt", "lastSeen"])
+    .index("by_role", ["companyId", "roleKey", "closedAt"]),
+
+  // A worker records its own pass-level problem or budget refusal without contending on shared discovery settings.
+  rolePassEvents: defineTable({
+    workspaceId: v.id("workspaces"),
+    since: v.number(),
+    kind: v.union(v.literal("problem"), v.literal("budget")),
+    at: v.number(),
+    message: v.string(),
+  })
+    .index("by_workspace", ["workspaceId", "since"])
+    .index("by_pass_kind", ["workspaceId", "since", "kind"]),
 
   // Where each listed role stands for each approved direction, and for all of them together (no directionId: its best
   // verdict, from `best`), kept in step with its posting (roles.ts, ranker), so the Roles page reads a page at a time,
   // best score first, filtered, however many there are. One row per role and direction it has a verdict for or was
-  // sorted out of, while it's open, at a Targets or Maybe company and in their area; a role waiting to be ranked has
-  // none. state: judged, sortedOut, or against (what it states is against a firm limit of theirs that roles are checked
-  // against once judged, limitBuckets.ROLE_CHECKED). meetsPreferences: false when it's against such a limit, firm or a
-  // preference, so it ranks below those that aren't. The rest are what the Roles page filters on, copied from the role,
+  // sorted out of, while it's open at a Target or Maybe company; a role waiting to be ranked has none.
+  // state: judged, sortedOut, or against a firm limit. A preference gap ranks below other eligible roles;
+  // missing evidence is flagged separately. The rest are what the Roles page filters on, copied from the role,
   // its details (board first) and its company: payMin is the low end of its pay in yearly US dollars (unset when it
   // isn't in dollars or not listed); newest: when it was posted, else first seen. at: when the direction had last
   // changed as of the ranking (the oldest of its directions for the all-directions row).
@@ -584,6 +923,7 @@ export default defineSchema({
     companyRating: v.union(v.literal("excited"), v.literal("maybe")),
     state: v.union(v.literal("judged"), v.literal("sortedOut"), v.literal("against")),
     meetsPreferences: v.optional(v.boolean()),
+    hasUnknowns: v.optional(v.boolean()),
     level: v.optional(v.union(v.literal("strong"), v.literal("some"), v.literal("weak"), v.literal("none"))),
     score: v.optional(v.number()),
     rating: v.optional(v.union(v.literal("interested"), v.literal("no"))),
@@ -647,7 +987,8 @@ export default defineSchema({
     // The AI budget refused a call in the roles pass started at `since` (why, as budgets.reserve said): the pass hands
     // out no more AI work, and pauses with this once no AI call is still running. Cleared when the pass runs again.
     rolesBudget: v.optional(v.object({ since: v.number(), at: v.number(), message: v.string() })),
-    // How roles are sorted before judging: an AI model (unset) or Jev.
+    // From before Sorting roles took any model: "jev" meant sorting used the workspace's "roleSortJev" model (still read by
+    // aiSettings.choiceFor until they choose a Sorting roles model, which clears this). Nothing sets it now.
     roleSort: v.optional(v.union(v.literal("model"), v.literal("jev"))),
     // Whether judging counts how big a stretch a role is (rubric v2, roleRubric.ts): unset or true, it does; false, v1.
     stretch: v.optional(v.boolean()),
@@ -673,6 +1014,13 @@ export default defineSchema({
     // proposed line (Add what's new, `additions`). A base resume overrides folds and career breaks; a direction or
     // tailored one also titles. A new one starts with the overrides of the one it's made from.
     layout: v.optional(resumeLayout),
+    // A paid summary/line rewrite waits without changing the usable resume. History keeps only the changed part.
+    // stories: the story versions it was written from (marks: fact marks, on drafts from before).
+    partRun: v.optional(v.id("jobs")),
+    partDraft: v.optional(v.object({ ...wording, runId: v.id("jobs"), before: v.string() })),
+    partHistory: v.optional(v.array(partEdit)),
+    // Number of older decisions already moved to resumeEdits.
+    archivedEdits: v.optional(v.number()),
     // What it was written from (resumeBasis.ts): each approved role, fact, project and insight, and a direction resume's
     // direction, with a mark of its content, so what changed since can be listed. Base and direction resumes only;
     // tailored ones are frozen. Unset on versions from before it was kept: unknown until rewritten.
@@ -685,7 +1033,9 @@ export default defineSchema({
     toReview: v.optional(v.boolean()),
     // A waiting version they discarded, with their reason if they gave one. Kept (never current, never waiting) so Undo
     // can bring it back and Review can show the reason.
-    discarded: v.optional(v.object({ at: v.number(), reason: v.optional(v.string()) })),
+    // Set aside: discarded from Resume updates (with their reason), or trashed with the whole resume (Start over), which
+    // is never listed, restored or read for a reason; the row stays for what points to it (a pursuit, a letter).
+    discarded: v.optional(v.object({ at: v.number(), reason: v.optional(v.string()), trashed: v.optional(v.literal(true)) })),
     // A version kept from Resume updates: when it was written (at is when it was kept), so Undo can put it back.
     writtenAt: v.optional(v.number()),
     model: v.string(),
@@ -696,13 +1046,16 @@ export default defineSchema({
     directionId: v.optional(v.id("items")),
     posting: v.optional(v.string()),
     postingId: v.optional(v.id("postings")),
+    // Each requirement with the passages of their stories it rests on (sources; factIds on maps from before).
     requirements: v.optional(
-      v.array(v.object({ requirement: v.string(), strength: v.union(v.literal("strong"), v.literal("partial"), v.literal("thin")), factIds: v.array(v.string()), note: v.optional(v.string()) })),
+      v.array(v.object({ requirement: v.string(), strength: v.union(v.literal("strong"), v.literal("partial"), v.literal("thin")), factIds: v.array(v.string()), sources: v.optional(v.array(storySource)), note: v.optional(v.string()) })),
     ),
     // Tailored resumes: per role, a title in the posting's wording that the role's approved facts support. Suggestions only.
     postingTitles: v.optional(v.array(v.object({ roleKey: v.string(), title: v.string() }))),
     // A version restored from History: the older version it copies.
     restoredFrom: v.optional(v.id("resumes")),
+    // Lines taken out of this version with Remove (dropLine), the last few, so Undo puts back exactly what was there.
+    removedLines: v.optional(v.array(v.object({ bullet, index: v.number(), state: v.union(v.literal("pinned"), v.literal("hidden"), v.null()), roleKey: v.optional(v.string()), projectKey: v.optional(v.string()), highlights: v.optional(v.literal(true)) }))),
     // What they asked this version to change when they wrote it again (Write again, Tailor again, or a Discard reason).
     note: v.optional(v.string()),
     // In the reports' counts of versions kept (resumeKept, and resumeUpdated when it has writtenAt) or of tailored ones.
@@ -720,6 +1073,7 @@ export default defineSchema({
           v.object({
             text: v.string(),
             factIds: v.array(v.string()),
+            sources: v.optional(v.array(storySource)),
             roleKey: v.optional(v.string()),
             projectKey: v.optional(v.string()),
             state: v.optional(v.union(v.literal("added"), v.literal("skipped"))),
@@ -736,7 +1090,17 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId", "at"])
     .index("by_run", ["runId"])
     .index("by_direction", ["workspaceId", "directionId", "at"])
+    .index("by_current", ["workspaceId", "directionId", "posting", "toReview", "at"])
+    .index("by_waiting", ["workspaceId", "directionId", "posting", "toReview", "discarded.at", "at"])
+    .index("by_review", ["workspaceId", "toReview"])
+    .index("by_posting_text", ["workspaceId", "posting", "postingId", "at"])
     .index("by_posting", ["workspaceId", "postingId", "at"]),
+
+  resumeEdits: defineTable({
+    workspaceId: v.id("workspaces"), resumeId: v.id("resumes"),
+    start: v.number(), lastAt: v.number(), edits: v.array(partEdit),
+  }).index("by_resume", ["workspaceId", "resumeId", "start"])
+    .index("by_date", ["workspaceId", "resumeId", "lastAt"]),
 
   // A role they're going after, started from the Roles page (Start), or a company they write to with no open role
   // (Start outreach: no posting, titled with what they're after, on the Outreach path). They set its status; every
@@ -773,8 +1137,13 @@ export default defineSchema({
     // same step (pursuitSteps.remindersOf). Snoozing isn't activity, so changedAt stays.
     snoozed: v.optional(v.object({ rule: reminderRule, until: v.string() })),
     resumeId: v.optional(v.id("resumes")),
-    // cites: the facts an answer rests on as they read after a line update was applied to it (factChanges.ts).
-    answers: v.optional(v.array(v.object({ question: v.string(), answer: v.string(), factIds: v.array(v.string()), cites: v.optional(factMarks), at: v.number() }))),
+    // An internal move (internalMove.ts). internal: their own answer to whether they work at its company now (unset:
+    // told from their record). known: what they know as an insider, sorted and approved item by item.
+    internal: v.optional(v.boolean()),
+    known: v.optional(v.array(known)),
+    // sources: the passages of their stories an answer rests on (factIds and cites: facts, on answers from before).
+    answers: v.optional(v.array(applicationAnswer)),
+    answerCount: v.optional(v.number()), // when stored separately in pursuitMaterials
     sent: v.optional(
       v.object({
         at: v.number(),
@@ -782,23 +1151,48 @@ export default defineSchema({
         resume: v.optional(shownDoc),
         letterId: v.optional(v.id("letters")),
         letter: v.optional(v.string()),
-        answers: v.optional(v.array(v.object({ question: v.string(), answer: v.string() }))),
+        answers: v.optional(v.array(sentAnswer)),
+        separate: v.optional(v.number()), // number of frozen pieces
       }),
     ),
-    timeline: v.array(
-      v.object({
-        at: v.number(),
-        event: v.union(v.literal("started"), v.literal("status"), v.literal("nextStep"), v.literal("notes"), v.literal("resume"), v.literal("letter"), v.literal("answer"), v.literal("interview"), v.literal("followedUp"), v.literal("prepared"), v.literal("checkedIn"), v.literal("people"), v.literal("revealed"), v.literal("outreach"), v.literal("snoozed"), v.literal("path"), v.literal("replied"), v.literal("added")),
-        status: v.optional(pursuitStatus),
-        reason: v.optional(closedReason),
-        text: v.optional(v.string()),
-      }),
-    ),
+    // Once paged, only the facts used by reminders and reports stay here; pursuitEvents has the full timeline.
+    timeline: v.array(timelineEntry),
+    eventNumber: v.optional(v.number()),
+    eventCount: v.optional(v.number()), // includes the prefix, excludes undone events
     changedAt: v.number(),
     at: v.number(),
   })
     .index("by_workspace", ["workspaceId", "changedAt"])
     .index("by_posting", ["workspaceId", "postingId"]),
+
+  pursuitEvents: defineTable({
+    workspaceId: v.id("workspaces"), pursuitId: v.id("pursuits"),
+    // Initial pages (negative numbers), then one row per event. Number, not date, breaks ties.
+    number: v.number(), entries: v.array(timelineEntry),
+    kind: v.optional(v.string()), at: v.optional(v.number()), active: v.optional(v.boolean()),
+  }).index("by_pursuit", ["workspaceId", "pursuitId", "number"])
+    .index("by_event", ["workspaceId", "pursuitId", "kind", "at", "number"])
+    .index("by_activity", ["workspaceId", "pursuitId", "active", "number"]),
+
+  pursuitMaterials: defineTable({
+    workspaceId: v.id("workspaces"), pursuitId: v.id("pursuits"), sent: v.boolean(), part: v.number(),
+    answers: v.optional(v.array(applicationAnswer)), sentAnswers: v.optional(v.array(sentAnswer)),
+    resume: v.optional(shownDoc), letter: v.optional(v.string()),
+  }).index("by_pursuit", ["workspaceId", "pursuitId", "sent", "part"]),
+
+  // One confirmed version per pursuit, separate from board refreshes and the pursuit list. Replaced only on
+  // explicit relink or refresh. Old pursuits without one still read their current posting until confirmed.
+  pursuitPostings: defineTable({
+    workspaceId: v.id("workspaces"),
+    pursuitId: v.id("pursuits"),
+    postingId: v.id("postings"),
+    savedAt: v.number(),
+    title: v.string(),
+    location: v.optional(v.string()),
+    url: v.string(),
+    description: v.optional(v.string()),
+    manual: v.boolean(),
+  }).index("by_pursuit", ["workspaceId", "pursuitId"]),
 
   // People at a pursuit's company, found through Apollo when they asked (People: Find again). hiringManager: the one
   // most likely to be the role's hiring manager. group: the group they moved this person to (unset: worked out from the
@@ -820,7 +1214,7 @@ export default defineSchema({
     linkedinUrl: v.optional(v.string()),
     revealedAt: v.optional(v.number()),
     repliedAt: v.optional(v.number()),
-    draft: v.optional(v.object({ subject: v.string(), text: v.string(), factIds: v.array(v.string()), parts: v.optional(v.object({ who: v.string(), why: v.string(), fit: v.string(), ask: v.string() })), at: v.number() })),
+    draft: v.optional(v.object({ subject: v.string(), text: v.string(), factIds: v.array(v.string()), sources: v.optional(v.array(storySource)), parts: v.optional(v.object({ who: v.string(), why: v.string(), fit: v.string(), ask: v.string() })), at: v.number() })),
     sent: v.optional(v.array(v.object({ subject: v.string(), text: v.string(), to: v.string(), at: v.number() }))),
     at: v.number(),
   })
@@ -844,6 +1238,7 @@ export default defineSchema({
     from: v.union(v.literal("you"), v.literal("careerbot")),
     text: v.string(),
     factIds: v.optional(v.array(v.string())),
+    sources: v.optional(v.array(storySource)),
     kept: v.optional(v.boolean()),
     learned: v.optional(v.id("narratives")),
     runId: v.optional(v.id("jobs")),
@@ -853,12 +1248,13 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId"])
     .index("by_run", ["runId"]),
 
-  // Cover letters written for a pursuit, every version kept, newest in use. Paragraphs cite the approved facts they
-  // rest on; edited: their own wording (a paragraph they changed keeps no citations).
+  // Cover letters written for a pursuit, every version kept, newest in use. Paragraphs cite the passages of their
+  // stories they rest on (sources; factIds on letters from before); edited: their own wording (a paragraph they changed
+  // keeps no citations).
   letters: defineTable({
     workspaceId: v.id("workspaces"),
     pursuitId: v.id("pursuits"),
-    paragraphs: v.array(v.object({ text: v.string(), factIds: v.array(v.string()) })),
+    paragraphs: v.array(v.object({ text: v.string(), factIds: v.array(v.string()), sources: v.optional(v.array(storySource)) })),
     edited: v.optional(v.boolean()),
     resumeId: v.optional(v.id("resumes")),
     model: v.optional(v.string()),
@@ -875,13 +1271,13 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId"])
     .index("by_run", ["runId"]),
 
-  // Line updates (factChanges.ts): the lines of a resume, cover letter or set of answers resting on an approved fact
-  // edited or rejected since, rewritten on their ask by one paid call, waiting to be applied or discarded. One per
-  // document (target: "resume:<id>", "letter:<id>", "answers:<pursuitId>"). Each line: as it was (before, with the facts
-  // it cited and their own words for it, theirs), what it becomes (text, empty when the line goes) with the facts it
-  // rests on now (factIds), and whether to use it (a line in their own words stays theirs unless they choose it). marks:
-  // the cited facts as they read when the lines were written; gone: the cited facts that didn't count then (unset on
-  // updates from before it was kept).
+  // Line updates (factChanges.ts): the lines of a resume, cover letter or set of answers resting on a story that has a
+  // newer version or was rejected since, rewritten on their ask by one paid call from the whole story as it reads now,
+  // waiting to be applied or discarded. One per document (target: "resume:<id>", "letter:<id>", "answers:<pursuitId>").
+  // Each line: as it was (before, with their own words for it, theirs), what it becomes (text, empty when the line goes)
+  // with the passages it rests on now (sources), and whether to use it (a line in their own words stays theirs unless
+  // they choose it). stories: the story versions the new lines were written from. Updates from before (facts) keep
+  // cited, factIds, marks and gone.
   lineUpdates: defineTable({
     workspaceId: v.id("workspaces"),
     target: v.string(),
@@ -889,16 +1285,19 @@ export default defineSchema({
     lines: v.array(
       v.object({
         before: v.string(),
+        entry: v.optional(v.string()),
         cited: v.array(v.string()),
         theirs: v.optional(v.string()),
         change: v.union(v.literal("edited"), v.literal("rejected")),
         text: v.string(),
         factIds: v.array(v.string()),
+        sources: v.optional(v.array(storySource)),
         use: v.boolean(),
       }),
     ),
     marks: factMarks,
     gone: v.optional(v.array(v.string())),
+    stories: v.optional(storyMarks),
     at: v.number(),
   }).index("by_target", ["workspaceId", "target"]),
 
@@ -916,6 +1315,7 @@ export default defineSchema({
     subject: v.string(),
     text: v.string(),
     factIds: v.array(v.string()),
+    sources: v.optional(v.array(storySource)),
     edited: v.optional(v.boolean()),
     runId: v.optional(v.id("jobs")),
     at: v.number(),
@@ -924,13 +1324,32 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId"])
     .index("by_run", ["runId"]),
 
-  // How each role, project and skill shows on every resume. One per workspace: folds, career breaks (shown, with reason,
-  // left out), and projects and skills left out, set on the record; titles set on the base resume. Each resume
-  // overrides it per role, project and skill in its own `layout`.
+  // Revise a resume by conversation (reviseResume.ts): messages on a base or direction resume. Each CareerBot turn
+  // explains what changed and links to the proposed version (toReview: true) to Compare, Keep or Discard.
+  resumeMessages: defineTable({
+    workspaceId: v.id("workspaces"),
+    directionId: v.optional(v.id("items")),
+    from: v.union(v.literal("you"), v.literal("careerbot")),
+    text: v.string(),
+    proposedId: v.optional(v.id("resumes")),
+    learned: v.optional(v.id("narratives")),
+    runId: v.optional(v.id("jobs")),
+    at: v.number(),
+  })
+    .index("by_slot", ["workspaceId", "directionId", "at"])
+    .index("by_workspace", ["workspaceId"])
+    .index("by_run", ["runId"]),
+
+  // How each role, project, education and skill shows on every resume. One per workspace: folds, career breaks (shown, with reason,
+  // left out), and projects, education, highlights and skills left out, set on the record; titles set on the base resume. Each resume
+  // overrides it per role, project, education and skill in its own `layout`.
   resumeSettings: defineTable({
     workspaceId: v.id("workspaces"),
     roles: resumeLayout.fields.roles,
     projects: v.optional(v.array(layoutProject)),
+    education: v.optional(v.array(layoutEducation)),
+    hideEducation: v.optional(v.boolean()),
+    hideHighlights: v.optional(v.boolean()),
     skills: v.optional(v.array(layoutSkill)),
     // How long resumes are written (resumeDoc.LENGTHS): the record's default for every resume (unset: two pages), and the
     // base resume's (no directionId) or a direction resume's own.
@@ -940,8 +1359,9 @@ export default defineSchema({
     // outreach message (unset: confident), and the base resume's (no directionId) or a direction resume's own.
     voice: v.optional(voiceLevel),
     voices: v.optional(v.array(v.object({ directionId: v.optional(v.id("items")), voice: voiceLevel }))),
-    // Layout's Example from your record: one approved fact written at every voice, to compare.
-    voiceExample: v.optional(v.object({ factId: v.id("items"), fact: v.string(), plain: v.string(), confident: v.string(), at: v.number() })),
+    // Layout's Example from your record: one passage of their stories (or, from before, one approved fact) written at
+    // every voice, to compare. `fact`: the words it was written from.
+    voiceExample: v.optional(v.object({ factId: v.optional(v.id("items")), narrativeId: v.optional(v.id("narratives")), version: v.optional(v.number()), fact: v.string(), plain: v.string(), confident: v.string(), at: v.number() })),
   }).index("by_workspace", ["workspaceId"]),
 
   // CareerBot's GitHub App (read-only repository contents and metadata), created once by the operator through GitHub's
@@ -983,6 +1403,7 @@ export default defineSchema({
     expiresAt: v.number(),
   })
     .index("by_token", ["token"])
+    .index("by_expires", ["expiresAt"])
     .index("by_workspace", ["workspaceId"]),
 
   // A workspace's Google Drive connection (drive.ts): its own Google consent, separate from signing in, for the
@@ -1035,6 +1456,7 @@ export default defineSchema({
     from: v.optional(v.literal("today")),
   })
     .index("by_token", ["token"])
+    .index("by_expires", ["expiresAt"])
     .index("by_workspace", ["workspaceId"]),
 
   // A GitHub or Google Drive connection back from its consent screen, not kept yet (connections.ts): the signed-in app
@@ -1060,20 +1482,25 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId"]),
 
   // Side-by-side runs of the same task with different models, for judging cost, speed and quality: reading a story
-  // (extract, with the story it read), writing the base resume (resume) or finding insights (insights). Each output is
-  // kept here only; nothing from a comparison enters the record or resumes.
+  // (extract, with the story it read), writing the base resume (resume) or finding insights (insights). Outputs go to
+  // comparisonOutputs, with older outputs still here; nothing from a comparison enters the record or resumes.
   comparisons: defineTable({
     workspaceId: v.id("workspaces"),
-    task: v.union(v.literal("extract"), v.literal("resume"), v.literal("insights")),
+    measured: v.optional(v.boolean()), // at least one completed contender with token counts
+    task: v.union(v.literal("extract"), v.literal("resume"), v.literal("insights"), v.literal("sort"), v.literal("fit")),
     narrativeId: v.optional(v.id("narratives")),
     narrativeTitle: v.optional(v.string()),
     narrativeVersion: v.optional(v.number()),
+    // Sorting and role fit: the open roles every model gets, and their verdicts when the comparison started (the answer
+    // key: for each, the directions it fits strong or some, and each direction's level).
+    roles: v.optional(v.array(v.object({ id: v.id("postings"), title: v.string(), fits: v.array(v.object({ directionId: v.id("items"), level: v.string() })) }))),
     contenders: v.array(
       v.object({
         model: v.string(),
         reasoning: v.optional(reasoningLevel),
         status: v.union(v.literal("running"), v.literal("done"), v.literal("failed"), v.literal("paused")),
         output: v.optional(v.any()),
+        storedOutput: v.optional(v.literal(true)),
         costUsd: v.optional(v.number()),
         // The model that actually answered (an alias like "~vendor/latest" resolves to a specific one).
         resolvedModel: v.optional(v.string()),
@@ -1084,7 +1511,13 @@ export default defineSchema({
       }),
     ),
     at: v.number(),
-  }).index("by_workspace", ["workspaceId", "at"]),
+  }).index("by_workspace", ["workspaceId", "at"])
+    .index("by_story", ["workspaceId", "narrativeId"])
+    .index("by_task", ["workspaceId", "task", "narrativeId", "narrativeVersion", "measured", "at"]),
+
+  comparisonOutputs: defineTable({
+    workspaceId: v.id("workspaces"), comparisonId: v.id("comparisons"), index: v.number(), output: v.any(),
+  }).index("by_comparison", ["workspaceId", "comparisonId", "index"]),
 
   // A rubric tried on a sample of a workspace's judged roles before it's applied (roles.compareRubric): the roles they
   // rated, the best `sample` per approved direction, and `sample` more at random. One row per role and direction it has
@@ -1098,10 +1531,18 @@ export default defineSchema({
     status: v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
     sample: v.number(),
     rows: v.array(compareRow),
+    archivedRows: v.optional(v.number()),
     failed: v.optional(v.number()),
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
   }).index("by_workspace", ["workspaceId", "at"]),
+
+  rubricPages: defineTable({
+    workspaceId: v.id("workspaces"), runId: v.id("rubricRuns"), start: v.number(), rows: v.array(compareRow),
+    // The first posting of a disjoint judge batch identifies its first page on a save retry.
+    batch: v.optional(v.id("postings")),
+  }).index("by_run", ["workspaceId", "runId", "start"])
+    .index("by_batch", ["workspaceId", "runId", "batch"]),
 
   // Notes in their own words on anything (notes.ts), dated: at when written, editedAt when last changed. Never evidence:
   // nothing reads them into the record, a resume, a letter or an AI prompt.
@@ -1116,14 +1557,14 @@ export default defineSchema({
   // What merging a direction into another moved or changed, one row per record (goals.merge), so Undo puts each back
   // exactly (goals.unmerge, which then deletes them). directionId: the direction merged away. before: that record's
   // part as it was (goals.ts MoveBefore): a company's or role's verdict for the kept direction and the finds or sort
-  // entries moved to it, a pursuit's direction, a limit's scope and label, a resume length.
+  // entries moved to it, a pursuit's direction, a limit's scope and label, a resume's own length and voice.
   mergeMoves: defineTable({
     workspaceId: v.id("workspaces"),
     directionId: v.id("items"),
     table: v.union(v.literal("companies"), v.literal("postings"), v.literal("pursuits"), v.literal("resumes"), v.literal("notes"), v.literal("items"), v.literal("resumeSettings")),
     docId: v.string(),
     before: v.any(),
-  }).index("by_direction", ["workspaceId", "directionId"]),
+  }).index("by_direction", ["workspaceId", "directionId", "table"]),
 
   // Settings, Your data (yourData.ts): a whole-workspace export, made in the background (yourDataRun.ts) as one ZIP in
   // file storage (fileId) and deleted an hour after it's made (expiresAt). One per workspace; a new export replaces it.
@@ -1199,11 +1640,13 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId"]),
 
   // People who asked on the public website (careerbot.dev) to hear when CareerBot opens up (waitlist.ts). Not tied to a
-  // workspace. email: lowercased and trimmed, one row each; source: where on the site they joined, if the page says.
+  // workspace. email: lowercased and trimmed, one row each; source: where on the site they joined, if the page says;
+  // emailedAt: when the one email the waitlist sends (that the hosted version is open) went to them.
   waitlist: defineTable({
     email: v.string(),
     at: v.number(),
     source: v.optional(v.string()),
+    emailedAt: v.optional(v.number()),
   })
     .index("by_email", ["email"])
     .index("by_at", ["at"]),
@@ -1218,6 +1661,9 @@ export default defineSchema({
     status: v.union(v.literal("open"), v.literal("accepted"), v.literal("revoked")),
     expiresAt: v.number(),
     invitedBy: v.optional(v.id("users")),
+    // The plan they start on, and an allowance for them alone; unset: the default plan and its allowance.
+    planId: v.optional(v.id("plans")),
+    allowanceUsd: v.optional(v.number()),
     acceptedUserId: v.optional(v.id("users")),
     acceptedAt: v.optional(v.number()),
   })
@@ -1251,7 +1697,10 @@ export default defineSchema({
     action: v.union(
       v.literal("invited"), v.literal("inviteResent"), v.literal("inviteRevoked"), v.literal("allowanceSet"),
       v.literal("suspended"), v.literal("restored"), v.literal("allowlistCarried"),
+      v.literal("planChanged"), v.literal("planSaved"), v.literal("planArchived"), v.literal("platformSet"), v.literal("signupsSet"), v.literal("waitlistInvited"),
+      v.literal("billingCancelFailed"), v.literal("topUpUnmatched"), v.literal("waitlistEmailed"), v.literal("noticeSent"),
     ),
+    detail: v.optional(v.string()),
     email: v.string(),
     userId: v.optional(v.id("users")),
     amountUsd: v.optional(v.union(v.number(), v.null())),
@@ -1272,7 +1721,9 @@ export default defineSchema({
     cursor: v.optional(v.string()),
     deleted: v.number(),
     beat: v.number(),
-  }).index("by_user", ["userId"]),
+  })
+    .index("by_user", ["userId"])
+    .index("by_workspace", ["workspace"]),
 
   // A workspace being reset from Settings, Your data (accountReset.ts): everything in it cleared but the sign-in,
   // settings, spending, connections and (unless keys) the keys; one row per workspace, started again by the next reset.
@@ -1292,4 +1743,58 @@ export default defineSchema({
   })
     .index("by_workspace", ["workspace"])
     .index("by_user", ["userId"]),
+
+  // Chats connected to CareerBot (mcpAuth.ts, mcp.ts): Claude or ChatGPT reading a person's own record through
+  // CareerBot's MCP server. A client is the chat app as it registered itself (OAuth dynamic registration), before
+  // anyone connected it, so it belongs to no workspace; one nobody ever connected is deleted after a day.
+  mcpClients: defineTable({
+    clientId: v.string(),
+    name: v.string(),
+    redirectUris: v.array(v.string()),
+    at: v.number(),
+    // Set once someone connects it: kept from then on, since a chat app registers once and reuses its client.
+    connected: v.optional(v.boolean()),
+  })
+    .index("by_client", ["clientId"])
+    .index("by_at", ["at"])
+    .index("by_connected_at", ["connected", "at"]),
+
+  // A chat a person connected: what it may read (their workspace, as them), until they disconnect it in Settings.
+  // Only hashes of its tokens are kept. The access token lasts an hour; the refresh token is replaced on every use.
+  mcpGrants: defineTable({
+    workspaceId: v.id("workspaces"),
+    userId: v.id("users"),
+    clientId: v.string(),
+    clientName: v.string(),
+    permissions: v.optional(mcpPermissions),
+    accessHash: v.string(),
+    accessUntil: v.number(),
+    // The initial hash locates the family. After rotation only the newest hash is usable.
+    refreshHash: v.string(),
+    rotatedHash: v.optional(v.string()),
+    calls: v.optional(v.object({ minute: v.number(), count: v.number() })),
+    at: v.number(),
+    usedAt: v.optional(v.number()),
+  })
+    .index("by_workspace", ["workspaceId", "at"])
+    .index("by_access", ["accessHash"])
+    .index("by_access_until", ["accessUntil"])
+    .index("by_refresh", ["refreshHash"])
+    .index("by_client", ["clientId"]),
+
+  // A one-time code a person's Allow gave a chat, exchanged for its tokens within ten minutes: bound to the client, the
+  // address it goes back to and the chat's PKCE challenge.
+  mcpCodes: defineTable({
+    workspaceId: v.id("workspaces"),
+    userId: v.id("users"),
+    codeHash: v.string(),
+    clientId: v.string(),
+    redirectUri: v.string(),
+    challenge: v.string(),
+    permissions: v.optional(mcpPermissions),
+    until: v.number(),
+  })
+    .index("by_code", ["codeHash"])
+    .index("by_workspace", ["workspaceId"])
+    .index("by_until", ["until"]),
 });

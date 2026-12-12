@@ -8,6 +8,7 @@ import { type ReactNode, useEffect } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { type Contact, LENGTHS, type ResumeDoc, type ResumeLayout, type ResumeLength, arrange, entryKey, factUse, lengthLine, shownLines } from "../../../convex/resumeDoc";
+import { factsOn } from "../../../convex/factsSwitch";
 import { Avatar } from "@/components/Avatar";
 import { Button } from "@/components/Button";
 import { CostAction, CostEstimate } from "@/components/CostEstimate";
@@ -22,11 +23,11 @@ import { StatusTag } from "@/components/StatusTag";
 import { toast } from "@/components/Toast";
 import { Tooltip } from "@/components/Tooltip";
 import { WriteAgain } from "@/components/WriteAgain";
-import { useBar } from "../shell/ShellContext";
+import { useBar, useConfirm } from "../shell/ShellContext";
 import { Compare, choicesOf } from "./Compare";
 import { DriveProperty } from "./Drive";
 import { EditSheet } from "./EditSheet";
-import { ExportMenu, useExport } from "./Export";
+import { ExportButton, useExport } from "./Export";
 import { Banner, VersionView } from "./History";
 import { FactChanges, useLinesWaiting } from "./FactChanges";
 import { Requirements, strongOf } from "./Requirements";
@@ -39,7 +40,7 @@ import { EXPLAIN, FREE_UNDO, type Overview, type ResumeData, type Row, STATE, ty
 // details and notes. A base or direction resume can be written again, have what's new added, and be compared with or
 // restored from its history; a tailored resume is frozen as written for its posting, and can only be tailored again.
 
-export type Pane = "layout" | "history" | "posting";
+export type Pane = "layout" | "history" | "posting" | "revise";
 // What the open item is showing: a pane beside it, an older version, or two versions side by side.
 export type ItemView = { pane: Pane | null; viewing: Id<"resumes"> | null; compare: { from: Id<"resumes">; to: Id<"resumes"> } | "closed" | null };
 export type ItemNav = { at: number; of: number; onMove: (by: number) => void; back: { label: string; onBack: () => void } };
@@ -121,8 +122,8 @@ function Head({ mark, title, line, tag, children, small }: { mark: ReactNode; ti
   );
 }
 
-// A toggle for a pane beside the item (Layout, History, Posting).
-function PaneButton({ label, icon, on, onClick, keys, detail }: { label: string; icon: "settings" | "activity" | "thirdPane"; on: boolean; onClick: () => void; keys: string; detail: string }) {
+// A toggle for a pane beside the item (Revise, Layout, History, Posting).
+function PaneButton({ label, icon, on, onClick, keys, detail }: { label: string; icon: "settings" | "activity" | "thirdPane" | "ask"; on: boolean; onClick: () => void; keys: string; detail: string }) {
   return (
     <Button variant="ghost" icon={icon} keys={keys} aria-pressed={on} className="aria-pressed:bg-border" detail={detail} note="Free" onClick={onClick}>
       {label}
@@ -178,6 +179,17 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
   const whatsNew = useMutation(api.resume.whatsNew);
   const keep = useMutation(api.resume.keep);
   const discard = useMutation(api.resume.discard);
+  const trash = useMutation(api.resume.trash);
+  const ask = useConfirm();
+  const startOver = () =>
+    void ask({ title: `Trash the ${name.toLowerCase()} and start over?`, body: EXPLAIN.startOver, confirmLabel: "Trash and start over" }).then((yes) => {
+      if (!yes) return;
+      setView({ compare: "closed", viewing: null });
+      void trash(scope).then(
+        () => toast({ message: `Trashed the ${name.toLowerCase()}. Write it again when you’re ready.`, icon: "done" }),
+        (e: unknown) => toast({ message: e instanceof ConvexError ? String(e.data) : "Couldn’t trash it.", icon: "failed" }),
+      );
+    });
   const reopen = useMutation(api.resume.reopen);
   const addAll = useMutation(api.resume.addAll);
   const closeAdditions = useMutation(api.resume.closeAdditions);
@@ -185,9 +197,10 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
   const name = row.directionId ? `${row.name} resume` : "Base resume";
   const cost = row.directionId ? costs.directionResume : costs.resume;
   const shown = current?.doc && data ? arrange(current.doc, data.settings, current.layout) : null;
-  const uses = current?.doc && data && shown ? usesOf(current.doc, current.layout, data.places, shown.doc) : null;
+  const uses = factsOn() && current?.doc && data && shown ? usesOf(current.doc, current.layout, data.places, shown.doc) : null;
   const exportItems = useExport({ doc: shown?.doc ?? null, contact, name, resumeId: current?.id });
-  const writing = row.writing || busy(data?.last?.status);
+  // Writing this resume itself, or a tailoring run writing it first while it has no version yet.
+  const writing = row.writing || busy(data?.last?.status) || (!data?.versions.length && busy(data?.tailor?.status));
 
   const again = useAgainNote(row.key);
   const write = (note?: string) =>
@@ -195,14 +208,14 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
       (jobId) => {
         if (jobId && current) again.setNote("");
         toast(
-          jobId ? { message: current ? "Writing a new version. You’ll see it beside this one before you keep it." : `Writing your ${name}`, icon: "running" } : { message: "A resume is being written. Try again when it’s done.", icon: "failed" },
+          jobId ? { message: current ? "Writing a new version. You’ll see it beside this one before you keep it." : `Writing your ${name}`, icon: "running" } : { message: "That resume is already being written. Try again when it’s done.", icon: "failed" },
         );
       },
       (e: unknown) => failed(e),
     );
   const addNew = () =>
     void whatsNew(scope).then(
-      (jobId) => toast(jobId ? { message: "Writing lines for what’s new", icon: "running" } : { message: "A resume is being written. Try again when it’s done.", icon: "failed" }),
+      (jobId) => toast(jobId ? { message: "Writing lines for what’s new", icon: "running" } : { message: "That resume is already being written. Try again when it’s done.", icon: "failed" }),
       (e: unknown) => failed(e),
     );
   const decide = (kind: "keep" | "discard") =>
@@ -226,6 +239,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
       const k = e.key.toLowerCase();
       if (k === "l" && current) setView({ pane: view.pane === "layout" ? null : "layout" });
       else if (k === "h" && current) setView({ pane: view.pane === "history" ? null : "history" });
+      else if (k === "v" && current?.doc) setView({ pane: view.pane === "revise" ? null : "revise" });
       else return;
       e.preventDefault();
     };
@@ -299,7 +313,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
               </Button>
             ) : (
               <>
-                <ExportMenu doc={shown?.doc ?? null} contact={contact} name={name} resumeId={current?.id} primary={!bannerPrimary} size="lg" className="flex-1" />
+                <ExportButton items={exportItems} primary={!bannerPrimary} size="lg" className="flex-1" />
                 {headerWrite && writeButton(false, "lg", "bar")}
               </>
             ),
@@ -324,16 +338,18 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
           },
         ]
       : []),
-    ...(row.state === "changed" ? [{ label: "Add what’s new", icon: "add" as const, hint: costs.lines, detail: EXPLAIN.addNew, note: costs.lines, onSelect: addNew }] : []),
+    ...(row.state === "changed" && factsOn() ? [{ label: "Add what’s new", icon: "add" as const, hint: costs.lines, detail: EXPLAIN.addNew, note: costs.lines, onSelect: addNew }] : []),
     ...(canCompare ? [{ label: "Compare versions", icon: "switch" as const, detail: "Shows two versions side by side, with what changed.", note: "Free", onSelect: () => setView({ compare: review ? null : { from: data!.versions[1].id, to: current!.id }, viewing: null }) }] : []),
     ...(current
       ? [
           "separator" as const,
+          ...(current.doc ? [{ label: "Revise", icon: "ask" as const, keys: "V", detail: EXPLAIN.revise, note: "Free to open", onSelect: () => togglePane("revise") }] : []),
           { label: "Layout", icon: "settings" as const, keys: "L", detail: EXPLAIN.layout, note: "Free", onSelect: () => togglePane("layout") },
           { label: "History", icon: "activity" as const, keys: "H", detail: EXPLAIN.history, note: "Free", onSelect: () => togglePane("history") },
           { label: "Export", icon: "export" as const, items: exportItems },
         ]
       : []),
+    ...(current ? ["separator" as const, { label: "Trash and start over", icon: "delete" as const, detail: EXPLAIN.startOver, note: "Free", onSelect: startOver }] : []),
     ...(row.directionId
       ? [
           "separator" as const,
@@ -372,7 +388,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
         </>
       ) : compare ? (
         <>
-          <ExportMenu doc={shown?.doc ?? null} contact={contact} name={name} resumeId={current?.id} />
+          <ExportButton items={exportItems} />
           <span className="flex-1" />
           <Button variant="ghost" icon="close" detail={EXPLAIN.closeCompare} note="Free" onClick={() => setView({ compare: "closed" })}>
             Close compare
@@ -380,9 +396,10 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
         </>
       ) : current ? (
         <>
-          <ExportMenu doc={shown?.doc ?? null} contact={contact} name={name} resumeId={current.id} primary={!bannerPrimary} />
+          <ExportButton items={exportItems} primary={!bannerPrimary} />
           {headerWrite && writeButton(false, "md", "header")}
           <span className="flex-1" />
+          {current.doc && <PaneButton label="Revise" icon="ask" keys="V" on={view.pane === "revise"} detail={EXPLAIN.revise} onClick={() => togglePane("revise")} />}
           <PaneButton label="Layout" icon="settings" keys="L" on={view.pane === "layout"} detail={EXPLAIN.layout} onClick={() => togglePane("layout")} />
           <PaneButton label="History" icon="activity" keys="H" on={view.pane === "history"} detail={EXPLAIN.history} onClick={() => togglePane("history")} />
         </>
@@ -448,14 +465,14 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
             title={row.state === "changed" ? "Changed since it was written" : "Written before changes were listed"}
             line={
               row.state === "changed" && row.voiceOnly
-                ? `Voice changed from ${VOICES[current.voice ?? "confident"].label} to ${VOICES[data.voice.own ?? data.voice.record].label} ${data.voice.own ? "for this resume" : "for every resume"}. Your facts haven’t changed; write it again to use the new voice. Tailored resumes stay as written.`
+                ? `Voice changed from ${VOICES[current.voice ?? "confident"].label} to ${VOICES[data.voice.own ?? data.voice.record].label} ${data.voice.own ? "for this resume" : "for every resume"}. Your stories haven’t changed; write it again to use the new voice. Tailored resumes stay as written.`
                 : row.state === "changed" && row.summary
                   ? `Since ${day(current.at)}: ${row.summary}.`
                   : "Write it again to keep track of what changes under it."
             }
           >
             {writeButton(true, "md", "changed")}
-            {row.state === "changed" && !row.voiceOnly && (
+            {row.state === "changed" && !row.voiceOnly && factsOn() && (
               <span className="md:ml-2">
                 <CostAction amount={costs.lines} budget="From your AI budget" icon="add" detail={EXPLAIN.addNew} onClick={addNew}>
                   Add what’s new
@@ -472,12 +489,14 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
             version={current}
             settings={data.settings}
             facts={data.facts}
+            stories={data.stories}
             places={data.places}
             length={data.length.own ?? data.length.record}
-            writing={data.writingLines.filter((l) => l.resumeId === current.id).map((l) => l.factId)}
+            writing={data.writingLines.filter((l) => l.resumeId === current.id)}
             contact={contact}
             small={small}
             canAdd
+            skills={data.skills}
           />
         ) : (
           <Banner tone="caution" title="This version is plain text" line="Write it again to use titles and folding.">
@@ -578,13 +597,14 @@ export function TailoredItem({ row, view, setView, nav, small, contact }: { row:
   const exportItems = useExport({ doc: shown?.doc ?? null, contact, name, resumeId: row.id });
   const drive = useQuery(api.drive.fileFor, { id: row.id });
   const linesWaiting = useLinesWaiting({ kind: "resume", id: row.id });
-  const tailoring = busy(data?.last?.status);
+  // Tailoring again only while this posting is being tailored; others from the same direction don't hold it up.
+  const tailoring = !!t?.tailoring;
   const note = useAgainNote(`tailored:${row.id}`);
   const again = (asked?: string) =>
     void start({ directionId: row.directionId, ...(t?.role ? { postingId: t.role.id } : { posting: t!.posting }), ...(asked ? { note: asked } : {}) }).then(
       (jobId) => {
         if (jobId) note.setNote("");
-        toast(jobId ? { message: "Tailoring a new resume. This one stays as it is.", icon: "running" } : { message: "A resume is being written. Try again when it’s done.", icon: "failed" });
+        toast(jobId ? { message: "Tailoring a new resume. This one stays as it is.", icon: "running" } : { message: "That resume is already being written. Try again when it’s done.", icon: "failed" });
       },
       (e: unknown) => failed(e),
     );
@@ -627,7 +647,7 @@ export function TailoredItem({ row, view, setView, nav, small, contact }: { row:
           kind: "actions",
           actions: (
             <>
-              <ExportMenu doc={shown?.doc ?? null} contact={contact} name={name} resumeId={row.id} primary={!linesWaiting} size="lg" className="flex-1" />
+              <ExportButton items={exportItems} primary={!linesWaiting} size="lg" className="flex-1" />
               {againButton("lg", "bar")}
             </>
           ),
@@ -654,7 +674,7 @@ export function TailoredItem({ row, view, setView, nav, small, contact }: { row:
         pane={<Button variant="ghost" iconOnly icon="thirdPane" aria-label="Posting" aria-pressed={view.pane === "posting"} className="aria-pressed:bg-border" detail={EXPLAIN.posting} note="Free" onClick={() => setView({ pane: view.pane === "posting" ? null : "posting" })} />}
       />
       <Head small={small} mark={<Avatar name={row.company ?? row.title} company size={40} />} title={row.title} line={[row.company, `tailored from ${row.direction}`, day(row.at)].filter(Boolean).join(" · ")}>
-        <ExportMenu doc={shown?.doc ?? null} contact={contact} name={name} resumeId={row.id} primary={!linesWaiting} />
+        <ExportButton items={exportItems} primary={!linesWaiting} />
         {againButton("md", "header")}
         <span className="flex-1" />
         <PaneButton label="Layout" icon="settings" keys="L" on={view.pane === "layout"} detail={EXPLAIN.tailoredLayout} onClick={() => setView({ pane: view.pane === "layout" ? null : "layout" })} />
@@ -664,15 +684,21 @@ export function TailoredItem({ row, view, setView, nav, small, contact }: { row:
         main={
           t.doc ? (
             <>
+              {!tailoring && t.lastTry?.status === "failed" && (
+                <Banner tone="caution" title="The last try failed" line={t.lastTry.error ?? undefined}>
+                  {againButton()}
+                </Banner>
+              )}
               <FactChanges target={{ kind: "resume", id: t.id }} />
               <EditSheet
                 id={t.id}
                 version={{ doc: t.doc, layout: t.layout ?? { roles: [] }, additions: null }}
                 settings={data.settings}
                 facts={data.facts}
+                stories={data.stories}
                 places={data.places}
                 length={data.length.own ?? data.length.record}
-                writing={data.writingLines.filter((l) => l.resumeId === t.id).map((l) => l.factId)}
+                writing={data.writingLines.filter((l) => l.resumeId === t.id)}
                 contact={contact}
                 small={small}
                 canAdd={false}
@@ -724,7 +750,7 @@ export function PostingPane({ row, data }: { row: TailoredRow; data: ResumeData 
           <h3 className="flex items-center gap-1.5 text-label leading-label font-medium text-text">
             Requirements <span className="font-normal text-muted">{strongOf(t.requirements)}</span>
           </h3>
-          <Requirements requirements={t.requirements} facts={data.facts} />
+          <Requirements requirements={t.requirements} facts={data.facts} stories={data.stories} />
         </section>
       )}
       {!t.role && (

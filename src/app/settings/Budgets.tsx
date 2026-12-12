@@ -12,7 +12,7 @@ import type { ScreenSize } from "@/components/Panes";
 import { ProgressBar } from "@/components/Progress";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Text } from "@/components/Text";
-import { AllowanceNotice, onAllowance, resetDay } from "./Allowance";
+import { AllowanceNotice, onAllowance, resetDay, TopUp } from "./Allowance";
 import { GroupHead, monthDay, Rows, saved, SettingRow, SettingsPane } from "./ui";
 
 // The month's AI budget and the Apollo credits set aside, each with what's been spent against it, and whether Apollo
@@ -57,8 +57,8 @@ export function Budgets({ size }: { size: ScreenSize }) {
         <Meter
           label={allowance ? "AI allowance" : "AI budget"}
           amount={usd(status.aiSpentUsd)}
-          of={allowance ? `spent of your ${usd(status.aiMonthlyUsd)} allowance this month` : status.aiMonthlyUsd > 0 ? `spent of ${usd(status.aiMonthlyUsd)} this month` : "spent this month"}
-          side={`Resets ${resetDay()}`}
+          of={allowance ? `spent of your ${usd(status.aiMonthlyUsd)} ${plan && plan.allowanceUsd > plan.baseUsd ? "allowance and top-ups" : "allowance"} this month` : status.aiMonthlyUsd > 0 ? `spent of ${usd(status.aiMonthlyUsd)} this month` : "spent this month"}
+          side={status.aiHeldUsd > 0 ? `${usd(status.aiHeldUsd)} held · ${usd(status.aiAvailableUsd)} available · Resets ${resetDay()}` : `Resets ${resetDay()}`}
           value={status.aiSpentUsd}
           max={status.aiMonthlyUsd}
         />
@@ -69,8 +69,19 @@ export function Budgets({ size }: { size: ScreenSize }) {
           {plan && (
             <SettingRow
               title="AI allowance"
-              line="CareerBot’s AI, included in the beta. With your own OpenRouter key, your own budget applies instead."
-              control={<Text className="tabular-nums">{usd(plan.allowanceUsd)} a month</Text>}
+              line={`CareerBot’s AI, included in your plan, ${plan.planName}. With your own OpenRouter key, your own budget applies instead.`}
+              control={<Text className="tabular-nums">{usd(plan.baseUsd)} a month</Text>}
+            />
+          )}
+          {plan && (plan.topUps.length > 0 || plan.creditUsd > 0) && (
+            <SettingRow
+              title="Top-ups"
+              line={
+                plan.creditUsd > 0
+                  ? `${usd(plan.creditUsd)} left, used once your allowance is. What you don’t use carries over to next month.`
+                  : "More AI when your allowance isn’t enough, paid once. What you don’t use carries over to next month."
+              }
+              control={plan.topUps.length > 0 ? <TopUp amounts={plan.topUps} marginPct={plan.topUpMarginPct} size={size === "small" ? "lg" : "md"} /> : undefined}
             />
           )}
           <SettingRow
@@ -98,7 +109,7 @@ export function Budgets({ size }: { size: ScreenSize }) {
           label="Apollo credits"
           amount={status.apolloSpentCredits.toLocaleString("en-US")}
           of={credits > 0 ? `of ${credits.toLocaleString("en-US")} credits used this cycle` : "credits used this cycle"}
-          side={balance ? `${balance.left.toLocaleString("en-US")} left in your plan${renews}` : undefined}
+          side={[status.apolloHeldCredits ? `${status.apolloHeldCredits.toLocaleString("en-US")} held` : null, balance ? `${balance.left.toLocaleString("en-US")} left in your plan${renews}` : null].filter(Boolean).join(" · ")}
           value={status.apolloSpentCredits}
           max={credits > 0 ? credits : (balance?.limit ?? 0)}
         />

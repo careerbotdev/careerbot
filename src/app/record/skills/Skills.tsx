@@ -24,7 +24,7 @@ import { useSkillActions } from "./actions";
 import { Item, ResumePreview, ResumeTag } from "./Item";
 import { Selection } from "./Selection";
 import { GatherLine, OnlyOne, type RowGroup, SkillRows, SkillsList } from "./SkillsList";
-import { APPROVES, EDITS, FREE_UNDO, GATHERS_AGAIN, groupOf, KEEPS_BOTH, KIND_OPTIONS, KINDS, type Kind, LEAVES_OUT, NO_GROUP, NOTED, plural, REJECTS, REOPENS, SHOWS, type Skill, type Tab, TAB_LABELS, UNAPPROVES } from "./words";
+import { APPROVES, EDITS, FREE_UNDO, GATHER_FROM, GATHERS_AGAIN, groupOf, KEEPS_BOTH, KIND_OPTIONS, KINDS, type Kind, LEAVES_OUT, NO_GROUP, NOTED, plural, REJECTS, REOPENS, SHOWS, type Skill, type Tab, TAB_LABELS, UNAPPROVES } from "./words";
 
 // Skills, Tools and Certifications: one screen per kind (the route says which), each a list of what's proposed,
 // approved or rejected, by group, and the one open beside it (?item=; one of another kind opens on its own route).
@@ -120,16 +120,19 @@ export function Skills({ kind }: { kind: Kind }) {
 
   const busy = data?.last?.status === "queued" || data?.last?.status === "running";
   const cost = aboutUsd(costs?.skills) ?? "Uses your AI budget";
-  const gather = () =>
+  const gather = () => {
+    if (data?.last?.status === "paused") return toast({ message: "Gathering is paused. See Activity.", icon: "activity" });
     void start({}).then(() => {
       asked.current = true;
       toast({ message: "Gathering skills, tools and certifications", icon: "running" });
     }, failed);
+  };
   // What gathering found, once it's done.
   const last = data?.last;
   useEffect(() => {
-    if (!asked.current || !last || last.status === "queued" || last.status === "running") return;
+    if (!asked.current || !last || last.status === "queued" || last.status === "running" || last.status === "paused") return;
     asked.current = false;
+    if (last.status === "cancelled") return;
     if (last.status === "failed") toast({ message: "Gathering didn’t finish. Try again from the list.", icon: "failed" });
     else toast({ message: last.added ? `Gathered again · ${plural(last.added, "new one")} to review` : "Gathered again · nothing new this time", icon: "done" });
   }, [last]);
@@ -290,7 +293,7 @@ export function Skills({ kind }: { kind: Kind }) {
         : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [kind, openItem, counts.rejected, cost, leftOut],
+    [kind, openItem, counts.rejected, cost, leftOut, data?.last?.status],
   );
   useCommands(commands);
 
@@ -357,7 +360,7 @@ export function Skills({ kind }: { kind: Kind }) {
 
   // The empty page's one action, with its estimate beside it.
   const gatherButton = (
-    <CostAction variant="primary" amount={cost} loading={busy} loadingLabel="Gathering" detail="Reads your approved roles, projects and facts for skills, tools and certifications, and proposes each one once." onClick={gather}>
+    <CostAction variant="primary" amount={cost} loading={busy} loadingLabel="Gathering" detail={`Reads your ${GATHER_FROM} for skills, tools and certifications, and proposes each one once.`} onClick={gather}>
       Gather
     </CostAction>
   );
@@ -365,7 +368,7 @@ export function Skills({ kind }: { kind: Kind }) {
   if (!all.length && !certs)
     body = (
       <EmptyState icon={words.icon} title={`No ${words.lowerMany} yet`} action={gatherButton}>
-        Gather to list the {words.lowerMany} your approved roles, projects and facts show.
+        Gather to list the {words.lowerMany} your {GATHER_FROM} show.
       </EmptyState>
     );
   else if (!shown.length && tab === "approved" && counts.proposed)

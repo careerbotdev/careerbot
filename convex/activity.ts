@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
+import { isRateWait } from "./rateLimits";
 import { clockOf, getInWorkspace, requireWorkspace } from "./workspaces";
 
 // The activity indicator's list: the workspace's background work, as the person would name it.
@@ -18,6 +19,7 @@ type Job = Doc<"jobs">;
 const LABELS: Record<Job["kind"], (what: string | null) => [string, string, string]> = {
   firstCall: () => ["Trying your OpenRouter key", "Tried your OpenRouter key", "Couldn’t reach OpenRouter"],
   extract: (w) => [`Reading ${w ?? "your story"}`, `Read ${w ?? "your story"}`, `Couldn’t read ${w ?? "your story"}`],
+  storyUpdate: (w) => [`Bringing ${w ?? "your story"} up to date`, `Brought ${w ?? "your story"} up to date`, `Couldn’t bring ${w ?? "your story"} up to date`],
   rework: () => ["Rewriting a fact", "Rewrote a fact", "Couldn’t rewrite a fact"],
   compare: () => ["Comparing models", "Compared models", "Couldn’t compare models"],
   goals: () => ["Reading your goals", "Read your goals", "Couldn’t read your goals"],
@@ -27,7 +29,7 @@ const LABELS: Record<Job["kind"], (what: string | null) => [string, string, stri
   followups: () => ["Writing follow-up questions", "Wrote follow-up questions", "Couldn’t write follow-up questions"],
   resume: (w) => [`Writing ${w ?? "your resume"}`, `Wrote ${w ?? "your resume"}`, `Couldn’t write ${w ?? "your resume"}`],
   directions: (w) => (w ? [`Filling in ${w}`, `Filled in ${w}`, `Couldn’t fill in ${w}`] : ["Suggesting directions", "Suggested directions", "Couldn’t suggest directions"]),
-  duplicates: () => ["Looking for duplicates", "Looked for duplicates", "Couldn’t look for duplicates"],
+  duplicates: (w) => (w ? ["Combining facts", "Combined facts", "Couldn’t combine facts"] : ["Looking for duplicates", "Looked for duplicates", "Couldn’t look for duplicates"]),
   discover: () => ["Finding companies", "Found companies", "Couldn’t find companies"],
   // A pass updating fit as roles changed (enrich.refreshFit) names how many companies: "Updating company fit for 3 companies".
   enrich: (w) => (w ? [`Updating company fit for ${w}`, `Updated company fit for ${w}`, `Couldn’t update company fit for ${w}`] : ["Looking up companies", "Looked up companies", "Couldn’t look up companies"]),
@@ -37,7 +39,7 @@ const LABELS: Record<Job["kind"], (what: string | null) => [string, string, stri
   skills: () => ["Gathering your skills", "Gathered your skills", "Couldn’t gather your skills"],
   sameWork: () => ["Looking for the same work", "Looked for the same work", "Couldn’t look for the same work"],
   letter: (w) => [`Writing a cover letter${w ? ` for ${w}` : ""}`, `Wrote a cover letter${w ? ` for ${w}` : ""}`, `Couldn’t write a cover letter${w ? ` for ${w}` : ""}`],
-  ask: () => ["Answering your question", "Answered your question", "Couldn’t answer your question"],
+  ask: (w) => (w ? ["Sorting what you know", "Sorted what you know", "Couldn’t sort what you know"] : ["Answering your question", "Answered your question", "Couldn’t answer your question"]),
   outreach: (w) => [`Writing a message${w ? ` to ${w}` : ""}`, `Wrote a message${w ? ` to ${w}` : ""}`, `Couldn’t write a message${w ? ` to ${w}` : ""}`],
   followUp: (w) => [`Writing a follow-up${w ? ` to ${w}` : ""}`, `Wrote a follow-up${w ? ` to ${w}` : ""}`, `Couldn’t write a follow-up${w ? ` to ${w}` : ""}`],
   driveSync: () => ["Syncing Google Drive", "Synced Google Drive", "Couldn’t sync Google Drive"],
@@ -47,6 +49,9 @@ const LABELS: Record<Job["kind"], (what: string | null) => [string, string, stri
   unmerge: (w) => [`Undoing the merge of ${w ?? "a direction"}`, `Undid the merge of ${w ?? "a direction"}`, `Couldn’t undo the merge of ${w ?? "a direction"}`],
 };
 
+// What a kind of work is called when it failed, without naming what it was about: for the operators' Spending.
+export const failedLabel = (kind: Job["kind"]) => LABELS[kind](null)[2];
+
 // The thing a job is about, by name, where it names one. Every lookup is scoped to the job's workspace, so an id from
 // another workspace names nothing.
 async function subjectOf(ctx: QueryCtx, j: Job): Promise<string | null> {
@@ -54,11 +59,13 @@ async function subjectOf(ctx: QueryCtx, j: Job): Promise<string | null> {
   const get = <T extends "narratives" | "items" | "pursuits" | "contacts" | "postings">(id: unknown) =>
     id ? getInWorkspace(ctx, j.workspaceId, id as Doc<T>["_id"]) : Promise.resolve(null);
   switch (j.kind) {
-    case "extract": {
+    case "extract":
+    case "storyUpdate": {
       const n = await get<"narratives">(a.narrativeId);
       return n ? `your ${n.title} story` : null;
     }
     case "resume": {
+      if (a.rewritePart) return a.rewritePart.text === undefined ? "a new summary for your resume" : "a new bullet for your resume";
       if (a.posting !== undefined) return "a tailored resume";
       if (a.voiceExample) return "an example of each voice";
       const d = await get<"items">(a.directionId);
@@ -66,6 +73,7 @@ async function subjectOf(ctx: QueryCtx, j: Job): Promise<string | null> {
       // Add what's new writes new lines for the resume, not the resume: "Writing new lines for your base resume"; Add a
       // line writes one ("Writing a line for your base resume").
       if (a.line) return a.line.tailored ? "a line for a tailored resume" : `a line for ${resume}`;
+      if (a.revise) return `a revision of ${resume}`;
       return a.lines ? `new lines for ${resume}` : resume;
     }
     case "directions": {
@@ -81,6 +89,12 @@ async function subjectOf(ctx: QueryCtx, j: Job): Promise<string | null> {
       const p = await get<"pursuits">(a.pursuitId);
       return p?.company ?? null;
     }
+    // What you know, sorted (known.ts), not a question answered.
+    case "ask":
+      return a.known !== undefined ? "what you know" : null;
+    // Facts combined on request (combine.ts), not a look for duplicates.
+    case "duplicates":
+      return a.combine ? "facts" : null;
     case "outreach": {
       const c = await get<"contacts">(a.contactId);
       return c?.name ?? null;
@@ -123,12 +137,14 @@ type Retry =
   | { fn: "resume.start"; args: { directionId?: string; note?: string } }
   | { fn: "resume.whatsNew"; args: { directionId?: string } }
   | { fn: "resume.voiceExample"; args: Record<string, never> }
+  | { fn: "resume.writeLine"; args: { id: string; factId: string } }
+  | { fn: "resume.rewritePart"; args: { id: string; text?: string; roleKey?: string; projectKey?: string; note?: string } }
   | { fn: "directions.suggest"; args: Record<string, never> }
   | { fn: "directions.detail"; args: { id?: string } }
   | { fn: "letters.write"; args: { pursuitId: string; note?: string } }
   | { fn: "people.draft"; args: { contactId: string } }
   | { fn: "followUpEmails.write"; args: { pursuitId: string; contactId?: string } }
-  | { fn: "lineCheck.check"; args: { id: string; line?: string } }
+  | { fn: "lineCheck.check"; args: { id: string; line?: string; roleKey?: string; projectKey?: string } }
   | { fn: "factChanges.update"; args: { target: { kind: "resume" | "letter" | "answers"; id: string } } }
   | { fn: "roles.score"; args: { postingId: string; directionId: string } }
   | { fn: "discovery.start" | "enrich.start" | "roles.start" | "insights.start" | "skills.start" | "duplicates.start" | "followups.start" | "conflicts.start"; args: Record<string, never> };
@@ -141,8 +157,17 @@ function retryOf(j: Job): Retry | null {
     case "goals":
       return { fn: "goals.start", args: { narrativeId: a.narrativeId } };
     case "resume":
+      if (a.rewritePart) return { fn: "resume.rewritePart", args: {
+        id: a.rewritePart.resumeId,
+        ...(typeof a.rewritePart.text === "string" ? { text: a.rewritePart.text } : {}),
+        ...(typeof a.rewritePart.roleKey === "string" ? { roleKey: a.rewritePart.roleKey } : {}),
+        ...(typeof a.rewritePart.projectKey === "string" ? { projectKey: a.rewritePart.projectKey } : {}),
+        ...(typeof a.note === "string" ? { note: a.note } : {}),
+      } };
+      if (a.revise) return null;
       if (a.posting !== undefined) return null;
       if (a.voiceExample) return { fn: "resume.voiceExample", args: {} };
+      if (a.line) return { fn: "resume.writeLine", args: { id: a.line.resumeId, factId: a.line.factId } };
       if (a.lines) return { fn: "resume.whatsNew", args: a.directionId ? { directionId: a.directionId } : {} };
       return { fn: a.review ? "resume.rewrite" : "resume.start", args: { ...(a.directionId ? { directionId: a.directionId } : {}), ...(typeof a.note === "string" ? { note: a.note } : {}) } };
     case "directions":
@@ -154,7 +179,7 @@ function retryOf(j: Job): Retry | null {
     case "followUp":
       return { fn: "followUpEmails.write", args: { pursuitId: a.pursuitId, ...(a.contactId ? { contactId: a.contactId } : {}) } };
     case "lineCheck":
-      return { fn: "lineCheck.check", args: { id: a.resumeId, ...(typeof a.line === "string" ? { line: a.line } : {}) } };
+      return { fn: "lineCheck.check", args: { id: a.resumeId, ...(typeof a.line === "string" ? { line: a.line } : {}), ...(typeof a.roleKey === "string" ? { roleKey: a.roleKey } : {}), ...(typeof a.projectKey === "string" ? { projectKey: a.projectKey } : {}) } };
     case "lineUpdate":
       return { fn: "factChanges.update", args: { target: a.target } };
     case "discover":
@@ -170,7 +195,7 @@ function retryOf(j: Job): Retry | null {
     case "skills":
       return { fn: "skills.start", args: {} };
     case "duplicates":
-      return { fn: "duplicates.start", args: {} };
+      return a.combine ? null : { fn: "duplicates.start", args: {} };
     case "followups":
       return { fn: "followups.start", args: {} };
     case "check":
@@ -209,7 +234,9 @@ export const list = query({
           j.status === "queued"
             ? "Waiting to start"
             : j.status === "paused"
-              ? `${j.pausedFor === "apollo" ? "Paused until your Apollo budget allows" : "Paused until your AI budget allows"}${j.error ? `. ${j.error}` : ""}`
+              ? isRateWait(j.error)
+                ? j.error!
+                : `${j.pausedFor === "apollo" ? "Paused until your Apollo budget allows" : "Paused until your AI budget allows"}${j.error ? `. ${j.error}` : ""}`
               : j.status === "failed"
                 ? (j.error ?? null)
                 : j.status === "cancelled"
@@ -228,12 +255,14 @@ export const list = query({
                         (j.kind === "merge" || j.kind === "unmerge") && j.result?.total
                         ? `${j.result.checked} of ${j.result.total}`
                         : null;
+        const issue = (j.kind === "roles" || j.kind === "enrich") && j.status !== "cancelled" && j.args?.apolloIssue;
+        const warning = issue ? `${issue.stopped ? "Stopped checking Apollo postings." : "Couldn’t check some Apollo postings."} ${issue.message}` : null;
         return {
           id: j._id,
           kind: j.kind,
           label: state === "done" ? done : state === "failed" ? failed : running,
           state,
-          detail,
+          detail: warning && detail ? `${detail} · ${warning}` : warning ?? detail,
           // Waiting to start or paused for a budget: Cancel takes it off before it runs again.
           waiting: j.status === "queued" || j.status === "paused",
           steps: j.status === "running" && steps ? steps : null,

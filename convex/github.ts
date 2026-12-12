@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { httpAction, internalMutation, internalQuery, type MutationCtx, query } from "./_generated/server";
 import { action, mutation } from "./functions";
 import { appFor, appJwt, githubFetch, installationToken, newLink, siteOf } from "./githubApp";
+import { sameSignature } from "./secretBox";
 import { requireWorkspace } from "./workspaces";
 
 // A workspace's GitHub connection: CareerBot's GitHub App installed on their account, on all their repositories or the
@@ -57,7 +58,9 @@ export const claim = internalMutation({
   args: { token: v.string(), installationId: v.number() },
   handler: async (ctx, { token, installationId }) => {
     const row = await ctx.db.query("githubLinks").withIndex("by_token", (q) => q.eq("token", token)).unique();
-    if (row) await ctx.db.patch(row._id, { installationId });
+    if (row?.purpose !== "connect" || row.expiresAt <= Date.now() || row.installationId !== undefined) return false;
+    await ctx.db.patch(row._id, { installationId });
+    return true;
   },
 });
 
@@ -116,8 +119,7 @@ export const disconnect = mutation({
 
 // ---- GitHub's redirects ----
 
-const tokenOf = (req: Request, url: URL) =>
-  url.searchParams.get("state") || (req.headers.get("cookie") ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) || "";
+const cookieOf = (req: Request) => (req.headers.get("cookie") ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
 const redirect = (to: string, cookie?: string) => new Response(null, { status: 302, headers: { Location: to, "Cache-Control": "no-store", ...(cookie ? { "Set-Cookie": cookie } : {}) } });
 const clearCookie = `${COOKIE}=; Path=/github; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 const back = (outcome: "connected" | "failed" | "requested") => `${siteOf().web}/record/projects?github=${outcome}`;
@@ -135,15 +137,17 @@ export const connectRedirect = httpAction(async (ctx, req) => {
 // repositories it has). The installation is held on the link until GitHub confirms who they are.
 export const setup = httpAction(async (ctx, req) => {
   const url = new URL(req.url);
-  const token = tokenOf(req, url);
-  const row = token ? await ctx.runQuery(internal.githubApp.link, { token }) : null;
+  const token = cookieOf(req);
+  const state = url.searchParams.get("state");
+  if (state !== null && state !== token) return redirect(back("failed"), clearCookie);
   if (url.searchParams.get("setup_action") === "request") return redirect(back("requested"), clearCookie);
-  const installationId = Number(url.searchParams.get("installation_id"));
   // Changed on GitHub without starting here: repositories are read live, so there's nothing to keep; back to the GitHub pane.
-  if (row?.purpose !== "connect" || !Number.isSafeInteger(installationId) || installationId <= 0) return redirect(`${siteOf().web}/record/projects?github=1`, clearCookie);
-  const app = await appFor(ctx);
+  if (!token) return redirect(`${siteOf().web}/record/projects?github=1`, clearCookie);
+  const id = url.searchParams.get("installation_id") ?? "";
+  const installationId = Number(id);
+  if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(installationId) || !(await ctx.runMutation(internal.github.claim, { token, installationId }))) return redirect(back("failed"), clearCookie);
+  const app = await ctx.runQuery(internal.githubApp.stored, {});
   if (!app) return redirect(back("failed"), clearCookie);
-  await ctx.runMutation(internal.github.claim, { token, installationId });
   const authorize = new URL("https://github.com/login/oauth/authorize");
   authorize.searchParams.set("client_id", app.clientId);
   authorize.searchParams.set("state", token);
@@ -157,11 +161,13 @@ export const authorized = httpAction(async (ctx, req) => {
   const url = new URL(req.url);
   const token = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
-  const row = await ctx.runQuery(internal.githubApp.link, { token });
+  if (!token || token !== cookieOf(req) || !code) return redirect(back("failed"), clearCookie);
+  const row = await ctx.runMutation(internal.githubApp.takeLink, { token, purpose: "connect" });
+  if (!row?.workspaceId || !row.userId || !row.installationId) return redirect(back("failed"), clearCookie);
   const app = await appFor(ctx);
-  if (row?.purpose !== "connect" || !row.workspaceId || !row.userId || !row.installationId || !code || !app) return redirect(back("failed"), clearCookie);
-  await ctx.runMutation(internal.githubApp.dropLink, { token });
+  if (!app) return redirect(back("failed"), clearCookie);
   const exchange = await fetch("https://github.com/login/oauth/access_token", {
+    redirect: "error",
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": "CareerBot" },
     body: JSON.stringify({ client_id: app.clientId, client_secret: app.clientSecret, code, redirect_uri: `${siteOf().convex}/github/authorized` }),
@@ -169,19 +175,22 @@ export const authorized = httpAction(async (ctx, req) => {
   const userToken = exchange.ok ? ((await exchange.json()) as { access_token?: string }).access_token : undefined;
   if (!userToken) return redirect(back("failed"), clearCookie);
   let theirs = false;
-  for (let pageNo = 1; pageNo <= 10 && !theirs; pageNo++) {
-    const res = await githubFetch(`/user/installations?per_page=100&page=${pageNo}`, { token: userToken });
-    if (!res.ok) break;
-    const body = (await res.json()) as { installations: { id: number }[] };
-    theirs = body.installations.some((i) => i.id === row.installationId);
-    if (body.installations.length < 100) break;
+  try {
+    for (let pageNo = 1; pageNo <= 10 && !theirs; pageNo++) {
+      const res = await githubFetch(`/user/installations?per_page=100&page=${pageNo}`, { token: userToken });
+      if (!res.ok) break;
+      const body = (await res.json()) as { installations: { id: number }[] };
+      theirs = body.installations.some((i) => i.id === row.installationId);
+      if (body.installations.length < 100) break;
+    }
+  } finally {
+    // Their token was only for this check, even if the check failed.
+    await githubFetch(`/applications/${app.clientId}/token`, {
+      method: "DELETE",
+      headers: { Authorization: `Basic ${btoa(`${app.clientId}:${app.clientSecret}`)}` },
+      body: { access_token: userToken },
+    }).catch(() => null);
   }
-  // Their token was only for this check.
-  await fetch(`https://api.github.com/applications/${app.clientId}/token`, {
-    method: "DELETE",
-    headers: { Accept: "application/vnd.github+json", Authorization: `Basic ${btoa(`${app.clientId}:${app.clientSecret}`)}`, "Content-Type": "application/json", "User-Agent": "CareerBot" },
-    body: JSON.stringify({ access_token: userToken }),
-  }).catch(() => null);
   if (!theirs) return redirect(back("failed"), clearCookie);
   const res = await githubFetch(`/app/installations/${row.installationId}`, { token: await appJwt(app) });
   if (!res.ok) return redirect(back("failed"), clearCookie);
@@ -220,8 +229,5 @@ export async function signedBy(secret: string, body: string, header: string) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
   const want = `sha256=${Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-  if (header.length !== want.length) return false;
-  let diff = 0;
-  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ header.charCodeAt(i);
-  return diff === 0;
+  return sameSignature(want, header);
 }

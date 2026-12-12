@@ -34,7 +34,7 @@ export function useTailor(postingId: Id<"postings">) {
   const amount = aboutUsd(costs?.tailor) ?? "Uses your AI budget";
   const tailor = (directionId: Id<"items">) =>
     void start({ directionId, postingId })
-      .then((jobId) => toast(jobId ? { message: "Tailoring your resume", icon: "running" } : { message: "A resume is being written. Try again when it’s done.", icon: "failed" }))
+      .then((jobId) => toast(jobId ? { message: "Tailoring your resume", icon: "running" } : { message: "That resume is already being written. Try again when it’s done.", icon: "failed" }))
       .catch((e: unknown) => failed(e, "Couldn’t start."));
   return { amount, tailor };
 }
@@ -62,7 +62,7 @@ export function ResumePane({ postingId, company, title, p }: { postingId: Id<"po
   const name = resumeFile(company, title);
   if (!data) return null;
   const t = data.tailored.find((x) => x.id === (p?.sent ? p.sent.resumeId : p?.resumeId)) ?? (p?.sent ? undefined : data.tailored[0]);
-  const busy = data.last?.status === "queued" || data.last?.status === "running";
+  const busy = data.tailoringFrom.length > 0;
   if (!t && !p?.sent) return <Text size="sm" muted>{busy ? "Tailoring…" : "No resume tailored to this role yet."}</Text>;
   return (
     <div className="flex flex-col gap-4">
@@ -71,7 +71,7 @@ export function ResumePane({ postingId, company, title, p }: { postingId: Id<"po
           <Text size="label">
             Requirements <span className="font-normal text-muted">{strongOf(t.requirements)}</span>
           </Text>
-          <Requirements requirements={t.requirements} facts={data.facts} />
+          <Requirements requirements={t.requirements} facts={data.facts} stories={data.stories} />
         </section>
       )}
       {p?.sent ? (
@@ -99,9 +99,10 @@ export function ResumePane({ postingId, company, title, p }: { postingId: Id<"po
               version={{ doc: t.doc, layout: t.layout ?? { roles: [] }, additions: null }}
               settings={data.settings}
               facts={data.facts}
+              stories={data.stories}
               places={data.places}
               length={t.length}
-              writing={data.writingLines.filter((l) => l.resumeId === t.id).map((l) => l.factId)}
+              writing={data.writingLines.filter((l) => l.resumeId === t.id)}
               contact={contact ?? null}
               small
               canAdd={false}
@@ -139,9 +140,10 @@ export function ResumeTab({ p, role }: { p: Pursuit; role: Role }) {
       </div>
     );
   if (!data) return null;
-  const busy = data.last?.status === "queued" || data.last?.status === "running";
   const t = data.tailored.find((x) => x.id === p.resumeId) ?? data.tailored[0];
   const directionId = p.direction?.id ?? role.fit[0]?.directionId;
+  // Tailoring from this direction; a run from another direction for the same role doesn't hold this one up.
+  const busy = !!directionId && data.tailoringFrom.includes(directionId);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -169,7 +171,7 @@ export function ResumeTab({ p, role }: { p: Pursuit; role: Role }) {
         )}
         {t && showBeside}
       </div>
-      {!busy && data.last?.status === "failed" && <Text size="sm">The last try failed: {data.last.error}</Text>}
+      {!busy && data.last?.status === "failed" && data.last.directionId === directionId && <Text size="sm">The last try failed: {data.last.error}</Text>}
       {t && !beside && <ResumePane postingId={role.id} company={p.company} title={p.title} p={p} />}
     </div>
   );

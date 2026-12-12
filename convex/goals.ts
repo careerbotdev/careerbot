@@ -6,15 +6,19 @@ import { type ActionCtx, internalMutation, internalQuery, type MutationCtx, quer
 import { mutation } from "./functions";
 import { modelFor } from "./aiSettings";
 import { chatJson } from "./metering";
-import { checkLimit, clashKey, clashOf, CONDITIONS, cleanRule, cleanWhen, invalidFields, type JobFacts, judgeJob, LIMIT_BUCKETS, type LimitBucket, limitLabel, type LimitLike, ROLE_CHECKED, RULE_FIELDS, RULE_SPEC, type RuleField, ruleRows, sameRule } from "./limitBuckets";
+import { clashKey, clashOf, CONDITIONS, cleanRule, cleanWhen, invalidFields, LIMIT_BUCKETS, type LimitBucket, limitLabel, type LimitLike, RULE_FIELDS, RULE_SPEC, type RuleField, ruleRows, sameRule } from "./limitBuckets";
 import { boolean, listOf, orNull, type ReplySchema, strictObject, string, strings } from "./replyJson";
 import { type ItemOf, type ItemStatus, itemsOf, pickDirection, pickLimit, STATUSES } from "./itemShapes";
-import { yearlyUsd } from "./roleDetails";
-import { counted, sourceCheck } from "./recordContext";
+import { roleChoices } from "./roles";
+import type { LimitResult } from "./jobLimits";
+import { backgroundNarratives, counted, sourceCheck } from "./recordContext";
+import { factsOn } from "./factsSwitch";
 import { fillWhenApproved, refuseWhileMerging } from "./directionFill";
 import { PLAIN_LANGUAGE } from "./writingGuides";
 import { refuseCancelled } from "./cancel";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
+import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
+import { syncSoon } from "./driveSoon";
 
 // Reads the one goals narrative into directions they're drawn to and hard limits,
 // read against their whole record. Everything comes back as proposals they can approve or correct.
@@ -94,6 +98,13 @@ export const start = mutation({
     const n = await getInWorkspace(ctx, workspaceId, narrativeId);
     if (!n || n.kind !== "goals") throw new Error("That isn't your goals narrative.");
     if (!n.body.trim()) throw new Error("Write your goals first.");
+    const paused = await pendingJobsOfKind(ctx, workspaceId, "goals")
+      .filter((q) => q.and(q.eq(q.field("status"), "paused"), q.eq(q.field("args.narrativeId"), narrativeId)))
+      .first();
+    if (paused) {
+      if (paused.args.version !== n.version) await ctx.db.patch(paused._id, { args: { ...paused.args, version: n.version } });
+      return paused._id;
+    }
     const jobId = await ctx.db.insert("jobs", { workspaceId, kind: "goals", args: { narrativeId, version: n.version }, status: "queued", origin: "you" });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
     return jobId;
@@ -106,13 +117,16 @@ export const inputs = internalQuery({
     const narrative = await getInWorkspace(ctx, workspaceId, narrativeId);
     const stands = await sourceCheck(ctx, workspaceId);
     const roles = (await counted(ctx, workspaceId, "role", stands)).map((r) => ({ key: r.roleKey, employer: r.data.employer, title: r.data.title, start: r.data.start, end: r.data.end }));
-    const facts = (await counted(ctx, workspaceId, "fact", stands)).map((f) => ({ role: f.roleKey, text: f.data.text }));
+    // The rest of their record: approved facts, or with facts off (factsSwitch) their stories, whole.
+    const rest = factsOn()
+      ? { facts: (await counted(ctx, workspaceId, "fact", stands)).map((f) => ({ role: f.roleKey, text: f.data.text })) }
+      : { stories: (await backgroundNarratives(ctx, workspaceId)).map((s) => ({ title: s.title, kind: s.kind, body: s.body })) };
     const settled = [...(await itemsOf(ctx, workspaceId, "direction", "approved")), ...(await itemsOf(ctx, workspaceId, "limit", "approved"))].map((i) => ({ kind: i.kind, ...i.data }));
     const rejected = [
       ...(await itemsOf(ctx, workspaceId, "direction", "rejected")).map((i) => ({ kind: i.kind, name: i.data.name, value: i.data.summary, quotes: i.sources.flatMap((x) => x.quotes) })),
       ...(await itemsOf(ctx, workspaceId, "limit", "rejected")).map((i) => ({ kind: i.kind, name: i.data.label, value: i.data.value, quotes: i.sources.flatMap((x) => x.quotes) })),
     ];
-    return { narrative, record: { roles, facts }, settled, rejected };
+    return { narrative, record: { roles, ...rest }, settled, rejected };
   },
 });
 
@@ -129,9 +143,9 @@ export const save = internalMutation({
     const narrative = await getInWorkspace(ctx, workspaceId, narrativeId);
     if (!narrative || narrative.version !== version) return none;
     const run = await ctx.db.get(runId);
-    for await (const j of ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc")) {
+    for await (const j of jobsOfKind(ctx, workspaceId, "goals")) {
       if (j._creationTime <= (run?._creationTime ?? 0)) break;
-      if (j.kind === "goals" && j.status !== "failed" && j.status !== "cancelled") return none;
+      if (j.status !== "failed" && j.status !== "cancelled") return none;
     }
     const o = out as Out;
     // A new read replaces earlier unreviewed proposals; what they approved or edited stays.
@@ -253,7 +267,21 @@ export const edit = mutation({
     // Ranking roles reads the name and summary.
     const changed = (fields.name !== undefined && fields.name !== item.data.name) || (fields.summary !== undefined && fields.summary !== item.data.summary);
     await ctx.db.patch(id, { data: { ...item.data, ...fields, path: path ?? item.data.path, edited: true, ...(changed ? { changedAt: Date.now() } : {}) }, status: "approved" });
+    if (fields.name !== undefined && fields.name !== item.data.name) {
+      // Scope is stored by name. Renaming the direction must not silently erase its overrides.
+      const name = fields.name;
+      for (const status of STATUSES) {
+        for (const l of await itemsOf(ctx, workspaceId, "limit", status)) {
+          if (!l.data.appliesTo?.includes(item.data.name)) continue;
+          const appliesTo = [...new Set(l.data.appliesTo.map((d) => d === item.data.name ? name : d))];
+          await ctx.db.patch(l._id, { data: { ...l.data, appliesTo, label: limitLabel(l.data.kind, appliesTo, l.data.when) } });
+        }
+      }
+      await syncClashes(ctx, workspaceId);
+    }
     if (item.status !== "approved") await fillWhenApproved(ctx, item);
+    if (changed || item.status !== "approved") await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -328,7 +356,7 @@ export const setRule = internalMutation({
     if (!item || item.kind !== "limit" || (item.data.rev ?? 0) !== rev) return;
     await ctx.db.patch(itemId, { data: { ...item.data, rule: cleanRule(item.data.kind, rule), ruleStale: false } });
     await syncClashes(ctx, item.workspaceId);
-    if (ROLE_CHECKED.includes(item.data.kind)) await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId: item.workspaceId });
+    await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId: item.workspaceId });
   },
 });
 
@@ -385,7 +413,7 @@ export const addLimit = mutation({
     const id = await ctx.db.insert("items", { workspaceId, kind: "limit", status: "approved", data: given ? { ...data, rule: given, ruleStale: false } : { ...data, ruleStale: true }, sources: [], at: Date.now() });
     await syncClashes(ctx, workspaceId);
     if (!given) await queueLimitRule(ctx, workspaceId, id, 1);
-    else if (ROLE_CHECKED.includes(kind)) await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
+    else await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
     return id;
   },
 });
@@ -420,8 +448,52 @@ type CompanyBefore = { was: CompanyLists; now: CompanyLists };
 type PostingBefore = { was: PostingLists; now: PostingLists };
 type PursuitBefore = { directionId: Id<"items">; direction?: string };
 type LimitBefore = { appliesTo?: string[]; label: string };
-type LengthBefore = NonNullable<Doc<"resumeSettings">["lengths"]>[number];
-type Move = { table: Doc<"mergeMoves">["table"]; docId: string; before: CompanyBefore | PostingBefore | PursuitBefore | LimitBefore | LengthBefore | null };
+type SettingsBefore = Pick<Doc<"resumeSettings">, "length" | "voice"> & { lengthAt?: number; voiceAt?: number };
+type Move = { table: Doc<"mergeMoves">["table"]; docId: string; before: CompanyBefore | PostingBefore | PursuitBefore | LimitBefore | SettingsBefore | null };
+
+// The kept resume keeps its own choices, including following the record. Park only the other resume's overrides
+// for Undo. Removing by direction also clears duplicate lengths left by older Undos; keep the first (visible) one.
+async function takeResumeChoices(ctx: MutationCtx, workspaceId: Id<"workspaces">, id: Id<"items">): Promise<Move | undefined> {
+  const settings = await ctx.db.query("resumeSettings").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
+  if (!settings) return;
+  const { lengths, voices } = settings;
+  const lengthAt = lengths?.findIndex((l) => l.directionId === id) ?? -1;
+  const voiceAt = voices?.findIndex((v) => v.directionId === id) ?? -1;
+  if (lengthAt < 0 && voiceAt < 0) return;
+  const before: SettingsBefore = {};
+  const patch: Pick<Doc<"resumeSettings">, "lengths" | "voices"> = {};
+  if (lengths && lengthAt >= 0) {
+    before.length = lengths[lengthAt].length;
+    before.lengthAt = lengthAt;
+    patch.lengths = lengths.filter((l) => l.directionId !== id);
+  }
+  if (voices && voiceAt >= 0) {
+    before.voice = voices[voiceAt].voice;
+    before.voiceAt = voiceAt;
+    patch.voices = voices.filter((v) => v.directionId !== id);
+  }
+  await ctx.db.patch(settings._id, patch);
+  return { table: "resumeSettings", docId: settings._id, before };
+}
+
+async function restoreResumeChoices(ctx: MutationCtx, move: Doc<"mergeMoves">) {
+  const { workspaceId, directionId } = move;
+  const settings = await getInWorkspace(ctx, workspaceId, move.docId as Id<"resumeSettings">);
+  if (!settings) return;
+  const { lengths = [], voices = [] } = settings;
+  // Older moves saved just { directionId, length }, without a position.
+  const { length, lengthAt, voice, voiceAt } = move.before as SettingsBefore;
+  const patch: Pick<Doc<"resumeSettings">, "lengths" | "voices"> = {};
+  if (length && !lengths.some((l) => l.directionId === directionId)) {
+    lengths.splice(lengthAt ?? lengths.length, 0, { directionId, length });
+    patch.lengths = lengths;
+  }
+  if (voice && !voices.some((v) => v.directionId === directionId)) {
+    voices.splice(voiceAt ?? voices.length, 0, { directionId, voice });
+    patch.voices = voices;
+  }
+  if (patch.lengths || patch.voices) await ctx.db.patch(settings._id, patch);
+}
 
 // A list put back as it was before the merge (was), from what the merge made of it (now) and what it is now (current):
 // exactly as it was when nothing has changed since; else what changed since stays, and only what the merge did is
@@ -460,7 +532,7 @@ const COUNT_PAGE = 200;
 // as changed now, so its roles show as ranked before the merge until they rank again; this one is merged away, and Undo
 // is ready. Then a merge job (runMerge) goes through the records a page at a time: each company and role keeps the better
 // of its two verdicts for the kept one, and finds and the sort move to it; pursuits, tailored resumes and notes move to
-// it; limits scoped to this one are scoped to it; its resume length is dropped. This one's own resume stays with it.
+// it; limits scoped to this one are scoped to it. This one's own resume stays with it.
 // Everything moved is kept in mergeMoves for Undo (unmerge). No AI call.
 export const merge = mutation({
   args: { id: v.id("items"), into: v.id("items") },
@@ -469,6 +541,8 @@ export const merge = mutation({
     const from = await getInWorkspace(ctx, workspaceId, id);
     const to = await getInWorkspace(ctx, workspaceId, into);
     if (!from || !to || from.kind !== "direction" || to.kind !== "direction" || id === into) throw new Error("Not found.");
+    if (from.status === "superseded" && from.data.undoMerge?.into === into) return;
+    if (from.status === "superseded" || to.status === "superseded") throw new Error("Not found.");
     await refuseWhileMerging(ctx, workspaceId, [id, into]);
     if (await ctx.db.query("mergeMoves").withIndex("by_direction", (q) => q.eq("workspaceId", workspaceId).eq("directionId", id)).first())
       throw new ConvexError(`Undoing the last merge of ${from.data.name} is still under way. Try again when it’s done.`);
@@ -490,7 +564,10 @@ export const merge = mutation({
       sources: [...to.sources, ...from.sources],
     });
     const args: MergeArgs = { id, into, from: from.data.name, to: to.data.name };
-    const job = await ctx.db.insert("jobs", { workspaceId, kind: "merge", args, status: "queued", origin: "you" });
+    // Settings are one row. Move them with the direction, even if the background job is stopped before its sweep.
+    const choices = await takeResumeChoices(ctx, workspaceId, id);
+    if (choices) await ctx.db.insert("mergeMoves", { workspaceId, directionId: id, ...choices });
+    const job = await ctx.db.insert("jobs", { workspaceId, kind: "merge", args, status: "queued", origin: "you", done: [{ step: "settings", result: { cursor: null, isDone: true } }] });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId: job });
     const undoMerge = {
       into,
@@ -509,6 +586,7 @@ export const merge = mutation({
     };
     await ctx.db.patch(id, { status: "superseded", data: { ...from.data, mergedInto: to.data.name, undoMerge } });
     if (to.status !== "approved") await fillWhenApproved(ctx, to);
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -535,12 +613,20 @@ export const unmerge = mutation({
         data: { ...to.data, includes: u.includes, edited: u.edited, detail, criteria: u.criteria, criteriaStatus: u.criteriaStatus, changedAt: u.changedAt, mergedAt: u.mergedAt },
       });
     }
+    // Restore before the direction becomes editable. Even choosing "follow the record" (no entry) while the
+    // background Undo is running must win. The sweep may have parked a newer choice for the same direction.
+    const choices = await ctx.db.query("mergeMoves").withIndex("by_direction", (q) => q.eq("workspaceId", workspaceId).eq("directionId", id).eq("table", "resumeSettings")).order("desc").collect();
+    for (const move of choices) {
+      await restoreResumeChoices(ctx, move);
+      await ctx.db.delete(move._id);
+    }
     await ctx.db.patch(id, { status: u.status, data: { ...from.data, undoMerge: undefined, mergedInto: undefined } });
     if (await ctx.db.query("mergeMoves").withIndex("by_direction", (q) => q.eq("workspaceId", workspaceId).eq("directionId", id)).first()) {
       const args: MergeArgs = { id, into, from: from.data.name, to: to?.kind === "direction" ? to.data.name : (from.data.mergedInto ?? "") };
       const job = await ctx.db.insert("jobs", { workspaceId, kind: "unmerge", args, status: "queued", origin: "you" });
       await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId: job });
     } else await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -699,15 +785,12 @@ export const mergePage = internalMutation({
       if (moves.length) await syncClashes(ctx, workspaceId);
       next = { cursor: page.continueCursor, isDone: page.isDone };
     } else {
-      const settings = await ctx.db.query("resumeSettings").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).first();
-      const length = settings?.lengths?.find((l) => l.directionId === id);
-      if (settings && length) {
-        await ctx.db.patch(settings._id, { lengths: settings.lengths!.filter((l) => l !== length) });
-        moves.push({ table: "resumeSettings", docId: settings._id, before: length });
-      }
+      const choices = await takeResumeChoices(ctx, workspaceId, id);
+      if (choices) moves.push(choices);
     }
 
     for (const m of moves) await ctx.db.insert("mergeMoves", { workspaceId, directionId: id, ...m });
+    if (moves.length && (phase === "pursuits" || phase === "resumes")) await syncSoon(ctx, workspaceId);
     // The sweep's pages count what they still found (swept), not what they read.
     const was = (job.result ?? {}) as { checked?: number; swept?: number };
     const progress = { checked: (was.checked ?? 0) + (sweep ? 0 : checked), total, swept: (was.swept ?? 0) + (sweep ? moves.length : 0) };
@@ -718,7 +801,7 @@ export const mergePage = internalMutation({
   },
 });
 
-// One page of an Undo: the merge's mergeMoves rows, oldest first, each record put back as it was and the row deleted,
+// One page of an Undo: the merge's mergeMoves rows by table, each record put back as it was and the row deleted,
 // so a run started again goes on with what's left. Nothing for a cancelled job. more: there may be more rows.
 export const unmergePage = internalMutation({
   args: { jobId: v.id("jobs"), total: v.number() },
@@ -728,7 +811,7 @@ export const unmergePage = internalMutation({
     if (!job) throw new Error("Not found.");
     const { workspaceId } = job;
     const { id, into } = job.args as MergeArgs;
-    // Newest first: a record moved again by the final sweep is put back through each of its moves in turn.
+    // Newest first within each table: a record moved again by the final sweep is put back through each move in turn.
     const rows = await ctx.db.query("mergeMoves").withIndex("by_direction", (q) => q.eq("workspaceId", workspaceId).eq("directionId", id)).order("desc").take(MERGE_PAGE);
     let scoped = false;
     for (const m of rows) {
@@ -764,12 +847,10 @@ export const unmergePage = internalMutation({
         const b = m.before as LimitBefore;
         await ctx.db.patch(l._id, { data: { ...l.data, appliesTo: b.appliesTo, label: b.label } });
         scoped = true;
-      } else {
-        const st = await ctx.db.get(m.docId as Id<"resumeSettings">);
-        if (st) await ctx.db.patch(st._id, { lengths: [...(st.lengths ?? []), m.before as LengthBefore] });
-      }
+      } else await restoreResumeChoices(ctx, m); // Undo jobs already in progress before settings moved with the direction.
     }
     if (scoped) await syncClashes(ctx, workspaceId);
+    if (rows.length) await syncSoon(ctx, workspaceId);
     const progress = { checked: ((job.result?.checked as number | undefined) ?? 0) + rows.length, total };
     await ctx.db.patch(jobId, { result: progress });
     return { more: rows.length === MERGE_PAGE, ...progress };
@@ -857,7 +938,7 @@ export const updateLimit = mutation({
       },
     });
     await syncClashes(ctx, workspaceId);
-    if (ROLE_CHECKED.includes(item.data.kind)) await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
+    await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
   },
 });
 
@@ -869,7 +950,7 @@ export const setLimitOn = mutation({
     if (!item.data.off === on) return;
     await ctx.db.patch(id, { data: { ...item.data, off: on ? undefined : true } });
     await syncClashes(ctx, workspaceId);
-    if (ROLE_CHECKED.includes(item.data.kind)) await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
+    await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
   },
 });
 
@@ -904,7 +985,7 @@ export const removeLimit = mutation({
     for (const n of notes) await ctx.db.delete(n._id);
     await ctx.db.delete(id);
     await syncClashes(ctx, workspaceId);
-    if (ROLE_CHECKED.includes(item.data.kind)) await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
+    await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
   },
 });
 
@@ -913,8 +994,7 @@ export const lastRead = query({
   args: {},
   handler: async (ctx) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
-    const job = jobs.find((j) => j.kind === "goals");
+    const job = await jobsOfKind(ctx, workspaceId, "goals").first();
     if (!job) return null;
     return { status: job.status, version: job.args.version as number, at: job._creationTime, error: job.error ?? null, result: (job.result ?? null) as unknown };
   },
@@ -924,50 +1004,62 @@ export const lastRead = query({
 
 // A limit being edited or added, judged in place of the saved one it edits (id) or beside the rest.
 const draftArg = v.object({ id: v.optional(v.id("items")), kind: v.string(), firm: v.boolean(), rule: v.any(), appliesTo: v.array(v.string()), when: v.array(v.string()) });
-type Judged = LimitLike & { id?: Id<"items">; off?: boolean };
+type Judged = LimitLike & { id?: Id<"items"> };
+type Preview = { hidden: boolean; results: Map<Judged, LimitResult<Judged> & { directionId: Id<"items"> }> };
 
-// Listed roles read, newest first; more are counted over the newest this many.
-const EFFECTS_CAP = 2000;
+// Full posting facts and every assessed direction are needed for the preview. Bound both the
+// index scan and the subsequent reads. Use one population for before and after, even when the
+// winning direction changes. Ties on newest are stable as rows switch groups.
+const EFFECTS_CAP = 500;
 
-// Which of the limits a role fails, off ones as if on, and whether a firm limit that's on hides it.
-function judge(limits: Judged[], job: JobFacts) {
-  const on = limits.filter((l) => !l.off);
-  const { results } = judgeJob(on, job);
-  const failed = new Set(results.filter((r) => r.verdict === "fail").map((r) => r.limit));
-  for (const l of limits) if (l.off && judgeJob([...on, l], job).results.some((r) => r.limit === l && r.verdict === "fail")) failed.add(l);
-  return { failed, hidden: results.some((r) => r.verdict === "fail" && r.limit.firm !== false) };
-}
-
-// The listed roles (their all-directions rows, judged or set apart), each judged by what it states against their saved
-// approved limits, and against them with the draft when there is one.
 async function judgeListed(ctx: QueryCtx, workspaceId: Id<"workspaces">, draft?: Infer<typeof draftArg>) {
-  const saved: (Judged & { id: Id<"items"> })[] = (await itemsOf(ctx, workspaceId, "limit", "approved")).map((l) => ({
+  const saved = (await itemsOf(ctx, workspaceId, "limit", "approved")).map((l) => ({
     id: l._id, kind: l.data.kind, firm: l.data.firm, appliesTo: l.data.appliesTo, when: l.data.when, rule: l.data.rule, off: l.data.off,
   }));
   const mine: Judged | null = draft ? { ...draft, ...scopeOf(draft.appliesTo, draft.when), rule: cleanRule(draft.kind, draft.rule), off: saved.find((l) => l.id === draft.id)?.off } : null;
   const withDraft = mine && [...saved.filter((l) => !mine.id || l.id !== mine.id), mine];
-  const names = new Map((await itemsOf(ctx, workspaceId, "direction", "approved")).map((d) => [String(d._id), d.data.name]));
+  const { inspect } = await roleChoices(ctx, workspaceId, mine ? [...saved, mine] : saved);
   const newest = (state: "judged" | "against") =>
     ctx.db.query("roleRanks").withIndex("by_newest", (q) => q.eq("workspaceId", workspaceId).eq("directionId", undefined).eq("state", state)).order("desc").take(EFFECTS_CAP + 1);
-  const rows = [...(await newest("judged")), ...(await newest("against"))].sort((a, b) => b.newest - a.newest);
-  const employers = new Map<string, string | undefined>();
-  const roles = [];
+  const rows = [...(await newest("judged")), ...(await newest("against"))].sort((a, b) => b.newest - a.newest || b._creationTime - a._creationTime);
+  const companies = new Map<string, Doc<"companies"> | null>();
+  const roles: { postingId: Id<"postings">; title: string; company: string; base: Preview; draft: Preview | null }[] = [];
   for (const row of rows.slice(0, EFFECTS_CAP)) {
-    if (!employers.has(row.companyId)) employers.set(row.companyId, (await ctx.db.get(row.companyId))?.name);
-    const employer = employers.get(row.companyId);
-    const job: JobFacts = {
-      employer, level: row.seniority, modes: row.setup && [row.setup], travelPercent: row.travel, clearanceRequired: row.clearance, sponsors: row.visa,
-      country: row.countries?.[0], direction: row.best && names.get(row.best), pay: row.payMin === undefined ? undefined : { min: row.payMin, currency: "USD", period: "year" },
+    const p = await ctx.db.get(row.postingId);
+    if (!p || p.workspaceId !== workspaceId || p.closedAt !== undefined || p.companyId !== row.companyId) continue;
+    if (!companies.has(row.companyId)) companies.set(row.companyId, await ctx.db.get(row.companyId));
+    const c = companies.get(row.companyId);
+    if (!c || c.workspaceId !== workspaceId || c.archived || c.screened?.employer === false || !(c.rating?.value === "excited" || c.rating?.value === "maybe")) continue;
+    const { assess } = inspect(p, c.name);
+    const judge = (limits: Judged[]) => {
+      const { best } = assess(limits);
+      if (!best) return null;
+      const results = new Map(best.results.map((r) => [r.limit, { ...r, directionId: best.directionId }]));
+      for (const limit of limits) {
+        if (!limit.off) continue;
+        const enabled = { ...limit, off: false };
+        const hypothetical = assess([...limits, enabled]).best;
+        const result = hypothetical?.results.find((r) => r.limit === enabled);
+        if (hypothetical && result) results.set(limit, { ...result, directionId: hypothetical.directionId });
+      }
+      return { results, hidden: !!best.decision.conflicts.length };
     };
-    // payMin is only the low end: under a floor, the top of its range (the board's pay first) may still reach it.
-    if (job.pay && [...saved, ...(mine ? [mine] : [])].some((l) => l.kind === "pay" && checkLimit(l, job) === "fail")) {
-      const p = await ctx.db.get(row.postingId);
-      const pay = p?.boardDetails?.pay ?? p?.details?.pay;
-      if (pay?.max !== undefined) job.pay.max = yearlyUsd({ max: pay.max, currency: pay.currency, period: pay.period });
-    }
-    roles.push({ row, employer, base: judge(saved, job), draft: withDraft && judge(withDraft, job) });
+    const base = judge(saved);
+    if (base) roles.push({ postingId: p._id, title: p.title, company: c.name, base, draft: withDraft && judge(withDraft) });
   }
-  return { roles, capped: rows.length > EFFECTS_CAP, saved, mine };
+  const effect = (limit: Judged) => {
+    let fails = 0, unknown = 0;
+    const examples = new Set<string>();
+    for (const role of roles) {
+      const result = (limit === mine ? role.draft : role.base)?.results.get(limit);
+      if (!result || result.verdict === "pass") continue;
+      if (result.verdict === "fail") fails++;
+      else unknown++;
+      if (examples.size < 3) examples.add(result.reason);
+    }
+    return { fails, unknown, examples: [...examples] };
+  };
+  return { roles, capped: rows.length > EFFECTS_CAP, saved, mine, effect };
 }
 
 // What their limits do to the listed roles: how many each fails (off ones: what it would do when on), how many a firm
@@ -976,12 +1068,12 @@ export const effects = query({
   args: { draft: v.optional(draftArg) },
   handler: async (ctx, { draft }) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    const { roles, capped, saved, mine } = await judgeListed(ctx, workspaceId, draft);
+    const { roles, capped, saved, mine, effect } = await judgeListed(ctx, workspaceId, draft);
     return {
       total: roles.length,
       hidden: roles.filter((r) => r.base.hidden).length,
-      limits: saved.map((l) => ({ id: l.id, fails: roles.filter((r) => r.base.failed.has(l)).length })),
-      draft: mine && { fails: roles.filter((r) => r.draft?.failed.has(mine)).length, hidden: roles.filter((r) => r.draft?.hidden).length },
+      limits: saved.map((l) => ({ id: l.id, ...effect(l) })),
+      draft: mine && { ...effect(mine), hidden: roles.filter((r) => r.draft?.hidden).length },
       capped,
     };
   },
@@ -995,9 +1087,12 @@ export const hiddenBy = query({
     const { roles, saved, mine } = await judgeListed(ctx, workspaceId, draft);
     const limit = mine?.id === id ? mine : saved.find((l) => l.id === id);
     if (!limit) throw new Error("Not found.");
-    const failing = roles.filter((r) => (r.draft ?? r.base).failed.has(limit)).slice(0, 50);
-    return Promise.all(
-      failing.map(async ({ row, employer }) => ({ postingId: row.postingId, directionId: row.best ?? null, title: (await ctx.db.get(row.postingId))?.title ?? "", company: employer ?? "" })),
-    );
+    const failing = [];
+    for (const { postingId, title, company, draft, base } of roles) {
+      const result = (draft ?? base).results.get(limit);
+      if (result?.verdict === "fail") failing.push({ postingId, directionId: result.directionId, title, company, reason: result.reason });
+      if (failing.length === 50) break;
+    }
+    return failing;
   },
 });

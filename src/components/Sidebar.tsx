@@ -37,6 +37,7 @@ export const AREAS: Area[][] = [
         { key: "story", label: "Story", href: "/record/story" },
         { key: "roles", label: "Roles", href: "/record/roles" },
         { key: "projects", label: "Projects", href: "/record/projects" },
+        { key: "education", label: "Education", href: "/record/education" },
         { key: "skills", label: "Skills", href: "/record/skills" },
         { key: "tools", label: "Tools", href: "/record/tools" },
         { key: "certifications", label: "Certifications", href: "/record/certifications" },

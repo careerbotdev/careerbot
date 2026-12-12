@@ -5,7 +5,8 @@ import { answer, type Answers } from "../storyConvex";
 
 // Fixture data for Compare models (Settings, AI): two career stories and a goals one, and three past comparisons, newest
 // first: the base resume by DeepSeek v4.1 Flash and Claude Sonnet 5.5; insights by three models, one still running;
-// and a read of "Kettle & Crane Brewing" where one model's reply couldn't be read. Compare adds one, running.
+// a read of "Kettle & Crane Brewing" where one model's reply couldn't be read; and sorting 30 roles, a chat model against
+// a decision one. Compare adds one, running.
 
 type Comparison = NonNullable<FunctionReturnType<typeof api.compare.get>>;
 type Story = FunctionReturnType<typeof api.narratives.list>[number];
@@ -22,6 +23,7 @@ const story = (id: string, title: string, kind: Story["kind"], words: number): S
   rejectedBecause: null,
   words,
   roleKey: null,
+  under: null,
 });
 
 const STORIES: Story[] = [story("n-kettle", "Kettle & Crane Brewing", "career", 1840), story("n-ironbridge", "Ironbridge Logistics", "career", 920), story("n-goals", "What I want next", "goals", 410)];
@@ -41,6 +43,7 @@ const COMPARISONS: Comparison[] = [
     task: "resume",
     narrativeTitle: null,
     narrativeVersion: null,
+    roles: null,
     at: NOW - 2 * DAY,
     contenders: [
       {
@@ -80,6 +83,7 @@ const COMPARISONS: Comparison[] = [
     task: "insights",
     narrativeTitle: null,
     narrativeVersion: null,
+    roles: null,
     at: NOW - 5 * DAY,
     contenders: [
       {
@@ -118,6 +122,7 @@ const COMPARISONS: Comparison[] = [
     task: "extract",
     narrativeTitle: "Kettle & Crane Brewing",
     narrativeVersion: 3,
+    roles: null,
     at: NOW - 12 * DAY,
     contenders: [
       {
@@ -149,21 +154,34 @@ const COMPARISONS: Comparison[] = [
       },
     ],
   },
+  {
+    id: "c-sort" as Id<"comparisons">,
+    task: "sort",
+    narrativeTitle: null,
+    narrativeVersion: null,
+    roles: 30,
+    at: NOW - 19 * DAY,
+    contenders: [
+      { model: "deepseek/deepseek-v4.1-flash", status: "done", costUsd: 0.0112, seconds: 14.2, output: { method: "model", score: { strong: [7, 7], fit: [15, 16], passed: [19, 30] } } },
+      { model: "typesafe/jev-1.14", status: "done", costUsd: 0.0031, seconds: 3.4, output: { method: "decision", score: { strong: [6, 7], fit: [13, 16], passed: [16, 30] } } },
+    ],
+  },
 ];
 
 export function compareFixtures(): Answers {
   const comparisons = [...COMPARISONS];
   return {
     ...answer(api.narratives.list, () => STORIES),
-    ...answer(api.compare.list, () =>
-      comparisons.map((c) => ({ id: c.id, task: c.task, narrativeTitle: c.narrativeTitle, at: c.at, models: c.contenders.map((x) => x.model), running: c.contenders.some((x) => x.status === "running") })),
-    ),
+    ...answer(api.compare.list, () => ({
+      page: comparisons.map((c) => ({ id: c.id, task: c.task, narrativeTitle: c.narrativeTitle, roles: c.roles, at: c.at, models: c.contenders.map((x) => x.model), running: c.contenders.some((x) => x.status === "running") })),
+      isDone: true, continueCursor: "", splitCursor: null, pageStatus: null,
+    })),
     ...answer(api.compare.get, ({ id }) => comparisons.find((c) => c.id === id) ?? null),
     ...answer(api.compare.estimate, ({ task }) => (task === "resume" ? { inputTokens: 18_400, outputTokens: 2_600 } : task === "insights" ? { inputTokens: 14_200, outputTokens: 700 } : { inputTokens: 9_870, outputTokens: 3_100 })),
     ...answer(api.compare.start, ({ task, narrativeId, contenders }) => {
       const id = `c-${comparisons.length}` as Id<"comparisons">;
       const read = STORIES.find((s) => s.id === narrativeId);
-      comparisons.unshift({ id, task, narrativeTitle: read?.title ?? null, narrativeVersion: read?.version ?? null, at: Date.now(), contenders: contenders.map((c) => ({ ...c, status: "running" as const })) });
+      comparisons.unshift({ id, task, narrativeTitle: read?.title ?? null, narrativeVersion: read?.version ?? null, roles: task === "sort" || task === "fit" ? 30 : null, at: Date.now(), contenders: contenders.map((c) => ({ ...c, status: "running" as const })) });
       return id;
     }),
   };

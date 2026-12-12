@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { checkLimit, eligibilityProblems, firmProblems, judgeJob, type LimitLike, problemText } from "./limitBuckets";
+import { type LimitLike, PROBLEM_LABELS, recommendation } from "./limitBuckets";
+import { checkLimit, type JobFacts, jobFacts, judgeJob } from "./jobLimits";
 
 const L = (kind: string, rule: Record<string, unknown>, extra: Partial<LimitLike> = {}): LimitLike => ({ kind, rule, firm: true, ...extra });
 
@@ -39,19 +40,15 @@ test("companies, work and eligibility use the shared lists", () => {
   expect(checkLimit(L("eligibility", { citizenship: ["US"], clearance: "top secret" }), { citizenshipRequired: ["US"], clearanceRequired: "secret" })).toBe("pass");
 });
 
-test("eligibility problems: a clearance above the one held, or no sponsorship when it's needed; firm or preference; a role that doesn't say is never one", () => {
+test("eligibility distinguishes missing evidence, two independent conflicts and a lower priority preference", () => {
   const held = L("eligibility", { clearance: "secret", sponsorshipNeeded: true });
-  expect(eligibilityProblems([held], { clearanceRequired: "top secret", sponsors: false })).toEqual([{ what: "clearance", firm: true }, { what: "visa", firm: true }]);
-  expect(eligibilityProblems([held], { clearanceRequired: "secret", sponsors: true })).toEqual([]);
-  expect(eligibilityProblems([held], { clearanceRequired: "none" })).toEqual([]);
-  expect(eligibilityProblems([held], {})).toEqual([]);
-  expect(eligibilityProblems([{ ...held, firm: false }], { clearanceRequired: "ts/sci" })).toEqual([{ what: "clearance", firm: false }]);
-  // No clearance held rules out even Public Trust; not needing sponsorship never rules anything out.
-  expect(eligibilityProblems([L("eligibility", { clearance: "none", sponsorshipNeeded: false })], { clearanceRequired: "public trust", sponsors: false })).toEqual([{ what: "clearance", firm: true }]);
-  // A limit for one direction holds only there; other kinds of limit are not these problems.
-  const scoped = [L("eligibility", { clearance: "none" }, { appliesTo: ["Federal Sales"] }), L("travel", { maxPercent: 10 })];
-  expect(eligibilityProblems(scoped, { direction: "Federal Sales", clearanceRequired: "secret" })).toEqual([{ what: "clearance", firm: true }]);
-  expect(eligibilityProblems(scoped, { direction: "Design", clearanceRequired: "secret" })).toEqual([]);
+  const both = judgeJob([held], { clearanceRequired: "top secret", sponsors: false });
+  expect(both.decision.conflicts.join(" ")).toContain(PROBLEM_LABELS.clearance);
+  expect(both.decision.conflicts.join(" ")).toContain(PROBLEM_LABELS.visa);
+  expect(judgeJob([held], { clearanceRequired: "none", sponsors: true }).results[0].verdict).toBe("pass");
+  expect(judgeJob([held], {}).results[0].verdict).toBe("unknown");
+  expect(judgeJob([{ ...held, firm: false }], { clearanceRequired: "ts/sci" }).decision.preferences).toEqual([PROBLEM_LABELS.clearance]);
+  expect(judgeJob([L("eligibility", { clearance: "none", sponsorshipNeeded: false })], { clearanceRequired: "public trust", sponsors: false }).decision.conflicts).toEqual([PROBLEM_LABELS.clearance]);
 });
 
 test("a pivot exception loosens the general limit only when it holds; direction limits replace every-direction ones; preferences never drop a job", () => {
@@ -61,7 +58,8 @@ test("a pivot exception loosens the general limit only when it holds; direction 
     L("seniority", { include: ["director"] }, { appliesTo: ["Customer Success"] }),
     L("travel", { maxPercent: 10 }, { firm: false }),
   ];
-  expect(judgeJob(limits, { level: "lead", travelPercent: 40 }).keep).toBe(false);
+  expect(judgeJob(limits, { level: "lead", travelPercent: 40 }).results[0].verdict).toBe("unknown");
+  expect(judgeJob(limits, { level: "lead", travelPercent: 40, industryChange: false }).keep).toBe(false);
   expect(judgeJob(limits, { level: "lead", industryChange: true, travelPercent: 40 }).keep).toBe(true);
   expect(judgeJob(limits, { level: "manager", industryChange: true }).keep).toBe(true);
   expect(judgeJob(limits, { level: "manager", direction: "Customer Success" }).keep).toBe(false);
@@ -77,7 +75,7 @@ test("countries normalise to ISO codes; unknown names are dropped", async () => 
 test("a condition with several parts holds when any of them does", () => {
   const limits = [L("seniority", { include: ["manager"] }), L("seniority", { include: ["individual"] }, { when: { industryChange: true, functionChange: true } })];
   expect(judgeJob(limits, { level: "individual", functionChange: true }).keep).toBe(true);
-  expect(judgeJob(limits, { level: "individual" }).keep).toBe(false);
+  expect(judgeJob(limits, { level: "individual" }).results[0].verdict).toBe("unknown");
 });
 
 test("a director-level pivot still passes: the exception adds levels, it doesn't narrow the general limit", () => {
@@ -102,7 +100,7 @@ test("a conditional limit with nothing to loosen is checked on its own, and only
 
 test("a direction's conditional limit doesn't replace the general limit, and loosens it only on a pivot", () => {
   const limits = [L("seniority", { include: ["director", "vp"] }), L("seniority", { include: ["manager"] }, { appliesTo: ["Customer Success"], when: { functionChange: true } })];
-  expect(judgeJob(limits, { level: "manager", direction: "Customer Success" }).keep).toBe(false);
+  expect(judgeJob(limits, { level: "manager", direction: "Customer Success", functionChange: false }).keep).toBe(false);
   expect(judgeJob(limits, { level: "director", direction: "Customer Success" }).keep).toBe(true);
   expect(judgeJob(limits, { level: "manager", direction: "Customer Success", functionChange: true }).keep).toBe(true);
 });
@@ -117,35 +115,63 @@ test("a direction's firm bar survives an every-direction pivot exception", () =>
   expect(judgeJob(limits, { level: "individual", direction: "Supply Chain Product", functionChange: true }).keep).toBe(true);
 });
 
-test("firm limits a role's details can be checked against set it apart, saying which limit; preferences, conditional limits and roles that don't say never do", () => {
-  const firm = (kind: string, rule: Record<string, unknown>, extra: Partial<LimitLike> = {}): LimitLike => ({ kind, firm: true, rule, ...extra });
-  const texts = (limits: LimitLike[], job: Parameters<typeof firmProblems>[1]) => firmProblems(limits, job).map(problemText);
-  const limits = [
-    firm("pay", { min: 150000, currency: "USD", period: "year", basis: "base" }),
-    firm("seniority", { include: ["manager", "director"] }),
-    firm("travel", { maxPercent: 20 }),
-    firm("schedule", { fullTime: true }),
-    firm("companies", { exclude: ["Initech"], industriesAvoid: ["staffing"] }),
+test("firm rules filter, preferences only lower priority and absent evidence stays explicit", () => {
+  const rules = [
+    L("seniority", { include: ["manager", "director"] }), L("travel", { maxPercent: 20 }),
+    L("schedule", { fullTime: true }), L("companies", { exclude: ["Initech"] }),
   ];
-  expect(texts(limits, { payTop: 140000, level: "individual", travel: 50, employmentType: "part-time", employer: "initech" })).toEqual([
-    "Pays at most $140,000 a year, below your $150,000 floor",
-    "Individual contributor level, outside the levels you set",
-    "Up to 50% travel, more than your 20%",
-    "Part-time; you set full-time",
-    "An employer you ruled out",
+  const job = { level: "individual", travelPercent: 50, fullTime: false, employer: "initech" };
+  expect(judgeJob(rules, job).decision.conflicts).toEqual([
+    "Individual contributor level, outside the levels you set", "Up to 50% travel, more than your 20%",
+    "Part-time; you set full-time", "An employer you ruled out",
   ]);
-  expect(texts(limits, { payTop: 150000, level: "director", travel: 20, employmentType: "full-time", employer: "Globex" })).toEqual([]);
-  expect(texts(limits, { employmentType: "contract" })).toEqual([]);
-  expect(texts([firm("pay", { min: 60, currency: "USD", period: "hour", basis: "base" })], { payTop: 104000 })).toEqual(["Pays at most $104,000 a year, below your $60 an hour floor"]);
-  expect(texts([firm("pay", { min: 100000, currency: "EUR", basis: "base" })], { payTop: 50000 })).toEqual([]);
-  // Only a sound comparison sets a role apart: a total-comp floor against a posted range (base, or unsaid) isn't one;
-  // a total-comp floor against pay stated as total compensation is, and a floor that doesn't say counts as base.
-  expect(texts([firm("pay", { min: 200000, basis: "total" })], { payTop: 150000 })).toEqual([]);
-  expect(texts([firm("pay", { min: 200000, basis: "total" })], { payTop: 150000, payBasis: "base" })).toEqual([]);
-  expect(texts([firm("pay", { min: 200000, basis: "total" })], { payTop: 150000, payBasis: "total" })).toEqual(["Pays at most $150,000 a year, below your $200,000 floor"]);
-  expect(texts([firm("pay", { min: 200000 })], { payTop: 150000 })).toEqual(["Pays at most $150,000 a year, below your $200,000 floor"]);
-  expect(texts([firm("pay", { min: 200000, basis: "base" })], { payTop: 150000, payBasis: "total" })).toEqual(["Pays at most $150,000 a year, below your $200,000 floor"]);
-  expect(texts(limits.map((l) => ({ ...l, firm: false })), { payTop: 1, level: "individual" })).toEqual([]);
-  expect(texts([firm("pay", { min: 150000 }, { when: { industryChange: true } })], { payTop: 1 })).toEqual([]);
-  expect(texts([firm("pay", { min: 150000 }, { appliesTo: ["Design"] })], { direction: "Sales", payTop: 1 })).toEqual([]);
+  expect(judgeJob(rules, { level: "director", travelPercent: 20, fullTime: true, employer: "Globex" }).results.every((r) => r.verdict === "pass")).toBe(true);
+  expect(judgeJob(rules, {}).decision.unknowns).toHaveLength(4);
+  for (const firm of [false, undefined]) {
+    const result = judgeJob(rules.map((l) => ({ ...l, firm })), job);
+    expect(result.keep).toBe(true);
+    expect(result.decision.preferences).toHaveLength(4);
+  }
+  expect(judgeJob(rules.map((l) => ({ ...l, off: true })), job).results).toEqual([]);
+  const when = L("travel", { maxPercent: 10 }, { when: { functionChange: true } });
+  expect(judgeJob([when], job).results[0]).toMatchObject({ applicable: null, verdict: "unknown" });
+});
+
+test("pay floors compare only sound bounds in the same currency, never a starting figure as the ceiling", () => {
+  const verdict = (p: JobFacts["pay"], basis = "base") => checkLimit(L("pay", { min: 150000, basis }), { pay: { currency: "USD", ...p } });
+  expect(verdict({ max: 120000 })).toBe("fail");
+  expect(verdict({ min: 125000, max: 150000 })).toBe("pass");
+  expect(verdict({ min: 125000 })).toBe("unknown");
+  expect(verdict({ min: 155000 })).toBe("pass");
+  expect(verdict({ max: 120000, currency: "EUR" })).toBe("unknown");
+  expect(verdict({ max: 120000, basis: "base" }, "total")).toBe("unknown");
+  expect(verdict({ max: 120000 }, "total")).toBe("unknown");
+  expect(verdict({ max: 120000, basis: "total" }, "total")).toBe("fail");
+  expect(verdict({ max: 120000, basis: "total" })).toBe("fail");
+  expect(verdict({ max: 180000, basis: "total" })).toBe("unknown");
+  expect(verdict({ max: 12000, period: "month" })).toBe("fail");
+  expect(checkLimit(L("pay", { min: 60, period: "hour" }), { pay: { max: 104000, currency: "USD" } })).toBe("fail");
+});
+
+const austin = L("location", { modes: ["remote", "hybrid"], countries: ["US"], places: [{ place: "Austin, TX" }] });
+test.each([
+  ["onsite", ["San Francisco, CA"], "fail"], ["onsite", ["New York, NY"], "fail"], ["hybrid", ["NYC"], "fail"],
+  ["hybrid", ["Austin, TX"], "pass"], ["remote", ["Remote, US"], "pass"], ["remote", ["London, UK"], "fail"],
+  ["hybrid", ["New York, NY", "Austin"], "pass"], ["hybrid", ["Dallas, TX"], "unknown"],
+  ["hybrid", ["New York, NY", "Several offices"], "unknown"], [undefined, ["New York, NY"], "unknown"],
+] as const)("remote or Austin hybrid: %s %j → %s", (setup, locations, expected) => {
+  const { facts } = jobFacts({ remote: false, boardDetails: { setup, locations: [...locations] } });
+  const result = judgeJob([austin], facts);
+  expect(result.results[0]).toMatchObject({ verdict: expected, source: "board", applicable: true });
+  expect(recommendation("strong", result.decision)).toBe(expected === "fail" ? "Not recommended" : expected === "pass" ? "Worth a look" : "Check first");
+});
+
+test("standalone conditional limits keep passing jobs as pass, unspecified total pay proves floors, and onsite-only fails out-of-area places even without stated setup", () => {
+  const when = L("travel", { maxPercent: 20 }, { when: { functionChange: true } });
+  expect(judgeJob([when], { travelPercent: 10 }).results[0]).toMatchObject({ applicable: null, verdict: "pass" });
+  expect(checkLimit(L("pay", { min: 150000, basis: "total" }), { pay: { max: 180000, currency: "USD" } })).toBe("pass");
+  expect(checkLimit(L("pay", { max: 150000, basis: "total" }), { pay: { min: 180000, currency: "USD" } })).toBe("fail");
+  const onsiteAustin = L("location", { modes: ["onsite"], countries: ["US"], places: [{ place: "Austin, TX" }] });
+  const { facts } = jobFacts({ remote: false, boardDetails: { locations: ["New York, NY"] } });
+  expect(judgeJob([onsiteAustin], facts).results[0]).toMatchObject({ verdict: "fail" });
 });

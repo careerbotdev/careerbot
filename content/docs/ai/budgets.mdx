@@ -13,10 +13,14 @@ sources:
   - src/app/reports/SpendingView.tsx
   - convex/plan.ts
   - src/app/settings/Allowance.tsx
+  - src/app/settings/Account.tsx
+  - convex/stripe.ts
+  - convex/rateLimits.ts
 ---
 
-CareerBot pays for AI with your own OpenRouter key and for company data with your own Apollo plan. Two budgets in
-<Screen id="settings" />, **Budgets and spending**, cap what it can spend.
+CareerBot pays for AI with your own OpenRouter key, or on careerbot.dev with CareerBot's AI included in your plan, and
+for company data with your own Apollo plan. Two budgets in <Screen id="settings" />, **Budgets and spending**, cap what
+it can spend.
 
 ## The monthly AI budget
 
@@ -55,29 +59,72 @@ why and offers **Raise budget**, which opens your budgets.
 
 ## CareerBot's AI on careerbot.dev
 
-During the beta on careerbot.dev, you don't need an OpenRouter key: without one, AI runs on CareerBot's own key within a
-monthly allowance, $5 unless you've been given more. A copy you run yourself always uses your own key.
+On careerbot.dev you don't need an OpenRouter key: without one, AI runs on CareerBot's own key within the monthly
+allowance your plan includes, plus your plan's extra in your first 30 days if it has one. A copy you run yourself always
+uses your own key.
 
-- **AI allowance** in Budgets and spending shows it. The meter shows what's spent of it this month.
+- **AI allowance** in Budgets and spending shows it. The meter shows what's spent of it this month. Your plan is under
+  **Account**, with **Pay** for a paid plan, or **Manage payment** once it's paid.
 - **Monthly budget** can lower it, if you want to spend less, but not raise it.
-- On CareerBot's AI, tasks use the recommended models. Other models need your own OpenRouter key.
+- On CareerBot's AI, tasks use the models your plan lists. Some plans set the models; AI settings then shows them, and
+  they can't be changed. Other models need your own OpenRouter key, where your plan allows one.
+- On a paid plan, its AI starts once it's paid. If a payment fails, AI work pauses until it goes through.
+- Without a card on file (a paid plan or a free trial), CareerBot's AI needs a verified email. An email Google signs you
+  in with is verified. With GitHub, CareerBot uses your public GitHub email, or your primary one if you have none, and
+  it counts as verified when GitHub has verified it. Verify it with GitHub and sign in again, choose a paid plan, or add
+  your own OpenRouter key.
 - When the allowance is used up, AI work pauses like it does at a budget, and Budgets and spending and
-  <Screen id="today" /> say so. It picks up again on the 1st. To keep going sooner, **Ask for more** writes to
-  team@careerbot.dev, and **Add your own key** opens Keys.
-- With your own OpenRouter key, the allowance no longer applies: AI is paid from your own account, within your own
-  **Monthly budget**. Remove the key and the allowance applies again.
+  <Screen id="today" /> say so. It picks up again on the 1st. To keep going sooner, **Top up** buys more AI, **Larger
+  plan** moves you to a plan with more AI each month, and **Add your own key** opens Keys. Where your plan sells no
+  top-ups, **Ask for more** writes to team@careerbot.dev instead.
+- With your own OpenRouter key, AI is paid from your own account, within your own **Monthly budget**. A budget you set
+  counts work on both keys. Only work on CareerBot's key uses your allowance and top-ups. Remove your key and you
+  can use what's left of them.
+
+### Top up
+
+**Top up**, beside **Top-ups** in Budgets and spending and on the notice when your allowance is used up, lists the
+amounts of AI your plan sells, each with its price. Choosing one opens Stripe's checkout; you pay once, and the AI is
+added when it's paid. It's used once your monthly allowance is, and what you don't use carries over to next month.
+**Top-ups** shows what's left. Money held for work in progress isn't a charge. If the month turns before a call's
+cost is known, the part of your top-up it could use stays held. When the cost comes in, it counts against the month
+the call started, and the rest becomes available.
+If a payment arrives after you start deleting your account, it goes to the team for review instead of adding credit.
+
+### A larger plan
+
+When your allowance is used up and a plan with more AI each month is on offer, **Larger plan** lists those plans with
+their prices. While you pay for a plan, they're also under **Account**, each with **Move up**. Moving up while you pay
+changes your plan at once: you pay the difference for the rest of this period through Stripe, a free trial ends, and
+your new allowance applies straight away. If the card is refused, nothing changes. Without a paid plan, choosing one
+opens Stripe's checkout, and it starts once it's paid.
 
 <Messages>
-  <Message text="This month's AI allowance is used up." where="Anywhere AI runs">Wait for the 1st, ask for more, or add your own key.</Message>
+  <Message text="This month's AI allowance is used up." where="Anywhere AI runs">Wait for the 1st, top up, move to a larger plan, ask for more, or add your own key.</Message>
+  <Message text="CareerBot’s AI needs a verified email or a card on file. Verify your email with GitHub and sign in again, choose a paid plan, or add your own OpenRouter key." where="Anywhere AI runs">The email you signed in with isn't verified and there's no card on file.</Message>
   <Message text="CareerBot's AI has reached its limit for this month." where="Anywhere AI runs">CareerBot's AI as a whole is used up for the month. Wait for the 1st, or add your own key.</Message>
   <Message text="Waiting for CareerBot's AI to free up from work already running." where="Anywhere AI runs">It starts again by itself as that work finishes.</Message>
-  <Message text="Choose one of the recommended models in AI settings. Other models need your own OpenRouter key." where="Anywhere AI runs">A task is set to a model CareerBot's AI doesn't offer.</Message>
+  <Message text="Your plan doesn’t include that model. Choose one it lists in AI settings, or add your own OpenRouter key." where="Anywhere AI runs">A task is set to a model your plan doesn't list.</Message>
+</Messages>
+
+## When a lot starts at once
+
+So that runaway or scripted use can't swamp CareerBot, a workspace can start up to 1,500 AI calls and 120 pieces of
+background work a minute. Your own work stays well under that; even ranking hundreds of roles at once makes a few
+hundred calls a minute. Work past it isn't lost: it waits, and starts again by itself once the minute has turned.
+<Screen id="activity" /> shows why it's waiting.
+
+<Messages>
+  <Message text="A lot of AI work started at once, so this waits a minute and carries on." where="Activity">It carries on by itself within a minute or so.</Message>
+  <Message text="A lot of work started at once, so this waits a minute and starts." where="Activity">It starts by itself within a minute or so.</Message>
 </Messages>
 
 ## Estimates beside buttons
 
 Most buttons that start AI work show what it costs beside them, like "About $0.02". The estimate is the average of your
-last 20 calls of that kind. Before your first, it says "Uses your AI budget". Hover a button for the same cost.
+last 20 calls of that kind. Until your own first call of a kind, it's what that step costs others: the middle of what
+one call of it has cost each person over this month and last, worked out each night. When no one has made that call
+yet, it says "Uses your AI budget". Hover a button for the same cost.
 
 ## Apollo credits
 

@@ -278,7 +278,11 @@ test("the daily roles pass and spending check skip the demo", async () => {
       await ctx.db.insert("companies", { workspaceId, name: "Example Co", found: [], at: 0, rating: { value: "excited", at: 0 } });
   });
   await t.mutation(internal.roles.startAll, {});
+  vi.runOnlyPendingTimers();
+  await t.finishInProgressScheduledFunctions();
   const jobs = await t.run((ctx) => ctx.db.query("jobs").collect());
   expect(jobs.map((j) => j.workspaceId)).toEqual([other.workspaceId]);
-  expect(await t.query(internal.metering.workspaces, {})).toEqual([other.workspaceId]);
+  await t.mutation(internal.metering.reconcile, {});
+  const checked = await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((f) => f.name.includes("reconcileOne")).map((f) => f.args[0].workspaceId));
+  expect(checked).toEqual([other.workspaceId]);
 });

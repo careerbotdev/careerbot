@@ -26,9 +26,14 @@ import { useBar, useCommands } from "../shell/ShellContext";
 import { useTour } from "../shell/useTour";
 import { REVIEW_TOUR } from "../tours/review";
 import { builtOn, CardBody } from "./CardBody";
+import { CompanyRows } from "./CompanyRows";
 import { type Card, type Decision, decisionsFor, extrasFor, GROUP_ICON, type Items, restore, thenOf, TYPE_LABEL, unlocks } from "./decisions";
 import { approveNote, rejectNote } from "../costs";
 import { type SetParams, type Summary, useReviewEnv } from "./env";
+import { factsOn } from "../../../convex/factsSwitch";
+
+// What arrives here, in the words of the switch it's under (convex/factsSwitch).
+const ARRIVES = factsOn() ? "New facts, roles and updates arrive here." : "New roles, questions and updates arrive here.";
 
 type Mode = "cards" | "list";
 type Group = Summary["groups"][number];
@@ -42,7 +47,7 @@ const REJECT_CHECKED_NOTE = { detail: "Rejects every one you checked, and asks w
 
 // Runs a decision and says what happened, with Undo on U when it can be taken back.
 function commit(d: Decision, input: { reason?: string; text?: string }) {
-  d.run(input)
+  return d.run(input)
     .then(() => {
       if (!d.done) return;
       const undo = d.undo;
@@ -89,7 +94,7 @@ export function Review() {
       icon: "ask",
       detail: "Looks for questions whose answers would sharpen your record. They wait here for your answers.",
       note: "About $0.02 of your AI budget",
-      onSelect: () => void suggest({}).then(() => toast({ message: "Looking for questions to sharpen your record", icon: "running" }), failed),
+      onSelect: () => void suggest({}).then((id) => toast(id ? { message: "Looking for questions to sharpen your record", icon: "running" } : { message: "Already requested. See Activity.", icon: "activity" }), failed),
     },
     {
       label: "Look for conflicts",
@@ -98,13 +103,18 @@ export function Review() {
       note: "Uses your AI budget",
       onSelect: () => void conflicts({}).then(() => toast({ message: "Checking your record against your stories", icon: "running" }), failed),
     },
-    {
-      label: "Find facts said twice",
-      icon: "builtOn",
-      detail: "Looks for facts your record says twice. Pairs it finds wait here, to merge or keep both.",
-      note: "Uses your AI budget",
-      onSelect: () => void duplicates({}).then(() => toast({ message: "Looking for facts said twice", icon: "running" }), failed),
-    },
+    // Facts said twice only exist while facts are on (convex/factsSwitch).
+    ...(factsOn()
+      ? [
+          {
+            label: "Find facts said twice",
+            icon: "builtOn",
+            detail: "Looks for facts your record says twice. Pairs it finds wait here, to merge or keep both.",
+            note: "Uses your AI budget",
+            onSelect: () => void duplicates({}).then(() => toast({ message: "Looking for facts said twice", icon: "running" }), failed),
+          } satisfies MenuEntry,
+        ]
+      : []),
     tour.menu,
   ];
 
@@ -149,7 +159,7 @@ export function Review() {
       <div className="flex h-full min-h-0 flex-col">
         {header}
         <EmptyState icon="review" title="Nothing to review" action={<Button detail="Opens Today: what needs you now." note="Free" onClick={() => router.push("/")}>Open Today</Button>}>
-          New facts, roles and updates arrive here.
+          {ARRIVES}
         </EmptyState>
       </div>
     );
@@ -232,7 +242,7 @@ function GroupPane({ group, mode, item, set, small }: { group: Group; mode: Mode
     };
     return <Deciding key={card.key} card={card} label={group.label} index={index} total={data.cards.length} next={data.cards[index + 1]} move={move} skip={data.cards[index + 1] ? () => move(1) : undefined} small={small} onBack={() => set({ item: null })} fromList />;
   }
-  return <Rows data={data} label={group.label} small={small} onBack={back} onOpen={(key) => set({ item: key })} current={from} />;
+  return data.cards.some((c) => c.type === "company") ? <CompanyRows data={data} label={group.label} small={small} onBack={back} onOpen={(key) => set({ item: key })} /> : <Rows data={data} label={group.label} small={small} onBack={back} onOpen={(key) => set({ item: key })} current={from} />;
 }
 
 // ---- Cards: one decision at a time ----
@@ -240,6 +250,7 @@ function GroupPane({ group, mode, item, set, small }: { group: Group; mode: Mode
 function Cards({ data, label, item, set, small, onBack }: { data: Items; label: string; item: string | null; set: SetParams; small: boolean; onBack: () => void }) {
   // Skipped cards go to the back of the group, in the order they were skipped, and come round again there.
   const [skipped, setSkipped] = useState<string[]>([]);
+  const [selectingCompanies, setSelectingCompanies] = useState(false);
   const back = skipped.flatMap((k) => data.cards.filter((c) => c.key === k));
   const cards = [...data.cards.filter((c) => !skipped.includes(c.key)), ...back];
   // A decided card leaves the list; the one after it takes its place, so the position is kept rather than the key.
@@ -257,13 +268,17 @@ function Cards({ data, label, item, set, small, onBack }: { data: Items; label: 
     setSkipped((s) => [...s.filter((k) => k !== card.key), card.key]);
     set({ item: next.key }, true);
   };
+  if (selectingCompanies) return <CompanyRows data={data} label={label} small={small} initialSelecting onBack={() => setSelectingCompanies(false)} onOpen={(key) => { setSelectingCompanies(false); set({ item: key }); }} />;
   if (!card)
     return (
       <EmptyState icon="review" title={`Nothing left in ${label}`}>
-        New facts, roles and updates arrive here.
+        {ARRIVES}
       </EmptyState>
     );
-  return <Deciding key={card.key} card={card} label={label} index={index} total={cards.length} next={cards[index + 1]} move={move} skip={cards.length > 1 ? skip : undefined} small={small} onBack={onBack} />;
+  return <div className="flex min-h-0 flex-1 flex-col">
+    {card.type === "company" && <div className="flex justify-end border-b px-4 py-2"><Button variant="ghost" icon="select" detail="Choose companies from this review group, then rate only those selected as Target, Maybe or Not for me." note="Free to select · Each rating can be undone" onClick={() => setSelectingCompanies(true)}>Select companies</Button></div>}
+    <Deciding key={card.key} card={card} label={label} index={index} total={cards.length} next={cards[index + 1]} move={move} skip={cards.length > 1 ? skip : undefined} small={small} onBack={onBack} />
+  </div>;
 }
 
 type Pending = { d: Decision; stage: "why" | "field" };
@@ -278,6 +293,7 @@ function Deciding({ card, label, index, total, next, move, skip, small, onBack, 
   const extras = extrasFor(card, m);
   const [pending, setPending] = useState<Pending | null>(null);
   const [text, setText] = useState("");
+  const deciding = useRef(false);
   // The card takes focus as it opens (a group chosen, the card before it decided), so its keys work at once; not while
   // they're typing somewhere else.
   const holder = useRef<HTMLDivElement>(null);
@@ -289,17 +305,21 @@ function Deciding({ card, label, index, total, next, move, skip, small, onBack, 
 
   // A decision runs at once (Undo takes it back); `withNote` asks why first, for a reject.
   const select = (d: Decision) => {
+    if (deciding.current) return;
     if (d.href) return go(router, d.href);
     if (d.field) {
       setText(d.field.initial);
       return setPending({ d, stage: "field" });
     }
-    commit(d, {});
+    deciding.current = true;
+    void commit(d, {}).finally(() => { deciding.current = false; });
   };
   const withNote = (d: Decision) => setPending({ d, stage: "why" });
   const finish = (d: Decision, input: { reason?: string; text?: string }) => {
     setPending(null);
-    commit(d, input);
+    if (deciding.current) return;
+    deciding.current = true;
+    void commit(d, input).finally(() => { deciding.current = false; });
   };
   const save = () => {
     if (!pending || !text.trim()) return;
@@ -320,6 +340,7 @@ function Deciding({ card, label, index, total, next, move, skip, small, onBack, 
       reject: reject && (() => select(reject)),
       rejectWithNote: noted && (() => withNote(noted)),
       edit: byKey("E") && (() => select(byKey("E")!)),
+      up: card.type === "company" && byKey("M") ? () => select(byKey("M")!) : undefined,
       skip,
       next: () => move(1),
       previous: () => move(-1),
@@ -333,7 +354,7 @@ function Deciding({ card, label, index, total, next, move, skip, small, onBack, 
   const more: MenuEntry[] = [
     ...(noted ? [{ label: `${noted.label} with a note`, icon: noted.icon, keys: "↓", detail: `${noted.detail} Asks why first.`, note: `${noted.note} · Why steers what’s proposed next`, onSelect: () => withNote(noted) }] : []),
     ...extras.map((d): MenuEntry => ({ label: d.label, icon: d.icon, detail: d.detail, note: d.note, onSelect: () => select(d) })),
-    ...(skip ? ["separator" as const, { label: "Skip", icon: "time" as const, keys: "S", detail: "Moves on to the next one; this one comes back at the end of the group.", note: "Free", onSelect: skip }] : []),
+    ...(skip ? ["separator" as const, { label: "Skip", icon: "time" as const, keys: "S", detail: `Moves on to the next one; this one comes back at the end of the group.${card.type === "company" ? " An unrated company is not watched." : ""}`, note: "Free", onSelect: skip }] : []),
   ];
   const sources = builtOn(card);
 
@@ -451,7 +472,7 @@ function Deciding({ card, label, index, total, next, move, skip, small, onBack, 
             items={[
               ...decisions
                 .filter((d) => d.keys)
-                .map((d): [string, string] => [d === approve ? "A or →" : d === reject ? "R or ←" : d.keys === "E" ? "E or ↑" : d.keys!, d.label]),
+                .map((d): [string, string] => [d === approve ? "A or →" : d === reject ? "R or ←" : d.keys === "E" ? "E or ↑" : card.type === "company" && d.keys === "M" ? "M or ↑" : d.keys!, d.label]),
               ...(noted ? [["↓", `${noted.label} with a note`] as [string, string]] : []),
               ...(skip ? [["S", "Skip"] as [string, string]] : []),
               ["J", "Next"],

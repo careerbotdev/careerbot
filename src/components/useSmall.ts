@@ -2,20 +2,36 @@
 
 import { useSyncExternalStore } from "react";
 
-// Small screens (under 768px, DESIGN.md Layout) swap everything that floats for the bottom sheet and the bottom bar.
-const query = "(max-width: 767.98px)";
-
-function subscribe(onChange: () => void) {
-  const list = window.matchMedia(query);
-  list.addEventListener("change", onChange);
-  return () => list.removeEventListener("change", onChange);
+// A list may have several menus per row. Share the browser query and its one change listener across them all.
+function breakpoint(query: string) {
+  let list: MediaQueryList | undefined;
+  const media = () => (list ??= window.matchMedia(query));
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  return {
+    matches: () => media().matches,
+    subscribe(listener: () => void) {
+      if (!listeners.size) media().addEventListener("change", notify);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) media().removeEventListener("change", notify);
+      };
+    },
+  };
 }
 
-// True below 768px. False on the server and on the first render, so markup matches before hydration.
+const medium = breakpoint("(min-width: 768px)");
+const large = breakpoint("(min-width: 1280px)");
+const server = () => true;
+
+// Small screens swap everything that floats for the bottom sheet and the bottom bar. Hydrate as large.
 export function useSmall(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => window.matchMedia(query).matches,
-    () => false,
-  );
+  return !useSyncExternalStore(medium.subscribe, medium.matches, server);
+}
+
+export function useLarge(): boolean {
+  return useSyncExternalStore(large.subscribe, large.matches, server);
 }

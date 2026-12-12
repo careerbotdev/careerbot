@@ -26,7 +26,7 @@ Run these before you open a pull request. The quick set:
 pnpm typecheck && pnpm lint && pnpm test && pnpm arch:check
 ```
 
-CI (`.github/workflows/ci.yml`) runs on every pull request, in this order: `pnpm typecheck`, the DESIGN.md check, `pnpm lint`, `pnpm arch:check`, `pnpm test`, `pnpm storybook:build`, then `pnpm check:rendered`. On a version tag it also runs `scripts/release.ts check-consistency`, which checks that the tag is the version `package.json`, `compose.yaml` and the release notes name (see [Change files](/docs/contributing/changes)).
+CI (`.github/workflows/ci.yml`) runs `pnpm typecheck`, the DESIGN.md check, `pnpm lint` and `pnpm arch:check` in one job and `pnpm test` split across three beside it, on every push, pull request and version tag. The screen checks (`pnpm storybook:build`, then `pnpm check:rendered`) run on pull requests, by hand and once a week; they don't hold up a release. On a version tag it also runs `scripts/release.ts check-consistency`, which checks that the tag is the version `package.json`, `compose.yaml` and the release notes name (see [Change files](/docs/contributing/changes)).
 
 ## pnpm typecheck
 

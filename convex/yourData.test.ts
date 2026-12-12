@@ -1,11 +1,16 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { convexTest } from "convex-test";
+import type { FunctionReturnType } from "convex/server";
 import JSZip from "jszip";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
+import { getDocumentSize } from "convex/values";
+import { purgePage } from "./accountDelete";
+import { sentOf } from "./pursuitHistory";
+import { wordingRevision } from "./resumeHistory";
 import type { Id } from "./_generated/dataModel";
-import { DATA_FILE, type ExportFile, FORMAT, OTHER_HISTORY } from "./exportFormat";
+import { DATA_FILE, type ExportFile, FORMAT, OTHER_HISTORY, readExport } from "./exportFormat";
 import { CHUNK_BYTES, EXPORT_TOO_MANY_FILES, MAX_DATA_BYTES, MAX_ENTRIES, MAX_IMPORT_BYTES, newer, NEWER_FORMAT, TOO_LARGE, TOO_MUCH_INSIDE, WRONG_FILE } from "./exportRules";
 import { IMPORT_PATH, SPENDING } from "./yourData";
 import { directionMark } from "./resumeBasis";
@@ -113,6 +118,136 @@ function normalized(f: ExportFile) {
 }
 
 const fileIn = async (zip: JSZip) => JSON.parse(await zip.file(DATA_FILE)!.async("string")) as ExportFile;
+
+test("near-limit histories move once, stay ordered and restorable through a ZIP, and purge only with their workspace", async () => {
+  const t = convexTest(schema, modules);
+  const a = await person(t, "First");
+  const b = await person(t, "Copy");
+  const workspaceId = a.w;
+  const { id, resumeId, comparisonId, follow, at } = await t.run(async (ctx) => {
+    const companyId = await ctx.db.insert("companies", { workspaceId, name: "Acme", found: [], at: 1 });
+    const postingId = await ctx.db.insert("postings", { workspaceId, companyId, provider: "manual", externalId: "one", title: "Operations", url: "", firstSeen: 1, lastSeen: 1, remote: false });
+    const timeline = Array.from({ length: 100 }, (_, i) => ({ event: "nextStep" as const, at: 5, text: `step ${i}: ${"界".repeat(1500)}` }));
+    const answers = Array.from({ length: 10 }, (_, i) => ({ at: i + 1, question: `Why ${i}?`, answer: `sent ${i} ${"a".repeat(53000)}`, factIds: [] }));
+    const id = await ctx.db.insert("pursuits", {
+      workspaceId, companyId, postingId, status: "preparing", title: "Operations", company: "Acme", at: 1, changedAt: 6,
+      timeline: [{ event: "status", at: 2, status: "interviewing" }, ...timeline, { event: "followedUp", at: 6 }, { event: "snoozed", at: 7 }],
+      snoozed: { rule: "followUp", until: "2030-01-01" }, answers,
+    });
+    const follow = await ctx.db.insert("followUps", { workspaceId, pursuitId: id, at: 6, state: "sent", subject: "Checking in", text: "Hello", factIds: [] });
+    const narrativeId = await ctx.db.insert("narratives", { workspaceId, title: "Story", body: "Led the team", kind: "career", version: 1, updatedAt: 1 });
+    const sources = [{ narrativeId, version: 1, quotes: ["Led the team"] }];
+    const doc = { summary: "Original", skills: [], experience: [] };
+    const layout = { roles: [], summary: "Led the team", summarySources: sources };
+    const at = 1;
+    const edit = { at, state: "kept" as const, text: layout.summary, original: doc.summary, sources, stories: [{ narrativeId, version: 1 }], summary: true, model: "demo", marks: [],
+      before: {}, after: { summary: layout.summary, summarySources: sources }, revision: wordingRevision({ doc, layout }, true, undefined, {}) };
+    const history = Array.from({ length: 98 }, (_, i) => ({ ...edit, at: i + 2, state: "discarded" as const, text: "é".repeat(4800) }));
+    const runId = await ctx.db.insert("jobs", { workspaceId, kind: "resume", args: {}, status: "done", origin: "you" });
+    const resumeId = await ctx.db.insert("resumes", { workspaceId, doc, layout, model: "demo", at, partRun: runId,
+      partHistory: [edit, ...history], partDraft: { runId, at: 100, model: "demo", text: "Last", original: layout.summary, summary: true, marks: [], before: "" } });
+    const comparisonId = await ctx.db.insert("comparisons", { workspaceId, task: "extract", narrativeId, at, contenders: [
+      { model: "one", status: "done", output: { raw: "x".repeat(990000) } }, { model: "two", status: "running" },
+    ] });
+    for (const key of [id, resumeId, comparisonId]) {
+      const size = getDocumentSize((await ctx.db.get(key))!);
+      expect(size).toBeGreaterThan(950000);
+      expect(size).toBeLessThan(1048576);
+    }
+    const runIdRubric = await ctx.db.insert("rubricRuns", { workspaceId, rubric: "v2", status: "done", sample: 1, at, archivedRows: 1, rows: [] });
+    const directionId = await ctx.db.insert("items", { workspaceId, kind: "direction", data: { name: "Leadership" }, sources: [], status: "approved", at });
+    await ctx.db.insert("rubricPages", { workspaceId, runId: runIdRubric, start: 0, batch: postingId, rows: [{ postingId, directionId, oldLevel: "some", newLevel: "strong", stretch: [], newReason: "Training operators" }] });
+    return { id, resumeId, comparisonId, follow, at };
+  });
+  const save = () => t.mutation(internal.compare.saveResult, { comparisonId, index: 1, result: { status: "done", output: { raw: "y".repeat(200000) } } });
+  await save();
+  await save();
+  await a.as.mutation(api.resume.decidePart, { id: resumeId, keep: false });
+  await a.as.mutation(api.pursuits.setStatus, { id, status: "applied" });
+  await a.as.mutation(api.pursuits.setStatus, { id, status: "applied" });
+  await a.as.mutation(api.pursuits.unsnooze, { id });
+  await a.as.mutation(api.followUpEmails.undoSent, { id: follow });
+  await a.as.mutation(api.pursuits.saveAnswer, { id, at: 1, question: "Why now?", answer: "Changed later" });
+  const paginationOpts = { numItems: 1, cursor: null };
+  await expect(b.as.query(api.pursuits.timeline, { id, paginationOpts })).rejects.toThrow("Not found");
+  await expect(b.as.query(api.resume.earlierEdits, { id: resumeId, paginationOpts })).rejects.toThrow("Not found");
+  expect(await b.as.query(api.compare.get, { id: comparisonId })).toBeNull();
+  const { zip, bytes } = await exportOf(t, a.as);
+  const source = await fileIn(zip);
+  expect(source.tables.comparisonOutputs).toHaveLength(2);
+  const split = { ...source.tables, resumeEdits: source.tables.resumeEdits.slice(1) };
+  expect(() => readExport(JSON.stringify({ ...source, tables: split }))).toThrow("missing part of its history");
+  const md = await zip.file(/^Pursuits\/.*\.md$/)[0].async("string");
+  expect(md.indexOf("step 0:")).toBeGreaterThan(0);
+  expect(md.indexOf("step 99:")).toBeGreaterThan(md.indexOf("step 0:"));
+  expect(md).toContain("Changed later");
+  expect(md).not.toContain("sent 0 ");
+  const preview = await choose(t, b.as, bytes);
+  expect(preview).toMatchObject({ status: "ready", error: null });
+  await b.as.mutation(api.yourData.startImport, { importId: preview.id });
+  await settle(t);
+  expect((await b.as.query(api.yourData.status, {})).import).toMatchObject({ status: "done" });
+  const copy = await t.run(async (ctx) => {
+    const p = (await ctx.db.query("pursuits").withIndex("by_workspace", (q) => q.eq("workspaceId", b.w)).unique())!;
+    const r = (await ctx.db.query("resumes").withIndex("by_workspace", (q) => q.eq("workspaceId", b.w)).unique())!;
+    const c = (await ctx.db.query("comparisons").withIndex("by_workspace", (q) => q.eq("workspaceId", b.w)).unique())!;
+    expect((await sentOf(ctx, p))?.answers?.[0].answer.startsWith("sent 0 ")).toBe(true);
+    for (const d of [p, r, c]) expect(getDocumentSize(d), d._id).toBeLessThan(65536);
+    return { id: p._id, resumeId: r._id, comparisonId: c._id };
+  });
+  expect((await t.query(internal.roles.rubricPage, { workspaceId: b.w, start: 0 })).rows).toMatchObject([{ title: "Operations", direction: "Leadership", newReason: "Training operators" }]);
+  const detail = await b.as.query(api.pursuits.get, { id: copy.id });
+  expect(detail.reached).toBe("interviewing");
+  expect(detail.answers.at(-1)?.answer).toBe("Changed later");
+  await expect(b.as.mutation(api.pursuits.saveAnswer, { id: copy.id, question: "Huge", answer: "界".repeat(360000) })).rejects.toThrow("too long to save");
+  expect((await b.as.query(api.pursuits.get, { id: copy.id })).answers.map((x) => x.question)).toEqual(detail.answers.map((x) => x.question));
+  const events = [];
+  const edits = [];
+  for (let cursor: string | null = null;;) {
+    const page: FunctionReturnType<typeof api.pursuits.timeline> = await b.as.query(api.pursuits.timeline, { id: copy.id, paginationOpts: { numItems: 2, cursor } });
+    events.push(...page.page);
+    if (page.isDone) break;
+    cursor = page.continueCursor;
+  }
+  expect(events.filter((e) => e.event === "nextStep").map((e) => e.text!.split(":")[0])).toEqual(Array.from({ length: 100 }, (_, i) => `step ${99 - i}`));
+  expect(events.filter((e) => e.event !== "nextStep").map((e) => e.event)).toEqual(["answer", "status", "status"]);
+  for (let cursor: string | null = null;;) {
+    const page: FunctionReturnType<typeof api.resume.earlierEdits> = await b.as.query(api.resume.earlierEdits, { id: copy.resumeId, paginationOpts: { numItems: 3, cursor } });
+    edits.push(...page.page);
+    if (page.isDone) break;
+    cursor = page.continueCursor;
+  }
+  expect(edits.map((e) => e.at)).toEqual(Array.from({ length: 100 }, (_, i) => 100 - i));
+  await b.as.mutation(api.resume.restorePart, { id: copy.resumeId, at });
+  expect((await t.run((ctx) => ctx.db.get(copy.resumeId)))?.layout?.summary).toBeUndefined();
+  await expect(b.as.mutation(api.resume.restorePart, { id: copy.resumeId, at })).rejects.toThrow("wording changed");
+  expect((await b.as.query(api.compare.get, { id: copy.comparisonId }))?.contenders.map((c) => c.output.raw.length)).toEqual([990000, 200000]);
+  await b.as.mutation(api.pursuits.setStatus, { id: copy.id, status: "preparing" });
+  expect(await t.run((ctx) => ctx.db.query("pursuitMaterials").withIndex("by_pursuit", (q) => q.eq("workspaceId", b.w).eq("pursuitId", copy.id).eq("sent", true)).collect())).toEqual([]);
+  for (const table of ["pursuitEvents", "pursuitMaterials", "resumeEdits", "comparisonOutputs", "rubricPages"]) {
+    await t.run(async (ctx) => { expect((await purgePage(ctx, table, a.w, undefined)).deleted).toBeGreaterThan(0); });
+    expect(await t.run((ctx) => inWorkspace(ctx, table, a.w).first())).toBeNull();
+    expect(await t.run((ctx) => inWorkspace(ctx, table, b.w).first())).not.toBeNull();
+  }
+});
+
+test("operator totals are local: importing usage counts it once here and exporting it carries no accounting marks", async () => {
+  const t = convexTest(schema, modules);
+  const b = await person(t, "B");
+  const usage = {
+    _id: "c".repeat(32), _creationTime: 1, workspaceId: EMPTY.workspace._id, service: "openrouter",
+    purpose: "resume", costUsd: 2, adminUsd: 2, ok: true, at: Date.now(),
+  };
+  const preview = await choose(t, b.as, await zipOf({ [DATA_FILE]: JSON.stringify({ ...EMPTY, tables: { usage: [usage] } }) }));
+  await b.as.mutation(api.yourData.startImport, { importId: preview.id });
+  await settle(t);
+  const totals = await t.run((ctx) => ctx.db.query("adminTotals").collect());
+  expect(totals.filter((r) => r.task === undefined)).toMatchObject([{ workspaceId: b.w, usd: 2, calls: 1 }]);
+  const file = await fileIn((await exportOf(t, b.as)).zip);
+  expect(file.tables.usage[0].costUsd).toBe(2);
+  expect(file.tables.usage[0]).not.toHaveProperty("adminUsd");
+  expect(file.tables).not.toHaveProperty("adminTotals");
+});
 
 test("a workspace exported and imported into a fresh one on another account holds the same data; keys stay behind", async () => {
   const t = convexTest(schema, modules);
@@ -376,3 +511,80 @@ test("an export of exactly as many files as an import opens comes in; one more i
   await settle(t);
   expect((await a.as.query(api.yourData.status, {})).export).toMatchObject({ status: "failed", error: EXPORT_TOO_MANY_FILES });
 }, 600_000);
+
+test("manual postings and the confirmed version travel with an export, even after relinking; a reset clears only the source", async () => {
+  const t = convexTest(schema, modules);
+  const a = await person(t, "Alba");
+  const b = await person(t, "Bea");
+  const companyId = await t.run(({ db }) => db.insert("companies", { workspaceId: a.w, name: "Beta", found: [], at: 0 }));
+  const { id, postingId } = await a.as.mutation(api.pursuits.addPosting, { companyId, manual: { title: "Tutor", description: "Teach geography." } });
+  const manual = { title: "Head tutor", description: "Train tutors." };
+  await a.as.mutation(api.pursuits.attachPosting, { id, expectedPostingId: postingId, manual });
+  const { bytes, zip } = await exportOf(t, a.as);
+  const file = await fileIn(zip);
+  expect(file.tables.postings.map((p) => p.title).sort()).toEqual(["Head tutor", "Tutor"]);
+  expect(file.tables.pursuitPostings).toMatchObject([{ pursuitId: id, ...manual }]);
+  const readable = Object.keys(zip.files).find((name) => name.startsWith("Pursuits/") && name.endsWith(".md"));
+  expect(await zip.file(readable!)!.async("string")).toContain(manual.description);
+  const preview = await choose(t, b.as, bytes);
+  await b.as.mutation(api.yourData.startImport, { importId: preview.id });
+  await settle(t);
+  const [copy] = (await b.as.query(api.pursuits.list, {})).pursuits;
+  expect(copy.id).not.toBe(id);
+  await a.as.mutation(api.accountReset.start, { confirm: "Alba", keys: false });
+  for (let i = 0; i < 500 && (await t.run(async (ctx) => (await ctx.db.query("accountResets").first())?.step)) !== "done"; i++) await settle(t);
+  expect(await t.run((ctx) => inWorkspace(ctx, "pursuitPostings", a.w).collect())).toEqual([]);
+  expect(await b.as.query(api.pursuits.get, { id: copy.id })).toMatchObject({ savedPosting: { ...manual, changed: false } });
+});
+
+test("roles read from job boards are left out of an export unless they're theirs: rated, or something else in it points to them (a pursuit here)", async () => {
+  const t = convexTest(schema, modules);
+  const a = await person(t, "Renata Alvarez");
+  const ids = await t.run(async (ctx) => {
+    const c = await ctx.db.insert("companies", { workspaceId: a.w, name: "Acme", found: [{ via: "hand", at: 0 }], at: 0 });
+    const role = (externalId: string, more = {}) => ctx.db.insert("postings", { workspaceId: a.w, companyId: c, provider: "lever", externalId, url: `https://jobs.lever.co/acme/${externalId}`, title: `Role ${externalId}`, remote: false, firstSeen: 0, lastSeen: 0, ...more });
+    const board = await role("board");
+    const rated = await role("rated", { rating: { value: "interested", at: 1 } });
+    const pursued = await role("pursued");
+    for (const p of [board, rated, pursued]) await ctx.db.insert("postingTexts", { workspaceId: a.w, postingId: p, text: "About the role." });
+    await ctx.db.insert("pursuits", { workspaceId: a.w, postingId: pursued, companyId: c, title: "Role pursued", company: "Acme", status: "preparing", timeline: [{ at: 0, event: "started" }], changedAt: 0, at: 0 });
+    return { board, rated, pursued };
+  });
+  const file = await fileIn((await exportOf(t, a.as)).zip);
+  expect(file.tables.postings.map((p) => p._id).sort()).toEqual([ids.rated, ids.pursued].sort());
+  expect(file.tables.postingTexts.map((x) => x.postingId).sort()).toEqual([ids.rated, ids.pursued].sort());
+}, 120_000);
+
+test("an account can't be reset while an export is being made, so the copy asked for isn't cleared", async () => {
+  const t = convexTest(schema, modules);
+  const a = await person(t, "Renata Alvarez");
+  await t.run((ctx) => ctx.db.insert("exports", { workspaceId: a.w, status: "running", step: "Roles", done: 1, total: 3, beat: 0, at: 0 }));
+  await expect(a.as.mutation(api.accountReset.start, { confirm: "Renata Alvarez", keys: false })).rejects.toThrow(/still being made/);
+});
+
+test("imported spending never forges negative spend, platform allowance or hosted platform totals", async () => {
+  const t = convexTest(schema, modules);
+  const b = await person(t, "B");
+  const now = Date.now();
+  const month = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), 1);
+  const crafted = {
+    ...EMPTY,
+    tables: {
+      aiSpend: [{ _id: "d".repeat(32), _creationTime: 1, workspaceId: EMPTY.workspace._id, month, shard: 0, usd: -5000, held: -100, platformUsd: -5000, platformHeld: -50 }],
+      usage: [{ _id: "e".repeat(32), _creationTime: 1, workspaceId: EMPTY.workspace._id, service: "openrouter", purpose: "resume", costUsd: -10, platform: true, state: "reserved", reservedUsd: 50, ok: true, at: now }],
+    },
+  };
+  const preview = await choose(t, b.as, await zipOf({ [DATA_FILE]: JSON.stringify(crafted) }));
+  await b.as.mutation(api.yourData.startImport, { importId: preview.id });
+  await settle(t);
+  const spend = await t.run((ctx) => ctx.db.query("aiSpend").withIndex("by_workspace_month", (q) => q.eq("workspaceId", b.w).eq("month", month)).collect());
+  expect(spend).toMatchObject([{ usd: 0, held: 0 }]);
+  expect(spend[0]).not.toHaveProperty("platformUsd");
+  expect(spend[0]).not.toHaveProperty("platformHeld");
+  const [u] = await t.run((ctx) => ctx.db.query("usage").withIndex("by_workspace_service_at", (q) => q.eq("workspaceId", b.w)).collect());
+  expect(u).toMatchObject({ costUsd: 0, state: "settled" });
+  expect(u).not.toHaveProperty("platform");
+  expect(u).not.toHaveProperty("reservedUsd");
+  const totals = await t.run((ctx) => ctx.db.query("adminTotals").collect());
+  for (const row of totals) expect(row.platformUsd).toBe(0);
+});

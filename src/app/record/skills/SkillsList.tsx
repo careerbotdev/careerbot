@@ -77,6 +77,8 @@ export function GatherLine({ last, cost, onGather }: { last: Data["last"]; cost:
         Gathering…
       </div>
     );
+  if (last?.status === "paused")
+    return <div role="status" className="border-b px-4 py-2 text-body-sm leading-body-sm text-muted">Gathering is paused. {last.error}</div>;
   if (last?.status !== "failed") return null;
   return (
     <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-1.5">

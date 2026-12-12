@@ -9,15 +9,30 @@ export type Project = Extract<Row, { kind: "project" }>;
 export type Role = Extract<Row, { kind: "role" }>;
 export type Fact = Extract<Row, { kind: "fact" }>;
 
-// What each action on a project does, in the same words wherever it's offered: its header, its ⋯ menu, its row's menu.
-export const APPROVES = "Adds the project to your record. Its facts are reviewed one by one.";
-export const REJECTS = "Rejects the project and sets its unreviewed facts aside.";
-export const REJECTS_NOTED = { detail: `${REJECTS} Asks why first.`, note: "Free · Undo with U · Why steers what’s proposed next" };
-export const RESTORES = "Puts the project back in your record, with the facts set aside with it, for review.";
-export const EDITS = "Corrects its name, summary and dates. Saving approves it.";
 // Said wherever a repository read starts.
 export const SENDS_FILES = "File contents are sent to the AI model you chose.";
-export const READS_AGAIN = `Reads the repository again. Only new facts are added; what you rejected stays rejected. ${SENDS_FILES}`;
+
+// What each action on a project does, in the same words wherever it's offered: its header, its ⋯ menu, its row's menu.
+// With facts off (convex/factsSwitch) a read writes the project's story instead of facts.
+export function projectWords(facts: boolean) {
+  const REJECTS = facts ? "Rejects the project and sets its unreviewed facts aside." : "Rejects the project. Its story stays in Story.";
+  return {
+    APPROVES: facts ? "Adds the project to your record. Its facts are reviewed one by one." : "Adds the project to your record.",
+    REJECTS,
+    REJECTS_NOTED: { detail: `${REJECTS} Asks why first.`, note: "Free · Undo with U · Why steers what’s proposed next" },
+    RESTORES: facts ? "Puts the project back in your record, with the facts set aside with it, for review." : "Puts the project back in your record, for review.",
+    READS_AGAIN: facts
+      ? `Reads the repository again. Only new facts are added; what you rejected stays rejected. ${SENDS_FILES}`
+      : `Reads the repository again for its summary and stack, and writes its story if it has none. A story it has stays as you left it. ${SENDS_FILES}`,
+    // The GitHub pane's Read button, and the line beside it.
+    READS_PICKED: facts
+      ? `Reads each repository you picked into a project with its facts, for you to review. Only new facts are added. ${SENDS_FILES}`
+      : `Reads each repository you picked into a project for you to review, with its story told from the repository, yours to edit. ${SENDS_FILES}`,
+    READ_LINE: facts ? "Only new facts are added." : "Each project gets a story, yours to edit.",
+    STAYS: (kept: number) => `Your ${kept === 1 ? `project${facts ? " and its facts" : ""} stays` : `${kept} projects${facts ? " and their facts" : ""} stay`} in your record.`,
+  };
+}
+export const EDITS = "Corrects its name, summary and dates. Saving approves it.";
 export const OPENS_REPO = "Opens the repository on GitHub.";
 export const CHOOSES_REPOS = "Opens GitHub to choose which repositories CareerBot can see.";
 

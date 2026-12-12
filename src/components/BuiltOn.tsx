@@ -10,10 +10,10 @@ import { Popover } from "./Popover";
 import { StatusTag } from "./StatusTag";
 import { useSmall } from "./useSmall";
 
-// What something CareerBot wrote rests on: an approved or proposed fact, or a quote from a story or note. `source`
-// is the muted line that says where it's from ("Fact · Ironbridge Logistics", "Ironbridge story · written Sep 8"). `href` or `onOpen`
-// opens it where it lives. `rework`: asks for a new wording of the fact with their comment (a peek offers "Rewrite
-// this fact…" for it).
+// What something CareerBot wrote rests on: a quote from a story or note, or (on lines from before stories were the
+// record) an approved or proposed fact. `source` is the muted line that says where it's from ("Ironbridge story ·
+// version 2", "Fact · Ironbridge Logistics"). `href` or `onOpen` opens it where it lives. `rework`: asks for a new
+// wording of the fact with their comment (a peek offers "Rewrite this fact…" for it).
 export type BuiltOnSource = {
   kind: "fact" | "quote";
   text: string;

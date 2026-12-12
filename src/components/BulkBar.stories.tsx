@@ -85,3 +85,17 @@ export const NoneSelected: Story = {
     </div>
   ),
 };
+
+export const CompanyNeedsKeepAnyway: Story = {
+  name: "Company ratings requiring Keep anyway",
+  args: {
+    count: 3,
+    actions: [
+      { label: "Target", keys: "A", primary: true, reason: "Choose Keep anyway for the selected companies set aside by your goals first.", onSelect: () => {} },
+      { label: "Maybe", keys: "M", reason: "Choose Keep anyway for the selected companies set aside by your goals first.", onSelect: () => {} },
+      { label: "Not for me", keys: "R", detail: "Sets aside every selected company, including goals misfits.", note: "Free · Undo with U", onSelect: () => {} },
+    ],
+    onDone: () => {},
+  },
+  render: (args) => <div className="max-w-[650px]"><BulkBar {...args} /></div>,
+};

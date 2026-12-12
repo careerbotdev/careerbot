@@ -7,6 +7,7 @@ import { Icons } from "@/components/icons";
 import { Logo } from "@/components/Logo";
 import { Tooltip } from "@/components/Tooltip";
 import { SignInScene } from "./site/mockups/Hero";
+import { FOOTER, SIGN_IN } from "./site/words";
 
 // The parts every signed-out screen is made of (Sign in in Paper's Website v3 — Calm; Self-hosted — … boards on
 // Self-hosting and getting started): the logo, the hero scene beside the form on a large screen (above it on a phone),
@@ -152,5 +153,22 @@ export function OAuthButtons({ methods, going, invited, onSignIn }: { methods: r
           </Button>
         ))}
     </div>
+  );
+}
+
+// careerbot.dev's sign-in and invite screens: signing in accepts the Terms and the Privacy page.
+export function Agreement() {
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 pt-4 text-site-note leading-site-note text-muted">
+      {SIGN_IN.agree.before}
+      <a href={FOOTER.terms.href} className={linkLook}>
+        {FOOTER.terms.label}
+      </a>
+      {SIGN_IN.agree.and}
+      <a href={FOOTER.privacy.href} className={linkLook}>
+        {FOOTER.privacy.label}
+      </a>
+      <span className="-ml-1.5">{SIGN_IN.agree.after}</span>
+    </p>
   );
 }

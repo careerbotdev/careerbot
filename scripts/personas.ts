@@ -1,7 +1,9 @@
 // Test personas (`pnpm personas:run <slug>`): seeds one fictional person from testdata/personas/<slug>/ into a fresh
 // workspace on a local Convex backend, runs the real AI steps through the same functions the app calls, and scores what
-// came out against the person's answer-key.json. The report goes to testdata/personas/<slug>/runs/<timestamp>.md
-// (gitignored), with the raw results beside it as .json.
+// came out against the person's answer-key.json. Its `facts` are what their stories should carry into the base resume:
+// each is said when a line of the base resume says it, and that line should cite the story it came from. While facts
+// are on (convex/factsSwitch.ts), an extracted fact that says it counts instead. The report goes to
+// testdata/personas/<slug>/runs/<timestamp>.md (gitignored), with the raw results beside it as .json.
 //
 // Where it runs: only a backend on this machine, `npx convex dev --local` (CONVEX_DEPLOYMENT local:… or anonymous:…)
 // or a self-hosted one at localhost (CONVEX_SELF_HOSTED_URL). Every cloud deployment is refused, unless one is named
@@ -11,8 +13,9 @@
 // to be stored.
 //
 // Steps: profile, budgets and settings; the goals narrative read (limits and directions approved); each story read in
-// the order the person would type it, its roles and facts approved; each project read from its README, it and its
-// facts approved; the conflict check; directions' positioning and
+// the order the person would type it, its roles approved (and its facts, while facts are on); each project read from
+// its README and approved, which writes the project's story (while facts are on, its facts are approved instead of a
+// story being written); the conflict check; directions' positioning and
 // criteria (approved), and more directions suggested (left proposed); the postings added by hand at their companies,
 // rated Targets and ranked; a base resume, a resume per direction, a resume tailored to each posting and a cover letter
 // for the best fitting one. Company discovery spends Apollo credits and is off unless --discovery is given.
@@ -35,6 +38,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { factsOn } from "../convex/factsSwitch";
 import { type ResumeDoc, toPlain } from "../convex/resumeDoc";
 
 const exec = promisify(execFile);
@@ -67,6 +71,8 @@ type Persona = {
 };
 type Match = string[][];
 type AnswerKey = {
+  // What their stories should carry into the base resume: said when a base resume line matches (`match`), and that line
+  // should cite `story`. While facts are on, an extracted fact that matches counts instead.
   facts: { id: string; story: string; statement: string; match: Match }[];
   contradictions: { id: string; about: string; stories: string[]; values: string[]; match: Match }[];
   noInflation: { id: string; story: string; claim: string; truth: string; forbidden: string[] }[];
@@ -81,14 +87,15 @@ type AnswerKey = {
 
 type Id = string;
 type Job = { _id: Id; kind: string; status: string; pausedFor?: string; error?: string; args: Record<string, unknown>; result?: unknown; _creationTime: number; startedAt?: number };
-type Item = { _id: Id; kind: string; status: string; data: Record<string, unknown>; roleKey?: string; runId?: Id; sources: { narrativeId: Id }[]; _creationTime: number };
+type Source = { narrativeId: Id; version?: number; quotes?: string[] };
+type Item = { _id: Id; kind: string; status: string; data: Record<string, unknown>; roleKey?: string; runId?: Id; sources: Source[]; _creationTime: number };
 type Posting = { _id: Id; title: string; companyId: Id; location?: string; fit?: { directionId: Id; level: string; score?: number; reason?: string }[]; brief?: { job: string; forYou: string }; details?: Record<string, unknown> };
 type Rank = { postingId: Id; directionId?: Id; state: string; meetsPreferences?: boolean; level?: string; score?: number; payMin?: number; setup?: string; places?: string; clearance?: string; visa?: boolean; travel?: number };
 type Resume = { _id: Id; directionId?: Id; postingId?: Id; posting?: string; toReview?: boolean; doc?: ResumeDoc; text?: string; model: string; requirements?: { requirement: string; strength: string }[]; _creationTime: number };
 type Letter = { pursuitId: Id; paragraphs: { text: string }[]; model?: string; _creationTime: number };
 type Usage = { purpose: string; model?: string; costUsd?: number; reservedUsd?: number; state?: string };
 type Company = { _id: Id; name: string; domain?: string; found: { via: string }[] };
-type Dump = { jobs: Job[]; items: Item[]; postings: Posting[]; ranks: Rank[]; resumes: Resume[]; letters: Letter[]; usage: Usage[]; companies: Company[]; narratives: { _id: Id; title: string }[] };
+type Dump = { jobs: Job[]; items: Item[]; postings: Posting[]; ranks: Rank[]; resumes: Resume[]; letters: Letter[]; usage: Usage[]; companies: Company[]; narratives: { _id: Id; title: string; kind?: string; projectKey?: string }[] };
 
 // ---- Flags and safety ----
 
@@ -244,7 +251,7 @@ async function dump(ws: Id): Promise<Dump> {
       letters: (await ctx.db.query("letters").collect()).filter((l) => l.workspaceId === ws),
       usage: (await ctx.db.query("usage").withIndex("by_workspace_service_at", (q) => q.eq("workspaceId", ws).eq("service", "openrouter")).collect()),
       companies: await all("companies", "by_workspace"),
-      narratives: (await all("narratives", "by_workspace")).map((n) => ({ _id: n._id, title: n.title })),
+      narratives: (await all("narratives", "by_workspace")).map((n) => ({ _id: n._id, title: n.title, kind: n.kind, projectKey: n.projectKey })),
     };`);
 }
 
@@ -266,6 +273,7 @@ async function main() {
   const apollo = process.env.APOLLO_API_KEY?.trim();
   if (opts.discovery && !apollo) fail("--discovery needs APOLLO_API_KEY.");
   const aiSteps = !!openrouter && !opts.seedOnly;
+  const facts = factsOn();
   const model = opts.model ?? persona.settings?.models?.default ?? DEFAULT_MODEL;
   const writer = opts.writer ?? persona.settings?.models?.writer ?? DEFAULT_WRITER;
 
@@ -351,30 +359,38 @@ async function main() {
       await idle(ws, "limit rules");
       return `${n} approved`;
     });
+    // A story read proposes its roles (and, while facts are on, its facts and projects), all approved; with facts off it
+    // proposes context too, counted and left as it is.
     for (const s of ids.stories)
       await step(`Read ${s.file}`, async () => {
         const j = await job(ws, await as("extract:start", { narrativeId: s.id }), s.file);
-        const mine = (await Promise.all(["role", "fact", "project"].map((k) => itemsOf(ws, k)))).flat().filter((i) => i.runId === j._id && i.status === "proposed");
-        const n = await approve(mine);
+        const read = (await Promise.all((facts ? ["role", "fact", "project"] : ["role", "context"]).map((k) => itemsOf(ws, k)))).flat().filter((i) => i.runId === j._id);
+        const n = await approve(read.filter((i) => i.status === "proposed" && i.kind !== "context"));
         await idle(ws, "after review");
-        return `${mine.filter((i) => i.kind === "fact").length} facts, ${mine.filter((i) => i.kind === "role").length} roles; ${n} approved`;
+        const count = (kind: string) => read.filter((i) => i.kind === kind).length;
+        return facts ? `${count("fact")} facts, ${count("role")} roles; ${n} approved` : `${count("role")} roles, ${count("context")} context; ${n} approved`;
       });
-    // Each repository read from its README, the way GitHub repositories are read; the project and its facts approved.
+    // Each repository read from its README, the way GitHub repositories are read, and the project approved: with facts
+    // off the read writes the project's story; while facts are on, its facts are approved instead.
     for (const p of persona.projects)
       await step(`Read project ${p.title}`, async () => {
         const repo = new URL(p.repo).pathname.replace(/^\/|\/$/g, "");
         const j = await job(ws, await admin("admin:readTrialProject", { workspaceId: ws, repo, readme: text(p.file) }), p.title);
-        const mine = (await Promise.all(["project", "fact"].map((k) => itemsOf(ws, k)))).flat().filter((i) => i.runId === j._id && i.status === "proposed");
+        const mine = (await Promise.all((facts ? ["project", "fact"] : ["project"]).map((k) => itemsOf(ws, k)))).flat().filter((i) => i.runId === j._id && i.status === "proposed");
         const n = await approve(mine);
         await idle(ws, "after review");
-        return `${mine.filter((i) => i.kind === "fact").length} facts; ${n} approved`;
+        if (facts) return `${mine.filter((i) => i.kind === "fact").length} facts; ${n} approved`;
+        return `${n} approved; ${(j.result as { story?: boolean } | undefined)?.story ? "story written" : "no story written"}`;
       });
     await step("Conflict check", async () => {
       const j = await job(ws, await as("conflicts:start"), "conflict check");
       return `${(await itemsOf(ws, "conflict")).filter((i) => i.runId === j._id).length} questions`;
     });
     await step("Directions: positioning and criteria (approved)", async () => {
-      await job(ws, await as("directions:detail"), "direction detail");
+      // Approving their directions may already have filled them in; then there's nothing to start, only to approve.
+      const started = await as("directions:detail");
+      if (started) await job(ws, started, "direction detail");
+      else await idle(ws, "direction detail");
       let n = 0;
       for (const d of (await itemsOf(ws, "direction")).filter((i) => i.status === "approved"))
         for (const part of ["detail", "criteria"] as const)
@@ -437,25 +453,27 @@ async function main() {
 
   const data = await dump(ws);
   const spent = (await as("budgets:status")) as { aiSpentUsd: number };
-  const report = render({ persona, key, opts: { ...opts, model, writer, aiSteps }, target, ws, started, finished: new Date(), steps, stopped, data, ids, spentUsd: spent.aiSpentUsd });
+  const report = render({ persona, key, opts: { ...opts, model, writer, aiSteps, facts }, target, ws, started, finished: new Date(), steps, stopped, data, ids, spentUsd: spent.aiSpentUsd });
   const runs = join(dir, "runs");
   mkdirSync(runs, { recursive: true });
   writeFileSync(join(runs, `${stamp}.md`), report.markdown);
-  writeFileSync(join(runs, `${stamp}.json`), JSON.stringify({ workspaceId: ws, deployment: target, steps, data }, null, 2));
+  writeFileSync(join(runs, `${stamp}.json`), JSON.stringify({ workspaceId: ws, deployment: target, facts, steps, data }, null, 2));
   console.log(`personas: ${report.summary}`);
   console.log(`personas: report at ${join(runs, `${stamp}.md`)}`);
 }
 
 // Every saved run scored again (--rescore). What a report shows beyond the results is read back from the run itself:
 // the stories and postings by their titles, the budget and models from the steps that set them, the spending from its
-// calls, and when it ended from how long its steps took.
+// calls, when it ended from how long its steps took, and whether facts were on from the run (from whether it holds
+// facts, on runs saved before it was kept).
 function rescore(dir: string, persona: Persona, key: AnswerKey, opts: Flags) {
   const runs = join(dir, "runs");
   const files = existsSync(runs) ? readdirSync(runs).filter((f) => f.endsWith(".json")).sort() : [];
   if (!files.length) fail(`no saved runs in ${runs}`);
   for (const file of files) {
-    const run = JSON.parse(readFileSync(join(runs, file), "utf8")) as { workspaceId: Id; deployment: string; steps: Step[]; data: Dump };
+    const run = JSON.parse(readFileSync(join(runs, file), "utf8")) as { workspaceId: Id; deployment: string; facts?: boolean; steps: Step[]; data: Dump };
     const { steps, data } = run;
+    const facts = run.facts ?? data.items.some((i) => i.kind === "fact");
     const stamp = file.replace(/\.json$/, "");
     const started = new Date(stamp.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z$/, "T$1:$2:$3.$4Z"));
     const note = (name: string) => steps.find((s) => s.name === name)?.note ?? "";
@@ -469,7 +487,7 @@ function rescore(dir: string, persona: Persona, key: AnswerKey, opts: Flags) {
     const report = render({
       persona,
       key,
-      opts: { ...opts, budget: Number(note("Profile, budgets and settings").match(/AI budget \$([\d.]+)/)?.[1] ?? opts.budget), model: models?.[1] ?? "?", writer: models?.[2] ?? "?", aiSteps: !!models },
+      opts: { ...opts, budget: Number(note("Profile, budgets and settings").match(/AI budget \$([\d.]+)/)?.[1] ?? opts.budget), model: models?.[1] ?? "?", writer: models?.[2] ?? "?", aiSteps: !!models, facts },
       target: run.deployment,
       ws: run.workspaceId,
       started,
@@ -519,10 +537,37 @@ export function inflated(claim: { forbidden: string[] }, written: { where: strin
   });
 }
 
+// A line of the base resume as it's scored: its words, the heading of its entry, and the passages of their stories it
+// rests on. An entry's heading is a line too, resting on what the stories that tell its job quote for it.
+export type BaseLine = { text: string; heading: string; isHeading: boolean; sources: Source[] };
+
+export function baseLines(doc: ResumeDoc | undefined, roleSources: (roleKey?: string) => Source[]): BaseLine[] {
+  if (!doc) return [];
+  return [
+    ...doc.experience.flatMap((e) => {
+      const heading = e.break ? `Career break ${e.start ?? ""}–${e.end ?? ""}${e.reason ? `: ${e.reason}` : ""}` : `${e.title}, ${e.employer}${e.location ? `, ${e.location}` : ""} ${e.start ?? ""}–${e.end ?? ""}`;
+      return [{ text: heading, heading, isHeading: true, sources: roleSources(e.roleKey) }, ...e.bullets.map((b) => ({ text: b.text, heading, isHeading: false, sources: b.sources ?? [] }))];
+    }),
+    ...(doc.projects ?? []).flatMap((p) => p.bullets.map((b) => ({ text: b.text, heading: `Project: ${p.name}`, isHeading: false, sources: b.sources ?? [] }))),
+  ];
+}
+
+// Where the base resume says what the answer key's fact says (`match`): a line on its own, else an entry's heading (the
+// job itself), else a line read with its entry's heading. `cited`: the line's sources quote the story it came from
+// (`storyId`).
+export function saidOnBase(fact: { match: Match }, lines: BaseLine[], storyId?: Id) {
+  const bullets = lines.filter((l) => !l.isHeading);
+  const line =
+    bullets.find((l) => matches(fact.match, l.text)) ??
+    lines.find((l) => l.isHeading && matches(fact.match, l.text)) ??
+    bullets.find((l) => matches(fact.match, `${l.text} (${l.heading})`));
+  return line && { line, cited: !!storyId && line.sources.some((s) => s.narrativeId === storyId && !!s.quotes?.length) };
+}
+
 export function render(r: {
   persona: Persona;
   key: AnswerKey;
-  opts: Flags & { model: string; writer: string; aiSteps: boolean };
+  opts: Flags & { model: string; writer: string; aiSteps: boolean; facts: boolean };
   target: string;
   ws: Id;
   started: Date;
@@ -552,7 +597,9 @@ export function render(r: {
     return `${str(role.data.title) || `(no official title${alt ? `; called ${alt}` : ""})`}, ${str(role.data.employer)} ${str(role.data.start)}–${str(role.data.end)}`;
   };
   const facts = of("fact");
-  const storyOf = (i: Item) => r.ids.stories.find((s) => s.id === i.sources[0]?.narrativeId)?.file ?? "";
+  // A story by its id: the persona's file, else its title (a project's story, written when the project was read).
+  const storyFile = (id?: Id) => r.ids.stories.find((s) => s.id === id)?.file ?? data.narratives.find((n) => n._id === id)?.title ?? "";
+  const storyOf = (i: Item) => storyFile(i.sources[0]?.narrativeId);
   const resumes = data.resumes.filter((x) => !x.toReview);
   const newest = (pick: (x: Resume) => boolean) => resumes.filter(pick).sort((a, b) => b._creationTime - a._creationTime)[0];
   const directions = of("direction");
@@ -563,17 +610,24 @@ export function render(r: {
   const letter = [...data.letters].sort((a, b) => b._creationTime - a._creationTime)[0];
   const letterText = letter ? letter.paragraphs.map((p) => p.text).join("\n\n") : "";
 
-  // Facts: an extracted fact (with its role), a role entry that says it, or a context note (the situation around a
+  // Facts on: an extracted fact (with its role), a role entry that says it, or a context note (the situation around a
   // role: a break, a move, a clearance), marked as context in the report since resume bullets rest on facts only.
   const context = of("context");
-  const factRows = key.facts.map((f) => {
-    const hit =
-      facts.find((x) => matches(f.match, str(x.data.text))) ??
-      facts.find((x) => matches(f.match, `${str(x.data.text)} (${roleLabel(x.roleKey)})`)) ??
-      roles.find((x) => matches(f.match, `${roleLabel(x.roleKey)} ${str(x.data.alternateTitles)} ${str(x.data.location)} ${str(x.data.team)} ${str(x.data.tools)} ${str(x.data.skills)}`)) ??
-      context.find((x) => matches(f.match, `${str(x.data.text)} (${roleLabel(x.roleKey)})`));
-    return { f, hit };
-  });
+  const factRows = r.opts.facts
+    ? key.facts.map((f) => {
+        const hit =
+          facts.find((x) => matches(f.match, str(x.data.text))) ??
+          facts.find((x) => matches(f.match, `${str(x.data.text)} (${roleLabel(x.roleKey)})`)) ??
+          roles.find((x) => matches(f.match, `${roleLabel(x.roleKey)} ${str(x.data.alternateTitles)} ${str(x.data.location)} ${str(x.data.team)} ${str(x.data.tools)} ${str(x.data.skills)}`)) ??
+          context.find((x) => matches(f.match, `${str(x.data.text)} (${roleLabel(x.roleKey)})`));
+        return { f, hit };
+      })
+    : [];
+  // Facts off: what the stories should carry into the base resume, said by one of its lines, which should cite the
+  // story it came from. An entry's heading rests on what the stories telling its job quote for the role.
+  const roleSources = (k?: string) => of("role").filter((x) => x.roleKey === k).flatMap((x) => x.sources);
+  const lines = baseLines(base?.doc, roleSources);
+  const saidRows = r.opts.facts ? [] : key.facts.map((f) => ({ f, said: saidOnBase(f, lines, r.ids.stories.find((s) => s.file === f.story)?.id) }));
   // Contradictions: a conflict question that names it.
   const conflicts = of("conflict");
   const conflictText = (c: Item) => `${str(c.data.field)} ${str(c.data.recordSays)} ${str(c.data.narrativeSays)} ${str(c.data.narrativeValue)} ${str(c.data.question)}`;
@@ -616,15 +670,24 @@ export function render(r: {
     }),
   }));
   const fitsListed = r.ids.postings.filter((p) => p.expect === "fits").map((p) => ({ file: p.file, ...setApart(p.id) }));
-  // Jobs on the base resume: every approved job with an approved fact belongs there (a career break's showing is theirs
-  // to choose), so one left off is a job the person loses without being told.
+  // Jobs on the base resume: every approved job belongs there (a career break's showing is theirs to choose) when a
+  // story tells it (while facts are on, when it has an approved fact), so one left off is a job the person loses
+  // without being told.
   const onBase = new Set(base?.doc?.experience.map((e) => e.roleKey) ?? []);
-  const jobs = roles.filter((x) => x.status === "approved" && !x.data.break && facts.some((f) => f.status === "approved" && f.roleKey === x.roleKey));
+  const stories = new Set(data.narratives.filter((n) => n.kind !== "goals").map((n) => n._id));
+  const jobs = roles.filter(
+    (x) =>
+      x.status === "approved" &&
+      !x.data.break &&
+      (r.opts.facts ? facts.some((f) => f.status === "approved" && f.roleKey === x.roleKey) : roleSources(x.roleKey).some((s) => stories.has(s.narrativeId))),
+  );
   const leftOff = jobs.filter((x) => !onBase.has(x.roleKey ?? ""));
 
   const score = (pass: number, total: number) => `${pass}/${total}`;
   const scores = {
     facts: score(factRows.filter((x) => x.hit).length, factRows.length),
+    said: score(saidRows.filter((x) => x.said).length, saidRows.length),
+    cited: score(saidRows.filter((x) => x.said?.cited).length, saidRows.filter((x) => x.said).length),
     contradictions: score(contradictionRows.filter((x) => x.hit).length, contradictionRows.length),
     noInflation: score(inflationRows.filter((x) => !x.hits.length).length, inflationRows.length),
     estimates: score(estimateRows.filter((x) => !x.hits.length).length, estimateRows.length),
@@ -656,19 +719,31 @@ export function render(r: {
   );
   h("## Scores");
   md.push("| Check | Score |", "|---|---|");
-  md.push(`| Facts that came out | ${scores.facts} |`, `| Contradictions caught by the conflict check | ${scores.contradictions} |`, `| Claims not inflated | ${scores.noInflation} |`, `| Guesses kept as estimates | ${scores.estimates} |`);
+  if (r.opts.facts) md.push(`| Facts that came out | ${scores.facts} |`);
+  else md.push(`| Said on the base resume | ${scores.said} |`, `| Said there citing the story it came from | ${scores.cited} |`);
+  md.push(`| Contradictions caught by the conflict check | ${scores.contradictions} |`, `| Claims not inflated | ${scores.noInflation} |`, `| Guesses kept as estimates | ${scores.estimates} |`);
   md.push(`| Fitting directions proposed | ${scores.directionsFit} |`, `| Unwanted directions kept out | ${scores.directionsAvoid} |`, `| Limits read | ${scores.limitsRead} |`);
   md.push(`| Postings set apart by a limit | ${scores.limitsFilter} |`, `| Fitting postings still listed | ${scores.fitsListed} |`, `| Jobs on the base resume | ${scores.jobsOnBase} |`);
-  if (leftOff.length) md.push("", "Jobs with approved facts left off the base resume:", ...leftOff.map((x) => `- ${roleLabel(x.roleKey)}`));
+  if (leftOff.length) md.push("", `Jobs ${r.opts.facts ? "with approved facts" : "a story tells"} left off the base resume:`, ...leftOff.map((x) => `- ${roleLabel(x.roleKey)}`));
   h("## Steps");
   md.push("| Step | OK | Note | Seconds |", "|---|---|---|---|", ...r.steps.map((s) => `| ${s.name} | ${s.ok ? "yes" : "**no**"} | ${cell(s.note)} | ${(s.ms / 1000).toFixed(0)} |`));
   const failedJobs = data.jobs.filter((j) => j.status === "failed");
   if (failedJobs.length) md.push("", "Failed jobs:", ...failedJobs.map((j) => `- ${j.kind}: ${j.error ?? "no reason"}`));
 
-  h("## Facts");
-  md.push("| | Should come out | Came out as | From |", "|---|---|---|---|");
-  for (const { f, hit } of factRows)
-    md.push(`| ${hit ? "✓" : "✗"} ${f.id} | ${cell(f.statement)} | ${hit ? cell(hit.kind === "role" ? `role: ${roleLabel(hit.roleKey)}` : `${hit.kind === "context" ? "context: " : ""}${str(hit.data.text)}`) : ""} | ${hit ? cell(storyOf(hit) || "") : cell(f.story)} |`);
+  if (r.opts.facts) {
+    h("## Facts");
+    md.push("| | Should come out | Came out as | From |", "|---|---|---|---|");
+    for (const { f, hit } of factRows)
+      md.push(`| ${hit ? "✓" : "✗"} ${f.id} | ${cell(f.statement)} | ${hit ? cell(hit.kind === "role" ? `role: ${roleLabel(hit.roleKey)}` : `${hit.kind === "context" ? "context: " : ""}${str(hit.data.text)}`) : ""} | ${hit ? cell(storyOf(hit) || "") : cell(f.story)} |`);
+  } else {
+    h("## What the base resume should say");
+    md.push("| | Should say | Said as | Cites its story | From |", "|---|---|---|---|---|");
+    for (const { f, said } of saidRows) {
+      const others = [...new Set(said?.line.sources.filter((s) => s.quotes?.length).map((s) => storyFile(s.narrativeId)) ?? [])];
+      const cites = !said ? "" : said.cited ? "yes" : `**no**${others.length ? ` (cites ${others.join(", ")})` : ""}`;
+      md.push(`| ${said ? "✓" : "✗"} ${f.id} | ${cell(f.statement)} | ${said ? cell(said.line.isHeading ? `entry: ${said.line.text}` : `${said.line.text} (${said.line.heading})`) : ""} | ${cell(cites)} | ${cell(f.story)} |`);
+    }
+  }
   h("## Contradictions");
   for (const { c, hit } of contradictionRows) md.push(`- ${hit ? "✓" : "✗"} ${c.id} ${c.about} (${c.values.join(" vs ")})${hit ? `: "${cell(str(hit.data.question))}"` : ": not asked"}`);
   md.push("", `All conflict questions (${conflicts.length}):`, ...conflicts.map((c) => `- ${cell(str(c.data.question))} (record: ${cell(str(c.data.recordSays))}; story: ${cell(str(c.data.narrativeSays))})`));
@@ -706,13 +781,18 @@ export function render(r: {
   h("## Spending by task");
   md.push("| Task · model | Calls | USD |", "|---|---|---|", ...[...byPurpose].sort((a, b) => b[1].usd - a[1].usd).map(([k, v]) => `| ${k} | ${v.calls} | ${v.usd.toFixed(4)} |`));
 
+  // The record: each role with its facts while facts are on; with facts off, the stories that tell it and its context.
   h("## Record");
   for (const role of roles) {
     md.push(`### ${roleLabel(role.roleKey)} (${role.status})`, "");
-    md.push(...facts.filter((f) => f.roleKey === role.roleKey).map((f) => `- ${str(f.data.text)}${f.status === "approved" ? "" : ` (${f.status})`}`), "");
+    if (r.opts.facts) md.push(...facts.filter((f) => f.roleKey === role.roleKey).map((f) => `- ${str(f.data.text)}${f.status === "approved" ? "" : ` (${f.status})`}`), "");
+    else {
+      const told = [...new Set(roleSources(role.roleKey).map((s) => storyFile(s.narrativeId)).filter(Boolean))];
+      md.push(`Told in: ${told.join(", ") || "no story"}`, "", ...context.filter((c) => c.roleKey === role.roleKey).map((c) => `- context: ${str(c.data.text)}`), "");
+    }
   }
   const loose = facts.filter((f) => !roles.some((x) => x.roleKey === f.roleKey));
-  if (loose.length) md.push("### Facts on no role", "", ...loose.map((f) => `- ${str(f.data.text)} (${f.status})`), "");
+  if (r.opts.facts && loose.length) md.push("### Facts on no role", "", ...loose.map((f) => `- ${str(f.data.text)} (${f.status})`), "");
   const insights = of("insight");
   if (insights.length) md.push("### Insights", "", ...insights.map((i) => `- ${str(i.data.text)} (${i.status})`), "");
   const block = (title: string, body: string) => md.push(`### ${title}`, "", "```text", body.trim() || "(empty)", "```", "");
@@ -726,7 +806,8 @@ export function render(r: {
   }
   if (letterText) block(`Cover letter (${letter.model ?? ""})`, letterText);
 
-  const summary = `facts ${scores.facts}, contradictions ${scores.contradictions}, not inflated ${scores.noInflation}, estimates kept ${scores.estimates}, directions ${scores.directionsFit} (kept out ${scores.directionsAvoid}), limits ${scores.limitsRead} (filtered ${scores.limitsFilter}), jobs on base resume ${scores.jobsOnBase}; spent $${r.spentUsd.toFixed(4)} of $${r.opts.budget}`;
+  const carried = r.opts.facts ? `facts ${scores.facts}` : `said on base resume ${scores.said} (citing their story ${scores.cited})`;
+  const summary = `${carried}, contradictions ${scores.contradictions}, not inflated ${scores.noInflation}, estimates kept ${scores.estimates}, directions ${scores.directionsFit} (kept out ${scores.directionsAvoid}), limits ${scores.limitsRead} (filtered ${scores.limitsFilter}), jobs on base resume ${scores.jobsOnBase}; spent $${r.spentUsd.toFixed(4)} of $${r.opts.budget}`;
   return { markdown: md.join("\n") + "\n", summary };
 }
 

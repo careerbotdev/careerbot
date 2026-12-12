@@ -5,7 +5,10 @@ import { type MutationCtx, query } from "./_generated/server";
 import { mutation } from "./functions";
 import { type ItemOf, projectKeyOf } from "./itemShapes";
 import { sourceCheck } from "./recordContext";
+import { factsOn } from "./factsSwitch";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
+import { syncSoon } from "./driveSoon";
+import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
 
 // Their narratives (career and notes) and projects are the sources of the record, and the Record page acts on each one
 // in one place. Rejecting a source sets aside what it proposed that wasn't reviewed yet (status "setAside": not a
@@ -20,11 +23,13 @@ const itemsIn = (ctx: MutationCtx, workspaceId: Doc<"narratives">["workspaceId"]
   ctx.db.query("items").withIndex("by_workspace_kind_status", (q) => q.eq("workspaceId", workspaceId)).collect();
 const cites = (i: Doc<"items">, narrativeId: Doc<"narratives">["_id"]) => i.sources.some((s) => s.narrativeId === narrativeId);
 
-// An insight rests on the facts it cites, not on a narrative or project of its own. When a source is rejected, a
-// proposed insight citing one of its facts is set aside too once none of its cited facts still counts (another live
-// fact keeps it); restoring the source brings back the insights set aside that cite one of its facts.
-const citesFrom = (insight: Doc<"items">, items: Doc<"items">[], fromSource: (fact: Doc<"items">) => boolean) =>
-  insight.kind === "insight" && items.some((f) => f.kind === "fact" && insight.data.factIds.includes(String(f._id)) && fromSource(f));
+// An insight rests on the facts it cites, not on a narrative or project of its own; one citing no facts (read from the
+// stories) rests on the stories it quotes. When a source is rejected, a proposed insight citing one of its facts, or
+// quoting it, is set aside too once nothing it rests on still counts (another live fact or story keeps it); restoring
+// the source brings back the insights set aside that rest on it.
+const citesFrom = (insight: Doc<"items">, items: Doc<"items">[], fromSource: (item: Doc<"items">) => boolean) =>
+  insight.kind === "insight" &&
+  (insight.data.factIds.length ? items.some((f) => f.kind === "fact" && insight.data.factIds.includes(String(f._id)) && fromSource(f)) : fromSource(insight));
 async function setAsideInsights(ctx: MutationCtx, items: Doc<"items">[], fromSource: (fact: Doc<"items">) => boolean, stands: (i: Doc<"items">) => boolean) {
   for (const i of items) if (i.status === "proposed" && citesFrom(i, items, fromSource) && !stands(i)) await ctx.db.patch(i._id, { status: "setAside" });
 }
@@ -39,6 +44,7 @@ export async function rejectNarrative(ctx: MutationCtx, n: Doc<"narratives">, re
   const items = await itemsIn(ctx, n.workspaceId);
   for (const i of items) if (i.kind !== "insight" && i.status === "proposed" && cites(i, n._id) && !stands(i)) await ctx.db.patch(i._id, { status: "setAside" });
   await setAsideInsights(ctx, items, (f) => cites(f, n._id), stands);
+  await syncSoon(ctx, n.workspaceId);
 }
 
 async function restoreNarrative(ctx: MutationCtx, n: Doc<"narratives">) {
@@ -46,6 +52,7 @@ async function restoreNarrative(ctx: MutationCtx, n: Doc<"narratives">) {
   const items = await itemsIn(ctx, n.workspaceId);
   for (const i of items) if (i.kind !== "insight" && i.status === "setAside" && cites(i, n._id)) await ctx.db.patch(i._id, { status: "proposed" });
   await restoreInsights(ctx, items, (f) => cites(f, n._id));
+  await syncSoon(ctx, n.workspaceId);
 }
 
 // Also how extract.review rejects or reopens a project, so every way of doing it does the same. `reason`: why, when
@@ -56,6 +63,7 @@ export async function rejectProject(ctx: MutationCtx, p: ItemOf<"project">, reas
   const items = await itemsIn(ctx, p.workspaceId);
   for (const i of items) if (i.kind !== "insight" && i.status === "proposed" && i.projectKey === p.projectKey && !stands(i)) await ctx.db.patch(i._id, { status: "setAside" });
   await setAsideInsights(ctx, items, (f) => f.projectKey === p.projectKey, stands);
+  await syncSoon(ctx, p.workspaceId);
 }
 
 export async function restoreProject(ctx: MutationCtx, p: ItemOf<"project">) {
@@ -63,6 +71,7 @@ export async function restoreProject(ctx: MutationCtx, p: ItemOf<"project">) {
   const items = await itemsIn(ctx, p.workspaceId);
   for (const i of items) if (i.kind !== "insight" && i.status === "setAside" && i.projectKey === p.projectKey) await ctx.db.patch(i._id, { status: "proposed" });
   await restoreInsights(ctx, items, (f) => f.projectKey === p.projectKey);
+  await syncSoon(ctx, p.workspaceId);
 }
 
 // The narrative or project a request names, in their workspace.
@@ -104,17 +113,22 @@ export const readAgain = mutation({
   handler: async (ctx, args) => {
     const s = await sourceOf(ctx, args.source);
     const ignoreRejected = args.includingRejected || undefined;
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", s.workspaceId)).order("desc").take(300);
-    const busy = (j: Doc<"jobs">) => j.status === "queued" || j.status === "running";
+    const jobs = await pendingJobsOfKind(ctx, s.workspaceId, s.narrative ? "extract" : "project").collect();
     if (s.narrative) {
       const n = s.narrative;
       if (n.rejectedAt !== undefined) throw new ConvexError("Restore it before reading it again.");
       if (!n.body.trim()) throw new ConvexError("This narrative is empty.");
-      if (jobs.some((j) => j.kind === "extract" && j.args.narrativeId === n._id && busy(j))) throw new ConvexError("It’s being read now.");
+      const lookFor = args.lookFor?.trim() || undefined;
+      const existing = jobs.find((j) => j.kind === "extract" && j.args.narrativeId === n._id);
+      if (existing) {
+        if (existing.status !== "paused") throw new ConvexError("It’s being read now.");
+        if (existing.args.version === n.version && !!existing.args.again && existing.args.lookFor === lookFor && existing.args.ignoreRejected === ignoreRejected) return existing._id;
+        throw new ConvexError("A previous read is paused until your AI budget allows it. Resume or cancel it in Activity first.");
+      }
       const jobId = await ctx.db.insert("jobs", {
         workspaceId: s.workspaceId,
         kind: "extract",
-        args: { narrativeId: n._id, version: n.version, again: true, lookFor: args.lookFor?.trim() || undefined, ignoreRejected },
+        args: { narrativeId: n._id, version: n.version, again: true, lookFor, ignoreRejected },
         status: "queued",
         origin: "you",
       });
@@ -125,7 +139,12 @@ export const readAgain = mutation({
     if (p.status === "rejected") throw new ConvexError("Restore it before reading it again.");
     const install = await ctx.db.query("githubInstalls").withIndex("by_workspace", (q) => q.eq("workspaceId", s.workspaceId)).first();
     if (!install) throw new ConvexError("Connect GitHub in Projects first.");
-    if (jobs.some((j) => j.kind === "project" && String(j.args.repo).toLowerCase() === p.data.repo.toLowerCase() && busy(j))) throw new ConvexError("It’s being read now.");
+    const existing = jobs.find((j) => j.kind === "project" && String(j.args.repo).toLowerCase() === p.data.repo.toLowerCase());
+    if (existing) {
+      if (existing.status !== "paused") throw new ConvexError("It’s being read now.");
+      if (existing.args.ignoreRejected === ignoreRejected) return existing._id;
+      throw new ConvexError("A previous read is paused until your AI budget allows it. Resume or cancel it in Activity first.");
+    }
     const jobId = await ctx.db.insert("jobs", { workspaceId: s.workspaceId, kind: "project", args: { repo: p.data.repo, ignoreRejected }, status: "queued", origin: "you" });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
     return jobId;
@@ -143,7 +162,7 @@ export const list = query({
     const { workspaceId } = await requireWorkspace(ctx);
     const narratives = (await ctx.db.query("narratives").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").collect()).filter((n) => n.kind !== "goals");
     const items = await ctx.db.query("items").withIndex("by_workspace_kind_status", (q) => q.eq("workspaceId", workspaceId)).collect();
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(300);
+    const jobs = (await Promise.all(["extract", "project"].map((kind) => jobsOfKind(ctx, workspaceId, kind as "extract" | "project").collect()))).flat().sort((a, b) => b._creationTime - a._creationTime || String(b._id).localeCompare(String(a._id)));
     const latest = new Map<string, Run>();
     for (const j of jobs) {
       const key = j.kind === "extract" ? String(j.args.narrativeId) : j.kind === "project" ? projectKeyOf(String(j.args.repo)) : null;
@@ -155,12 +174,13 @@ export const list = query({
     const setAside = new Map<string, number>();
     for (const i of items) {
       if (i.status !== "setAside") continue;
-      const keys = i.kind === "insight" ? i.data.factIds.flatMap((id) => (facts.has(id) ? keysOf(facts.get(id)!) : [])) : keysOf(i);
+      const keys = i.kind === "insight" && i.data.factIds.length ? i.data.factIds.flatMap((id) => (facts.has(id) ? keysOf(facts.get(id)!) : [])) : keysOf(i);
       for (const key of new Set(keys)) setAside.set(key, (setAside.get(key) ?? 0) + 1);
     }
     return {
       narratives: narratives.map((n) => {
-        const mine = items.filter((i) => (i.kind === "role" || i.kind === "fact") && cites(i, n._id));
+        // Its roles, and its facts while they're on (factsSwitch).
+        const mine = items.filter((i) => (i.kind === "role" || (i.kind === "fact" && factsOn())) && cites(i, n._id));
         return {
           id: n._id,
           title: n.title,

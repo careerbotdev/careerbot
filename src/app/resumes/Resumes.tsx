@@ -17,6 +17,7 @@ import { useTour } from "../shell/useTour";
 import { RESUMES_TOUR } from "../tours/resumes";
 import { HistoryPane } from "./History";
 import { LayoutPane } from "./Layout";
+import { RevisePane } from "./Revise";
 import { type ItemView, type Pane, PostingPane, ResumeItem, TailoredItem, useCosts } from "./ResumeItem";
 import { ResumesList, type Tab } from "./ResumesList";
 import { EXPLAIN, type Overview, type Row, type TailoredRow, resumeHref, tailoredName, toUpdate } from "./words";
@@ -105,7 +106,7 @@ export function Resumes() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const writeFirst = (r: Row) => void start(r.directionId ? { directionId: r.directionId } : {}).then((jobId) => toast(jobId ? { message: `Writing your ${r.directionId ? `${r.name} resume` : "base resume"}`, icon: "running" } : { message: "A resume is being written. Try again when it’s done.", icon: "failed" }), failed);
+  const writeFirst = (r: Row) => void start(r.directionId ? { directionId: r.directionId } : {}).then((jobId) => toast(jobId ? { message: `Writing your ${r.directionId ? `${r.name} resume` : "base resume"}`, icon: "running" } : { message: "That resume is already being written. Try again when it’s done.", icon: "failed" }), failed);
   const due = overview ? [overview.base, ...overview.directions].filter((r) => toUpdate(r) && r.state !== "review") : [];
   const costOf = (r: Row) => (r.directionId ? costs.directionResume : costs.resume);
   const usd = useQuery(api.estimates.costs, {});
@@ -173,10 +174,19 @@ export function Resumes() {
   const third: ThirdPane | undefined =
     found && view.pane
       ? {
-          title: { layout: "Layout", history: "History", posting: "Posting" }[view.pane],
+          title: { layout: "Layout", history: "History", posting: "Posting", revise: "Revise" }[view.pane],
           open: true,
           onOpenChange: (o) => !o && setView({ pane: null }),
-          children: <Third found={found} pane={view.pane} viewing={view.viewing} onView={(viewing) => setView({ viewing, compare: null })} />,
+          children: (
+            <Third
+              found={found}
+              pane={view.pane}
+              viewing={view.viewing}
+              onView={(viewing) => setView({ viewing, compare: null })}
+              onCompare={(from, to) => setView({ compare: { from, to }, viewing: null })}
+              onDecided={() => setView({ compare: null })}
+            />
+          ),
         }
       : undefined;
   return (
@@ -187,7 +197,21 @@ export function Resumes() {
 }
 
 // What the third pane shows for the resume open.
-function Third({ found, pane, viewing, onView }: { found: Found; pane: Pane; viewing: Id<"resumes"> | null; onView: (id: Id<"resumes"> | null) => void }) {
+function Third({
+  found,
+  pane,
+  viewing,
+  onView,
+  onCompare,
+  onDecided,
+}: {
+  found: Found;
+  pane: Pane;
+  viewing: Id<"resumes"> | null;
+  onView: (id: Id<"resumes"> | null) => void;
+  onCompare: (from: Id<"resumes">, to: Id<"resumes">) => void;
+  onDecided: () => void;
+}) {
   const directionId = found.kind === "tailored" ? found.row.directionId : (found.row.directionId ?? undefined);
   const data = useQuery(api.resume.list, directionId ? { directionId } : {});
   if (!data) return null;
@@ -206,12 +230,16 @@ function Third({ found, pane, viewing, onView }: { found: Found; pane: Pane; vie
         directionId={found.row.directionId}
         length={null}
         voice={null}
+        skills={data.skills}
+        projects={data.projects}
+        education={data.education}
       />
     );
   }
   const current = data.versions[0];
-  if (pane === "history") return <HistoryPane directionId={found.row.directionId} facts={data.facts} viewing={viewing} onView={onView} />;
+  if (pane === "history") return <HistoryPane directionId={found.row.directionId} facts={data.facts} stories={data.stories} viewing={viewing} onView={onView} />;
   if (!current?.doc) return null;
+  if (pane === "revise") return <RevisePane directionId={found.row.directionId} onCompare={(to) => onCompare(current.id, to)} onDecided={onDecided} />;
   return (
     <LayoutPane
       id={current.id}
@@ -223,6 +251,9 @@ function Third({ found, pane, viewing, onView }: { found: Found; pane: Pane; vie
       directionId={found.row.directionId}
       length={data.length}
       voice={{ ...data.voice, ...data.voiceExample }}
+      skills={data.skills}
+      projects={data.projects}
+      education={data.education}
     />
   );
 }

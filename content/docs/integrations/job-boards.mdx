@@ -4,6 +4,7 @@ description: CareerBot reads open roles from each company's own public job board
 sources:
   - convex/boardProviders.ts
   - convex/boards.ts
+  - convex/boardFinder.ts
   - convex/enrich.ts
   - convex/roles.ts
   - convex/crons.ts
@@ -16,15 +17,24 @@ CareerBot reads roles straight from each company's own public job board, the sam
 
 ## Which boards it reads
 
-Greenhouse, Lever, Ashby, Workday, Breezy, Personio, Rippling, Gem, Workable, Recruitee, BambooHR, Pinpoint, Jobvite, iCIMS, Oracle Recruiting Cloud, JazzHR, Dover and Eightfold.
+Greenhouse, Lever, Ashby, Workday, Breezy, Personio, Rippling, Gem, Workable, Recruitee, BambooHR, Pinpoint, Jobvite, iCIMS, Oracle Recruiting Cloud, JazzHR, Dover, Eightfold and DirectEmployers career sites (a company's, or its parent group's with the company picked on it).
 
 Each was checked against real companies' boards. Reading a board is free.
 
 From each role it keeps what the board itself states: the title, its places, whether it's remote, hybrid or on-site, the employment type, the pay where the company shows it, when it was posted, the link, and the full description (up to 8,000 characters). Each role keeps which board it came from and when it was last seen there. Pay a board gives only in words, like "$140,000 - $180,000", is kept only when its currency and period are certain; otherwise CareerBot reads it from the description.
 
-Large Workday, Oracle and Eightfold boards are searched for your directions' titles rather than read whole.
+Workday, Oracle and large Eightfold boards are searched by title rather than read whole. Each check uses only titles from your workspace's approved directions, taking turns across directions for up to 20 titles. A role missing from a title search or other partial listing isn't marked closed just because it didn't show up.
 
 Some companies send visitors from their iCIMS board on to an iCIMS career site at their own address, like GitHub's github.careers. CareerBot follows and reads that site instead. It reads up to 300 roles whole and searches a larger one for your directions' titles, one request every 5 seconds, as the site asks.
+
+### Companies' own career sites
+
+Many large employers run their own career site instead of a public board, often built on Phenom, Radancy, SAP SuccessFactors or Avature, like careers.homedepot.com or jobs.cvshealth.com. CareerBot reads these the way search engines do. The site's sitemap lists its job pages, and each job page describes its role in standard job markup (the schema.org JobPosting format that Google's job search reads).
+
+- It follows the site's robots.txt: the pages it asks readers to leave alone, and the wait it asks for between requests. A site asking that its pages not be given to AI isn't read at all.
+- A role counts only when its own page still describes it and hasn't passed its closing date. A sitemap can keep a closed role's page for months, so the sitemap alone never counts as an open role.
+- A site with up to 25 job pages is read whole. A larger one is searched by the titles in its job pages' addresses, matched against your directions' titles, and up to 25 matching pages are read, three at a time. It then shows the roles it read, not a total.
+- Some sites draw their job pages in the browser and carry no job markup, like jobs.apple.com. CareerBot can't read those. Turning on **Job postings from Apollo** may still bring in their roles.
 
 ### Boards it doesn't read
 
@@ -35,8 +45,7 @@ Some companies send visitors from their iCIMS board on to an iCIMS career site a
 | Paycom | Its terms forbid automated reading of the sites it hosts. |
 | ADP (Workforce Now and Recruiting Management) | Its terms forbid automated gathering of its data. |
 | Paylocity | Not yet checked: none of the companies measured used it. |
-| Phenom, SAP SuccessFactors, Avature, Paradox | Each company hosts these on its own site, under its own terms, and many turn away automated visits. Turning on **Job postings from Apollo** may still bring in their roles. |
-| Radancy (TalentBrew) | These sites ask automated visitors not to read their job search. |
+| Radancy (TalentBrew) job search | These sites ask automated visitors not to read their job search. CareerBot reads their job pages instead, which they allow (see above). |
 
 ### How politely boards are read
 
@@ -46,15 +55,19 @@ A board is read only for a company in your own list: once when CareerBot fills i
 
 When CareerBot fills in a company's details, it looks for the board in this order:
 
-1. A board you gave it. Yours always wins.
-2. A link on the company's website, or on its careers or jobs page. Some sites turn away automated visits; then the public page is read through a reader service, which is sent only the company's public address.
-3. Brave Search, if you've added a Brave Search key: a search for the company's careers page, counting only results that name the company or its website. See [Brave Search](/docs/integrations/brave).
-4. The usual board names, tried on Greenhouse, Ashby and Lever. A guessed board is kept only if it links back to the company's own website, so it can't be another company's.
-5. Apollo's job postings, as a last resort, only if you turned on **Job postings from Apollo** in Settings, **Connections** and automated Apollo work is on. About 1 Apollo credit per company. See [Apollo](/docs/integrations/apollo).
+1. A board you gave it, either a job board's page or the company's own career site. Yours always wins.
+2. A job board linked from the company's homepage.
+3. A job board linked from its careers pages: the Careers or Jobs links on its homepage, then its /careers and /jobs pages, following where they lead. Some sites turn away automated visits; then the public page is read through a reader service, which is sent only the company's public address.
+4. Its own career site: one its careers pages lead or link to, or the careers or jobs address on its own website (like careers.acme.com). It's read as described above.
+5. Brave Search, if you've added a Brave Search key: a search for the company's careers page. See [Brave Search](/docs/integrations/brave).
+6. The usual board names, tried on Greenhouse, Ashby and Lever.
+7. Apollo's job postings, as a last resort, only if you turned on **Job postings from Apollo** in Settings, **Connections** and automated Apollo work is on. About 1 Apollo credit per company. See [Apollo](/docs/integrations/apollo).
+
+Anything the company's own site links, and a career site at its own address, is taken as its own. A board found by search or by its usual name is kept only when the board's own page links to the company's website, or the board's address sends visitors on to the company's own site (as Stripe's Greenhouse board does). A matching name is never enough, so a board that can't be shown to be the company's is left off.
 
 ## When roles are read
 
-Every day, CareerBot reads the boards of your **Targets** and **Maybe** companies, fetches the full descriptions of new roles, and sorts and ranks them against your directions. Only roles in the places your approved Location limit allows count as a match. You can also choose **Check again** on a company to read its website and board afresh.
+Every day, CareerBot reads the boards of your **Targets** and **Maybe** companies, fetches the full descriptions of new roles, and sorts and ranks them against your directions. Only roles in the places your approved Location limit allows count as a match. A company you make a **Target** or **Maybe** has its board read right away. You can also choose **Check again** on a company to read its website and board afresh.
 
 ## When a board can't be read
 
@@ -62,8 +75,8 @@ A company shows **No board found** in the list when none was found, and "No role
 
 What you can do:
 
-- Find the company's jobs page yourself and paste it into the company's **Job board** detail (or **Edit website and job board**, <Kbd>E</Kbd>). Paste the board's own page, not a page that embeds it. CareerBot reads the company again from it.
-- If the board is on a provider not in the list above, CareerBot can't read it. Turning on **Job postings from Apollo** may still bring in its roles.
+- Find the company's jobs page yourself and paste it into the company's **Job board** detail (or **Edit website and job board**, <Kbd>E</Kbd>). Paste the board's own page, or the company's own career site. CareerBot reads the company again from it.
+- If the board is on a provider not in the list above, or a career site without job markup, CareerBot can't read it. Turning on **Job postings from Apollo** may still bring in its roles.
 - Add a Brave Search key, so boards a website doesn't link can be found.
 
 See [Companies](/docs/using/companies) and [Companies and roles](/docs/how-it-works/companies-and-roles).

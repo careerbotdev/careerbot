@@ -1,14 +1,11 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { inter, mono } from "./fonts";
 import { IconDefaults } from "@/components/icons";
 import { Toaster } from "@/components/Toast";
 import "./globals.css";
 import { Shell } from "./shell/Shell";
 import { ConvexClientProvider } from "./ConvexClientProvider";
 import { rootMetadata, VIEWPORT } from "./site/meta";
-
-const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
-const mono = JetBrains_Mono({ variable: "--font-jetbrains-mono", subsets: ["latin"], weight: ["400", "500"] });
 
 // The head's defaults for every page, from this build's site URL (site/meta.ts). The share card for links is drawn in
 // code at build time (scripts/share-card.tsx) as opengraph-image.png and twitter-image.png beside this file.

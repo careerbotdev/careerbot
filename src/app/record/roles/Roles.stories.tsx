@@ -7,6 +7,7 @@ import { answer } from "../../storyConvex";
 import { IDS, itemId, NOW, recordFixture, type RecordState, ROLE } from "../fixtures";
 import { RecordStory } from "../RecordStory";
 import { Roles } from "./Roles";
+import { firstPane, inPane } from "../../../../.storybook/storyPane";
 
 // Roles with the fixture record, one story per board of the Roles section of the Record page: a role, a fact's sources
 // beside it (a drawer on medium screens, full screen on a phone), same work and duplicates, the Context tab with the
@@ -85,10 +86,11 @@ function rolesAnswers(state: RecordState) {
   };
 }
 
-// `extra`: items added to the fixture record for one story.
-function Fixture({ query, empty = false, extra = [] }: { query?: string; empty?: boolean; extra?: Item[] }) {
+// `extra`: items added to the fixture record for one story. `facts`: the record with its facts, for the stories showing
+// the facts-on screens (facts are switched off, cb-81p).
+function Fixture({ query, empty = false, extra = [], facts = false }: { query?: string; empty?: boolean; extra?: Item[]; facts?: boolean }) {
   const [answers] = useState(() => {
-    const fx = recordFixture({ empty });
+    const fx = recordFixture({ empty, facts });
     fx.state.items = [...fx.state.items, ...extra];
     return { ...fx.answers, ...rolesAnswers(fx.state) };
   });
@@ -105,8 +107,8 @@ type Story = StoryObj<typeof meta>;
 
 const page = () => within(document.body);
 // Once the role and its notes have loaded, so a menu opened next stays open.
-const settled = async () => {
-  await waitFor(() => expect([...document.querySelectorAll("button")].some((b) => b.textContent?.startsWith("Add a note"))).toBe(true), { timeout: 10_000 });
+const settled = async (canvasElement: HTMLElement) => {
+  await waitFor(() => expect([...firstPane(canvasElement).querySelectorAll("button")].some((b) => b.textContent?.startsWith("Add a note"))).toBe(true), { timeout: 10_000 });
   const { promise, resolve } = Promise.withResolvers<void>();
   setTimeout(resolve, 300);
   await promise;
@@ -116,35 +118,35 @@ const palletwiseFact = `${bw}&fact=${IDS.sameWorkRole}`;
 
 export const Role: Story = { render: () => <Fixture query={bw} /> };
 
-export const FactSources: Story = { name: "Fact sources", render: () => <Fixture query={palletwiseFact} /> };
+export const FactSources: Story = { name: "Fact sources", render: () => <Fixture query={palletwiseFact} facts /> };
 
-export const SameWorkAndDuplicates: Story = { name: "Same work and duplicates", render: () => <Fixture query={`role=${ROLE.ib}`} /> };
+export const SameWorkAndDuplicates: Story = { name: "Same work and duplicates", render: () => <Fixture query={`role=${ROLE.ib}`} facts /> };
 
 export const ContextAndMenu: Story = {
   name: "Context and ⋯",
   render: () => <Fixture query={bw} />,
-  play: async () => {
-    await settled();
-    await userEvent.click(await page().findByRole("tab", { name: /Context/ }));
-    await userEvent.click(await page().findByRole("button", { name: "More for Senior Supply Planning Manager" }));
+  play: async ({ canvasElement }) => {
+    await settled(canvasElement);
+    await userEvent.click(await inPane(canvasElement).findByRole("tab", { name: /Context/ }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Senior Supply Planning Manager" }));
   },
 };
 
 export const RejectedAndListMenu: Story = {
   name: "Rejected and list ⋯",
   render: () => <Fixture query={`view=rejected&role=${IDS.rejectedRole}`} />,
-  play: async () => {
-    await settled();
-    await userEvent.click(await page().findByRole("button", { name: "More for Roles" }));
+  play: async ({ canvasElement }) => {
+    await settled(canvasElement);
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Roles" }));
   },
 };
 
 export const EditingAndDisagreement: Story = {
   name: "Editing and disagreement",
   render: () => <Fixture query={`role=${itemId("role-ib")}`} />,
-  play: async () => {
-    await settled();
-    await userEvent.click(await page().findByRole("button", { name: "More for Network Operations Manager" }));
+  play: async ({ canvasElement }) => {
+    await settled(canvasElement);
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Network Operations Manager" }));
     await userEvent.click(await page().findByRole("menuitem", { name: "Edit details" }));
   },
 };
@@ -174,12 +176,13 @@ export const OverlappingJobs: Story = { name: "Jobs that overlap", render: () =>
 export const OnResumes: Story = {
   name: "On resumes",
   render: () => <Fixture query={`role=${itemId("role-pantry")}`} />,
-  play: async () => {
-    await settled();
-    await expect(await page().findByRole("radio", { name: "Fold into a role" })).toBeChecked();
-    await userEvent.click(await page().findByRole("switch", { name: "Leave its lines out of resumes" }));
-    await waitFor(() => expect(page().getAllByText(/Only its title and dates show/)[0]).toBeVisible());
-    await waitFor(() => expect(page().getByText("Its lines left out")).toBeVisible());
+  play: async ({ canvasElement }) => {
+    const pane = inPane(canvasElement);
+    await settled(canvasElement);
+    await expect(await pane.findByRole("radio", { name: "Fold into a role" })).toBeChecked();
+    await userEvent.click(await pane.findByRole("switch", { name: "Leave its lines out of resumes" }));
+    await waitFor(() => expect(pane.getAllByText(/Only its title and dates show/)[0]).toBeVisible());
+    await waitFor(() => expect(pane.getByText("Its lines left out")).toBeVisible());
   },
 };
 
@@ -188,9 +191,9 @@ export const OnResumesMenu: Story = {
   name: "⋯ On resumes",
   globals: { viewport: { value: "desktop" } },
   render: () => <Fixture query={`role=${itemId("role-pantry")}`} />,
-  play: async () => {
-    await settled();
-    await userEvent.click(await page().findByRole("button", { name: "More for Volunteer Logistics Lead" }));
+  play: async ({ canvasElement }) => {
+    await settled(canvasElement);
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Volunteer Logistics Lead" }));
     await userEvent.click(await within(document.body).findByRole("menuitem", { name: /On resumes/ }));
     await waitFor(() => expect(within(document.body).getAllByRole("menuitemcheckbox", { name: /Leave its lines out of resumes/ }).length).toBeGreaterThan(0));
   },
@@ -201,14 +204,12 @@ export const OnResumesMenuPhone: Story = {
   name: "⋯ On resumes (phone)",
   globals: { viewport: { value: "mobile2" } },
   render: () => <Fixture query={`role=${itemId("role-pantry")}`} />,
-  play: async () => {
-    await settled();
-    await userEvent.click(await page().findByRole("button", { name: "More for Volunteer Logistics Lead" }));
+  play: async ({ canvasElement }) => {
+    await settled(canvasElement);
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Volunteer Logistics Lead" }));
     await userEvent.click(await page().findByRole("button", { name: /^On resumes/ }));
-    // The sheet's row, under the role view's own switch of the same name.
-    await waitFor(() => expect(page().getAllByText("Leave its lines out of resumes").length).toBeGreaterThan(1));
-    await userEvent.click(page().getAllByText("Leave its lines out of resumes").at(-1)!);
-    await waitFor(() => expect(page().getByText("Its lines left out")).toBeVisible());
+    await userEvent.click(await page().findByRole("menuitemcheckbox", { name: /Leave its lines out of resumes/ }));
+    await waitFor(() => expect(inPane(canvasElement).getByText("Its lines left out")).toBeVisible());
   },
 };
 
@@ -243,22 +244,22 @@ const longBreak: Item = {
 export const CareerBreak: Story = {
   name: "Career break",
   render: () => <Fixture extra={[longBreak]} />,
-  play: async () => {
-    const [list] = await page().findAllByRole("list", { name: "Roles" });
+  play: async ({ canvasElement }) => {
+    const list = await inPane(canvasElement).findByRole("list", { name: "Roles" });
     const row = await within(list!).findByRole("button", { name: /Caring for a parent/ });
     // The row stays inside the list: its text truncates instead of pushing past the pane.
     await expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(list!.getBoundingClientRect().right);
     await userEvent.click(row);
     await waitFor(() => expect(row).toHaveAttribute("aria-current", "true"));
-    await expect((await page().findAllByRole("heading", { name: "Career break" })).length).toBeGreaterThan(0);
+    await expect((await inPane(canvasElement).findAllByRole("heading", { name: "Career break" })).length).toBeGreaterThan(0);
   },
 };
 
-export const SourcesDrawer: Story = { name: "Sources drawer (medium)", render: () => <Fixture query={palletwiseFact} /> };
+export const SourcesDrawer: Story = { name: "Sources drawer (medium)", render: () => <Fixture query={palletwiseFact} facts /> };
 
 export const Timeline: Story = { name: "Timeline", render: () => <Fixture /> };
 
-export const PhoneFact: Story = { name: "Fact (phone)", render: () => <Fixture query={`fact=${IDS.sameWorkRole}`} /> };
+export const PhoneFact: Story = { name: "Fact (phone)", render: () => <Fixture query={`fact=${IDS.sameWorkRole}`} facts /> };
 
 export const AddRole: Story = { name: "Add a role", render: () => <Fixture query="add=1" /> };
 

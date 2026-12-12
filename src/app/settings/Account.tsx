@@ -20,6 +20,7 @@ import { Tooltip } from "@/components/Tooltip";
 import { SELF_HOSTED } from "../mode";
 import { day } from "../pursuits/dates";
 import { useConfirm } from "../shell/ShellContext";
+import { useMoveUp } from "./Allowance";
 import { Rows, SettingRow, SettingsPane } from "./ui";
 
 const PROVIDERS: Record<string, string> = { google: "Google", github: "GitHub", password: "Password" };
@@ -61,6 +62,7 @@ export function Account({ size, signOut, selfHosted = SELF_HOSTED }: { size: Scr
   );
   return (
     <SettingsPane title="Account" size={size}>
+      <PlanGroup />
       <div className="flex flex-col gap-8">
         <dl className="flex flex-col border-b">
           {rows.map(([label, value]) => (
@@ -374,3 +376,90 @@ function AddPerson({ open, onOpenChange, onAdded }: { open: boolean; onOpenChang
     </Dialog>
   );
 }
+
+// Their plan on careerbot.dev (plans.mine): what it includes and costs, with Pay for a paid plan whose payment isn't in
+// place (Stripe Checkout) and Manage payment once it is (Stripe's customer portal); while they aren't paying for one,
+// the public plans they can choose instead, each paid through Stripe's checkout (it starts once it's paid); and once
+// they are, the larger plans they can move up to (Move up: their subscription changes at once, the difference paid
+// now). Here and in Getting started's Your plan (from="start": checkout returns to Today). Nothing on a self-hosted copy.
+export function PlanGroup({ from = "account" }: { from?: "account" | "start" }) {
+  const plan = useQuery(api.plans.mine);
+  const offered = useQuery(api.plans.offered);
+  const checkout = useAction(api.stripe.checkout);
+  const portal = useAction(api.stripe.portal);
+  const moveUp = useMoveUp();
+  const [going, setGoing] = useState(false);
+  if (!plan) return null;
+  const go = async (open: () => Promise<{ url: string }>) => {
+    setGoing(true);
+    try {
+      location.assign((await open()).url);
+    } catch (e) {
+      toast({ message: e instanceof ConvexError ? String(e.data) : "Couldn’t open payment. Try again.", icon: "failed" });
+      setGoing(false);
+    }
+  };
+  const price = priceWords(plan.price);
+  const ai = plan.ownKey === "required" ? "AI on your own OpenRouter key" : `AI included up to $${plan.includedUsd} a month`;
+  const others = plan.paid ? [] : (offered ?? []).filter((p) => p.id !== plan.planId && p.price);
+  return (
+    <Rows>
+      <SettingRow
+        title={`Plan: ${plan.name}`}
+        line={[price, ai, plan.status === "trialing" ? "on a free trial" : null, plan.periodEnd ? `renews ${day(plan.periodEnd)}` : null].filter(Boolean).join(" · ")}
+        control={
+          plan.needsPayment && plan.planId ? (
+            <Button variant="primary" loading={going} loadingLabel="Opening" detail="Opens Stripe’s secure checkout to pay for your plan. Its AI starts once it’s paid." note={price} onClick={() => void go(() => checkout({ planId: plan.planId!, from }))}>
+              Pay
+            </Button>
+          ) : plan.paid ? (
+            <Button loading={going} loadingLabel="Opening" detail="Opens Stripe, to change your card, see receipts or cancel." note="Free" onClick={() => void go(() => portal({}))}>
+              Manage payment
+            </Button>
+          ) : undefined
+        }
+      >
+        {plan.needsPayment && (
+          <p className="text-body-sm leading-body-sm text-caution-text">{plan.status === "pastDue" ? "Your last payment didn’t go through, so AI work is paused until it does." : "AI on CareerBot’s key starts once your plan is paid."}</p>
+        )}
+        {!plan.needsPayment && plan.needsVerifiedEmail && (
+          <p className="text-body-sm leading-body-sm text-caution-text">CareerBot’s AI needs a verified email or a card on file. Verify your email with GitHub and sign in again, or choose a paid plan.</p>
+        )}
+      </SettingRow>
+      {others.map((p) => (
+        <SettingRow
+          key={p.id}
+          title={p.name}
+          line={[priceWords(p.price), p.ownKey === "required" ? "AI on your own OpenRouter key" : `AI included up to $${p.aiMonthlyUsd} a month`].join(" · ")}
+          control={
+            <Button loading={going} loadingLabel="Opening" detail={`Opens Stripe’s secure checkout to pay for ${p.name}. It starts once it’s paid.`} note={priceWords(p.price)} onClick={() => void go(() => checkout({ planId: p.id, from }))}>
+              Choose
+            </Button>
+          }
+        />
+      ))}
+      {plan.paid &&
+        plan.larger.map((p) => (
+          <SettingRow
+            key={p.id}
+            title={p.name}
+            line={[priceWords(p.price), `AI included up to $${p.aiMonthlyUsd} a month`].join(" · ")}
+            control={
+              <Button
+                loading={moveUp.going}
+                loadingLabel="Moving"
+                detail={`Moves you to ${p.name} now. You pay the difference for the rest of this period through Stripe; a free trial ends.`}
+                note={priceWords(p.price)}
+                onClick={() => void moveUp.move(p)}
+              >
+                Move up
+              </Button>
+            }
+          />
+        ))}
+    </Rows>
+  );
+}
+
+const priceWords = (price: { cents: number; interval: string } | null) =>
+  price ? `$${(price.cents / 100).toFixed(price.cents % 100 ? 2 : 0)} a ${price.interval}` : "Free";

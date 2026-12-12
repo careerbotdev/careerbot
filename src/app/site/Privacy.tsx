@@ -1,71 +1,123 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { ProseEmail, ProsePage, ProseSection } from "./Prose";
 import { SiteFrame } from "./SiteFrame";
+import { FOOTER, SUPPORT_EMAIL } from "./words";
 
-// The privacy page (the Privacy board in Paper), public to everyone, signed in or not: what CareerBot keeps, who else
-// sees it, and how to get a copy or have it deleted. When it changes, UPDATED changes with it.
+// The privacy policy (the Privacy board in Paper), public to everyone, signed in or not: the policy in the usual order
+// (what we collect, how we use it, who we share it with, AI, retention, security, your choices, the rest), by category
+// rather than by vendor. The vendor-by-vendor detail is in the docs (content/docs/how-it-works/privacy.mdx). It must stay
+// true to the code; when it changes, UPDATED changes with it.
 
-const UPDATED = "October 13, 2026";
+const UPDATED = "December 11, 2026";
 
-const email = <ProseEmail address="privacy@careerbot.dev" />;
+const privacy = <ProseEmail address="privacy@careerbot.dev" />;
 
 const SECTIONS: { title: string; paragraphs: ReactNode[] }[] = [
   {
-    title: "What CareerBot keeps",
+    title: "Information we collect",
     paragraphs: [
-      "Your name and email from Google or GitHub when you sign in. What you write and decide in CareerBot: your stories, the record built from them, your goals, directions and limits, the companies you rate, the roles you look at and pursue, resumes, cover letters, notes, and the people you choose to contact. The cost of each paid step, so your budgets and reports work. Keys you add for OpenRouter, Apollo or Brave are stored encrypted and only used to make calls for you.",
+      "Account information. Your name and email from Google or GitHub when you sign in, and when you last signed in.",
+      "Content you add. Your stories and the career record built from them, goals, directions and limits, companies and roles you rate, applications and outreach, resumes, cover letters, notes, and the people you choose to contact. Speaking a story uses your browser’s own speech recognition, which may send your voice to your browser’s maker (Google, Microsoft or Apple) to turn it into text; we keep no recordings.",
+      "Connected services. If you connect Google Drive or GitHub, we access only what you allow: the files CareerBot creates in your Drive, and the repositories you choose, read-only. If you connect your own Claude or ChatGPT chats, we keep a record of each connection, not your conversations. Keys you add for third-party services are stored encrypted and used only to make calls for you.",
+      "Payment information. If you pay, our payment processor collects your card details; we never receive them. We keep your plan, its status, and the amount and date of each payment.",
+      "Usage and technical information. What CareerBot does for you and what each paid step cost, when your account first reached each step of getting started, and the technical information any web service receives, such as your IP address, browser and device, in our hosting providers’ logs.",
+      "Communications. Emails we send you and messages you send us.",
     ],
   },
   {
-    title: "Who else sees it",
+    title: "How we use it",
     paragraphs: [
-      "AI models: to write and rank for you, CareerBot sends the needed parts of your stories, record, goals and job postings to the AI models you choose, through OpenRouter. OpenRouter and the model provider handle it under their own terms.",
-      "Apollo and Brave: to find companies, job postings and people, CareerBot sends search terms such as company names, industries and titles. Your stories and record aren’t sent to them.",
-      "Wikidata: when you look up a company you like by name, CareerBot’s server sends Wikidata only the name you typed. Nothing about you or your account goes with it.",
-      "Hosting: the app runs on Cloudflare and its data is stored with Convex, in the United States.",
-      "Cloudflare Web Analytics: when you’re signed out, the public pages of the website (the ones you can see without signing in) tell Cloudflare the page you viewed, without anything after a ? or #, the site you came from, your browser, operating system, type of device and country, and how fast the page loaded. Cloudflare doesn’t keep your IP address, keeps this detail for 7 days and then only a sample, and uses it only in aggregate, without identifying anyone. The signed-in app isn’t measured. To opt out, turn on Global Privacy Control or Do Not Track in your browser, and your visits aren’t counted.",
+      "To provide CareerBot: building your record, finding and ranking roles, writing resumes, letters and messages, and the other features you use.",
+      "To support you: answering your requests, which may mean looking at the parts of your account the request concerns.",
+      "To keep CareerBot working and safe: fixing problems, preventing fraud and abuse, enforcing our Terms, and protecting you, other people and us.",
+      "To run the business: billing, spending limits, and understanding how CareerBot is used, from usage and cost records and totals across everyone. We review the content of your account to improve CareerBot only with your permission.",
+      "To meet legal obligations, and to tell you about your account, changes to CareerBot or these policies.",
+      "We don’t sell your personal information, use it for advertising, or share it with employers.",
     ],
   },
   {
-    title: "Google Drive and GitHub",
+    title: "AI processing",
     paragraphs: [
-      "If you connect Google Drive, CareerBot can see only the files it creates and the folder you pick for them. It can’t read anything else in your Drive. If you connect GitHub, it reads the repositories you choose, read-only, to describe your projects; keys and passwords found in them are removed before anything is sent to an AI model. You can disconnect either at any time in Settings.",
+      "CareerBot’s features run on AI models. To do the work you ask for, we send the needed parts of your content and of job postings to model providers through an AI routing service, using our account or a key of yours. We don’t use your content to train AI models. How a model provider handles what it receives, including whether it keeps it, depends on that provider and its terms.",
+      "AI can be wrong. Check what CareerBot writes before you rely on it or send it.",
     ],
   },
   {
-    title: "In your browser",
+    title: "How we share it",
     paragraphs: [
-      "CareerBot keeps you signed in, and saves a story you haven’t submitted yet and how you like the sidebar. The public pages of the website count visits with Cloudflare Web Analytics, which uses no cookies, stores nothing in your browser and doesn’t follow you to other sites. The signed-in app isn’t measured, and there’s no advertising tracking. Signing out clears unsent drafts.",
-      "Talk, for telling a story out loud, uses your browser’s own speech recognition: Chrome and Edge send what you say to Google or Microsoft to turn it into text (Safari to Apple, or it stays on your device), and CareerBot keeps no recordings.",
+      <>
+        With service providers that run CareerBot for us: hosting and database, AI processing, payments, email delivery, and privacy-friendly website analytics. They handle it under their own terms. The current list, with what each receives, is in our{" "}
+        <Link href="/docs/how-it-works/privacy" className="rounded-sm underline decoration-border underline-offset-3 transition-colors duration-100 hover:decoration-text">
+          docs
+        </Link>
+        .
+      </>,
+      "With services you connect or ask us to use, such as Google Drive, GitHub, or company and contact search services, which receive what the feature needs (for searches, terms such as company names and job titles, not your stories or record). A Claude or ChatGPT chat you connect can read your record, including contact details, stories and goals. You can separately allow it to read approved positioning, companies and ranked jobs, pursuit status and notes, or current resumes and cover letters. What it does with that data is up to that service and your settings with it.",
+      "For legal reasons and safety: when we believe the law requires it, or to protect the rights, property or safety of you, other people or us.",
+      "In a business change: if CareerBot is part of a merger, acquisition, financing or sale of assets, your information may transfer to the new owner, who must honour this policy for information already collected.",
+      "With your consent, in any other case.",
     ],
   },
   {
-    title: "The waitlist",
-    paragraphs: ["If you join the waitlist, CareerBot keeps your email, when you joined, and which sign-up form on the site you used. Your email is used only to tell you when the hosted version opens. The form is used only to see which parts of the site bring people to the list. Ask and it’s all removed."],
-  },
-  {
-    title: "The demo",
+    title: "Who at CareerBot can see it",
     paragraphs: [
-      "The demo at demo.careerbot.dev shows a made-up person’s search. It needs no account, and nothing you type or change in it is kept. Opening it signs your browser in to the demo, and that sign-in is deleted from the server after a day. Nothing is measured inside the demo.",
+      "Our team’s tools show account details (name, email, plan, spending, sign-in and billing status, and errors in background work), not your content. Authorized people can access stored data directly, only for the purposes above: support you’ve asked for, fixing problems, security, and legal requirements.",
     ],
   },
   {
-    title: "Copies you run yourself",
+    title: "Cookies and similar technologies",
     paragraphs: [
-      "A copy of CareerBot someone runs themselves asks careerbot.dev once a day for the list of releases, to show its owner when a newer version is out. The request carries no account, key, personal data or anything about the copy or its people, but like any request on the web it shows careerbot.dev the IP address of the server the copy runs on. Its owner can turn this off in Settings, Updates, or with UPDATE_CHECK=off.",
+      "We use what’s needed to keep you signed in and remember your preferences and unsent drafts. Our public website pages count visits without cookies and without following you to other sites; the signed-in app isn’t measured, and there’s no advertising tracking. If your browser sends Global Privacy Control or Do Not Track, your visits aren’t counted.",
     ],
   },
   {
-    title: "Getting a copy or deleting it",
+    title: "How long we keep it",
     paragraphs: [
-      "Settings, Your data exports everything in your workspace as one file you can download: your stories, record, goals, companies and roles, pursuits, people and messages, resumes, cover letters, notes, settings and spending. It holds readable copies and a file another copy of CareerBot can import, here or on a copy you run yourself, and the other way round. Your keys, connections and password aren’t in it. The file is kept for an hour after it’s made, then deleted.",
-      "Settings, Your data also deletes your account: you type its name to confirm, and CareerBot deletes your workspace and everything in it, including stored files, your keys, and your Google Drive and GitHub connections (Google revokes CareerBot’s access, and CareerBot’s GitHub App is uninstalled from your account), then your sign-in and the account itself, and signs you out. It can’t be undone, so export first if you want a copy.",
-      <>If you can’t sign in, email {email} to have your account deleted or for a copy of your data.</>,
+      "We keep your account and content until you delete them or your account. Exports are deleted an hour after they’re made. Waitlist entries are kept until you remove yours with the link in our email or ask us to remove it.",
+      "When you delete your account, we delete your content and account, revoke our access to connected services, and cancel any subscription. We keep only what we need afterwards: records of emails we sent and of our team’s actions, payment and subscription records needed to finish cancelling, and what we must keep for legal, tax, accounting or security reasons or to resolve disputes. Our payment processor keeps its own records.",
+      "We back up stored data automatically and keep backups for a limited time, after which something deleted is gone from them. Our hosting providers also keep data under their own policies.",
     ],
   },
   {
-    title: "Changes",
-    paragraphs: [<>When this page changes, the date at the top changes. Questions go to {email}.</>],
+    title: "Security",
+    paragraphs: [
+      "We protect your information with measures such as encrypted connections, encrypted keys and separation between accounts. No service can be perfectly secure. If a breach affects your information, we’ll tell you as the law requires. Keep your Google or GitHub sign-in secure, since it protects your account.",
+    ],
+  },
+  {
+    title: "Your choices and rights",
+    paragraphs: [
+      "You can see and change your content in CareerBot, export all of it from Settings, Your data, and delete your account there. You can disconnect Google Drive, GitHub or a connected chat at any time.",
+      <>Depending on where you live, you may have rights to access, correct, delete or move your information, or to object to or limit some uses. Write to {privacy} and we’ll respond as the law requires. We may need to confirm it’s you first.</>,
+    ],
+  },
+  {
+    title: "Where it’s stored",
+    paragraphs: ["CareerBot is run from the United States, and your information is stored and processed there. By using CareerBot from elsewhere, you understand it will be."],
+  },
+  {
+    title: "Children",
+    paragraphs: ["CareerBot is for people 18 and over. We don’t knowingly collect information from anyone younger; if we learn we have, we delete it."],
+  },
+  {
+    title: "Other parts of CareerBot",
+    paragraphs: [
+      "The demo keeps nothing you type or change. A copy of CareerBot that someone runs themselves keeps its data in their own accounts, not ours; such copies may check our website daily for new versions, which shows us the server’s IP address and nothing else.",
+    ],
+  },
+  {
+    title: "Changes and contact",
+    paragraphs: [
+      "We may update this policy. The date at the top shows the latest version. If a change is significant, we’ll tell you in CareerBot or by email before it applies.",
+      <>
+        Questions about privacy go to {privacy}; anything else to <ProseEmail address={SUPPORT_EMAIL} />. Read this with our{" "}
+        <a href={FOOTER.terms.href} className="rounded-sm underline decoration-border underline-offset-3 transition-colors duration-100 hover:decoration-text">
+          Terms
+        </a>
+        .
+      </>,
+    ],
   },
 ];
 
@@ -75,7 +127,7 @@ export function Privacy() {
       <ProsePage
         title="Privacy"
         updated={UPDATED}
-        intro="CareerBot helps you with your own job search, and what you give it is used only for that. It isn’t sold, used for advertising, or shared with employers. This page covers careerbot.dev. A copy you run yourself keeps its data in your own accounts."
+        intro="This policy explains how CareerBot (we, us) collects, uses and shares information when you use careerbot.dev. CareerBot exists to help with your own job search, and we treat what you put into it accordingly."
       >
         {SECTIONS.map((s) => (
           <ProseSection key={s.title} {...s} />

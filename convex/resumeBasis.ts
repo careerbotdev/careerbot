@@ -1,4 +1,5 @@
 import { type Infer, v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 import { LENGTHS, type ResumeLength } from "./resumeDoc";
 import type { Placed } from "./resumePlacement";
 import { DEFAULT_VOICE, type Voice } from "./writingGuides";
@@ -9,13 +10,19 @@ import { DEFAULT_VOICE, type Voice } from "./writingGuides";
 // stays the same. Pure: no database access.
 
 const entry = v.object({ id: v.id("items"), mark: v.string() });
+// A story a resume was written from: its id and its version (as a string mark).
+const storyEntry = v.object({ id: v.id("narratives"), mark: v.string() });
 export const resumeBasis = v.object({
   roles: v.array(entry),
   facts: v.array(entry),
   projects: v.array(entry),
+  education: v.optional(v.array(entry)),
   insights: v.array(entry),
   // Approved skills, tools and certifications (unset on versions written before they were reviewed items).
   skills: v.optional(v.array(entry)),
+  // Their stories, each at the version it read (unset on versions written from facts, before stories were the record:
+  // those aren't marked changed by a story).
+  stories: v.optional(v.array(storyEntry)),
   // A direction resume's direction: its name, what it includes, summary and approved positioning.
   direction: v.optional(entry),
   // The length it was written to (resumeDoc.LENGTHS); unset on versions from before there was one: two pages.
@@ -68,6 +75,7 @@ type RoleIn = {
   };
 };
 type ProjectIn = { _id: ItemId; roleKey?: string; data: { name: string; url: string; summary?: string; stack?: string[]; start?: string | null; end?: string | null } };
+type EducationIn = { _id: ItemId; data: { school: string; degree?: string; field?: string; location?: string | null; start?: string | null; end?: string | null; honors?: string } };
 type TextIn = { _id: ItemId; data: { text: string } };
 type DirectionIn = { _id: ItemId; data: { name: string; includes?: string[]; summary?: string; detail?: unknown } };
 type SkillIn = { _id: ItemId; kind: string; data: { name: string; group?: string } };
@@ -76,11 +84,12 @@ type SkillIn = { _id: ItemId; kind: string; data: { name: string; group?: string
 // for a direction resume, its direction. Marks cover what the resume run reads from each: a project's commit count
 // is left out, since it moves with every read of the repository.
 export function basisOf(
-  items: { roles: RoleIn[]; facts: TextIn[]; projects: ProjectIn[]; insights: TextIn[]; skills?: SkillIn[] },
+  items: { roles: RoleIn[]; facts: TextIn[]; projects: ProjectIn[]; education?: EducationIn[]; insights: TextIn[]; skills?: SkillIn[] },
   direction?: DirectionIn | null,
   length?: ResumeLength,
   placement?: Placed[],
   voice?: Voice,
+  stories?: { id: Id<"narratives">; version: number }[],
 ): Basis {
   return {
     ...(length ? { length } : {}),
@@ -92,8 +101,10 @@ export function basisOf(
     }),
     facts: items.facts.map((f) => ({ id: f._id, mark: markOf(f.data.text) })),
     projects: items.projects.map((p) => ({ id: p._id, mark: markOf([p.data.name, p.data.url, p.data.summary, p.data.stack, p.data.start, p.data.end, p.roleKey]) })),
+    education: (items.education ?? []).map((e) => ({ id: e._id, mark: markOf([e.data.school, e.data.degree, e.data.field, e.data.location, e.data.start, e.data.end, e.data.honors]) })),
     insights: items.insights.map((i) => ({ id: i._id, mark: markOf(i.data.text) })),
     skills: (items.skills ?? []).map((k) => ({ id: k._id, mark: markOf([k.kind, k.data.name, k.data.group]) })),
+    ...(stories ? { stories: stories.map((s) => ({ id: s.id, mark: String(s.version) })) } : {}),
     ...(direction ? { direction: { id: direction._id, mark: directionMark(direction.data) } } : {}),
   };
 }
@@ -104,9 +115,13 @@ export function directionMark(d: { name?: unknown; includes?: unknown; summary?:
   return markOf([d.name, d.includes, d.summary, d.detail]);
 }
 
+// facts: what changed among the approved facts (Add what's new reads it); writers read stories now, so a fact change
+// alone doesn't mark a resume changed (hasChanges, describeChanges).
 export type Changes = {
   facts: { added: ItemId[]; removed: ItemId[]; reworded: ItemId[] };
+  stories: { added: Id<"narratives">[]; removed: Id<"narratives">[]; edited: Id<"narratives">[] };
   projects: { added: ItemId[]; removed: ItemId[]; edited: ItemId[] };
+  education: { added: ItemId[]; removed: ItemId[]; edited: ItemId[] };
   roles: { added: ItemId[]; removed: ItemId[]; edited: ItemId[] };
   insights: { added: ItemId[]; removed: ItemId[]; reworded: ItemId[] };
   skills: { added: ItemId[]; removed: ItemId[]; edited: ItemId[] };
@@ -119,7 +134,7 @@ export type Changes = {
   voice: Voice | null;
 };
 
-function compare(before: Entry[], now: Entry[]) {
+function compare<I>(before: { id: I; mark: string }[], now: { id: I; mark: string }[]) {
   const was = new Map(before.map((e) => [String(e.id), e.mark]));
   const is = new Set(now.map((e) => String(e.id)));
   return {
@@ -129,17 +144,43 @@ function compare(before: Entry[], now: Entry[]) {
   };
 }
 
+// A basis with the facts and skills merged or combined away since standing for the one each went into (`merged`: id
+// to the id it went into, from superseded items' mergedInto), so a merge isn't counted as a removed fact. One already in
+// the basis stays as it is; one that wasn't takes the merged-away one's mark, so new content in it shows as reworded.
+export function followMerges(basis: Basis, merged: Map<string, string>): Basis {
+  const follow = (entries: Entry[]) => {
+    const has = new Set(entries.map((e) => String(e.id)));
+    const out: Entry[] = [];
+    for (const e of entries) {
+      let id = String(e.id);
+      for (let hops = 0; merged.has(id) && hops < 10; hops++) id = merged.get(id)!;
+      if (id === String(e.id)) out.push(e);
+      else if (!has.has(id)) {
+        has.add(id);
+        out.push({ id: id as ItemId, mark: e.mark });
+      }
+    }
+    return out;
+  };
+  return { ...basis, facts: follow(basis.facts), ...(basis.skills ? { skills: follow(basis.skills) } : {}) };
+}
+
 // What changed between the basis a resume was written from and the record now.
 export function changesSince(before: Basis, now: Basis): Changes {
   const facts = compare(before.facts, now.facts);
+  // A version written before stories were the record has none: no story change marks it.
+  const stories = before.stories ? compare(before.stories, now.stories ?? []) : { added: [], removed: [], changed: [] };
   const projects = compare(before.projects, now.projects);
+  const education = compare(before.education ?? [], now.education ?? []);
   const roles = compare(before.roles, now.roles);
   const insights = compare(before.insights, now.insights);
   // A version from before skills were reviewed items was written from none: every approved one is new to it.
   const skills = compare(before.skills ?? [], now.skills ?? []);
   return {
     facts: { added: facts.added, removed: facts.removed, reworded: facts.changed },
+    stories: { added: stories.added, removed: stories.removed, edited: stories.changed },
     projects: { added: projects.added, removed: projects.removed, edited: projects.changed },
+    education: { added: education.added, removed: education.removed, edited: education.changed },
     roles: { added: roles.added, removed: roles.removed, edited: roles.changed },
     insights: { added: insights.added, removed: insights.removed, reworded: insights.changed },
     skills: { added: skills.added, removed: skills.removed, edited: skills.changed },
@@ -151,7 +192,7 @@ export function changesSince(before: Basis, now: Basis): Changes {
 }
 
 export const hasChanges = (c: Changes) =>
-  c.direction || !!c.length || !!c.voice || c.placement.length > 0 || [c.facts, c.projects, c.roles, c.insights, c.skills].some((group) => Object.values(group).some((ids) => ids.length > 0));
+  c.direction || !!c.length || !!c.voice || c.placement.length > 0 || [c.stories, c.projects, c.education, c.roles, c.insights, c.skills].some((group) => Object.values(group).some((ids) => ids.length > 0));
 
 function placementChanges(before: Placed[] | undefined, now: Placed[] | undefined): Changes["placement"] {
   if (!before || !now) return [];
@@ -161,42 +202,40 @@ function placementChanges(before: Placed[] | undefined, now: Placed[] | undefine
   return [...new Set([...was.keys(), ...is.keys()])].filter((k) => key(was.get(k)) !== key(is.get(k))).map((k) => is.get(k) ?? { roleKey: k });
 }
 
-// Names for the items a summary mentions: a fact's project or the employer of its role; a project's, role's or skill's
-// name; a role's title by its roleKey (`titled`, for how it's placed).
+// Names for the items a summary mentions: a project's, role's, skill's or story's name; a role's title by its roleKey
+// (`titled`, for how it's placed).
 export type Labels = {
-  fact: (id: ItemId) => { project?: string; role?: string };
   project: (id: ItemId) => string;
+  education?: (id: ItemId) => string;
   role: (id: ItemId) => string;
   skill: (id: ItemId) => string;
+  story: (id: Id<"narratives">) => string;
   titled: (roleKey: string) => string;
 };
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const names = (xs: (string | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x))];
 
-// A plain summary of the changes, such as "2 new project facts (Palletwise, Lanebook), 1 reworded fact at Brightwater".
+// A plain summary of the changes, such as "1 changed story (Brightwater Provisions), 1 new project (Palletwise)".
 export function describeChanges(c: Changes, labels: Labels): string {
   const parts: string[] = [];
-  const facts = (ids: ItemId[], how: string) => {
-    const where = ids.map(labels.fact);
-    const project = where.filter((w) => w.project);
-    const role = where.filter((w) => !w.project);
-    if (project.length) parts.push(`${count(project.length, `${how} project fact`)} (${names(project.map((w) => w.project)).join(", ")})`);
-    if (role.length) {
-      const at = names(role.map((w) => w.role));
-      parts.push(`${count(role.length, `${how} fact`)}${at.length ? ` at ${at.join(", ")}` : ""}`);
-    }
-  };
-  const named = (ids: ItemId[], one: string, label: (id: ItemId) => string) => {
+  const named = <I>(ids: I[], one: string, label: (id: I) => string) => {
     const known = names(ids.map(label));
-    if (ids.length) parts.push(`${count(ids.length, one)}${known.length ? ` (${known.join(", ")})` : ""}`);
+    if (ids.length)
+      parts.push(
+        `${count(ids.length, one, one.endsWith("story") ? one.replace(/story$/, "stories") : one.endsWith("entry") ? one.replace(/entry$/, "entries") : `${one}s`)}${known.length ? ` (${known.join(", ")})` : ""}`,
+      );
   };
-  facts(c.facts.added, "new");
-  facts(c.facts.reworded, "reworded");
-  facts(c.facts.removed, "removed");
+  named(c.stories.added, "new story", labels.story);
+  named(c.stories.edited, "changed story", labels.story);
+  named(c.stories.removed, "removed story", labels.story);
   named(c.projects.added, "new project", labels.project);
   named(c.projects.edited, "edited project", labels.project);
   named(c.projects.removed, "removed project", labels.project);
+  const eduLabel = labels.education ?? (() => "");
+  named(c.education.added, "new education entry", eduLabel);
+  named(c.education.edited, "edited education entry", eduLabel);
+  named(c.education.removed, "removed education entry", eduLabel);
   named(c.roles.added, "new role", labels.role);
   named(c.roles.edited, "edited role", labels.role);
   named(c.roles.removed, "removed role", labels.role);

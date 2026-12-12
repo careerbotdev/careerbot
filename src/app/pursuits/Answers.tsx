@@ -5,6 +5,7 @@ import { ConvexError } from "convex/values";
 import { useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { BuiltOnPeek } from "@/components/BuiltOn";
+import { lineSources } from "../storyQuotes";
 import { Button } from "@/components/Button";
 import { Field, Input, Textarea } from "@/components/Field";
 import { Icons } from "@/components/icons";
@@ -62,9 +63,7 @@ export function AnswersTab({ p }: { p: Pursuit }) {
               {a.answer}
             </Text>
             <div className="flex items-center gap-1">
-              {a.factIds.length > 0 && (
-                <BuiltOnPeek sources={a.factIds.flatMap((id) => (p.facts[id] ? [{ kind: "fact" as const, text: p.facts[id], source: "Approved fact", approved: true }] : []))} count={a.factIds.length} />
-              )}
+              {lineSources(a, p.facts, p.stories).length > 0 && <BuiltOnPeek sources={lineSources(a, p.facts, p.stories)} />}
               <span className="flex-1" />
               <Button size="sm" variant="ghost" icon="copy" detail="Copies the answer, to paste into the application." note="Free" onClick={() => void navigator.clipboard.writeText(a.answer).then(() => toast({ message: "Copied the answer", icon: "copy" }))}>
                 Copy

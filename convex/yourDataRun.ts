@@ -7,7 +7,7 @@ import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, internalAction } from "./_generated/server";
 import { docxOf } from "./docxFiles";
 import { type DriveNode, ROOT } from "./drivePaths";
-import { countsOf, DATA_FILE, type ExportFile, FORMAT, type FileAbout, lostEssential, omissionsOf, readExport, Refusal, STEPS, zipName } from "./exportFormat";
+import { checkHistory, countsOf, DATA_FILE, type ExportFile, FORMAT, type FileAbout, lostEssential, omissionsOf, readExport, Refusal, STEPS, zipName } from "./exportFormat";
 import { EXPORT_TOO_LARGE, EXPORT_TOO_MANY_FILES, MAX_DATA_BYTES, MAX_ENTRIES, MAX_IMPORT_BYTES, MAX_ROWS, MAX_UNPACKED_BYTES, MISSING_FILES, TOO_MUCH_INSIDE, WRONG_FILE } from "./exportRules";
 import { fileName, readableFiles } from "./readableExport";
 import { toMarkdown } from "./resumeDoc";
@@ -26,16 +26,22 @@ const plainError = (e: unknown) => (e instanceof Refusal ? e.message : "Somethin
 
 // ---- Export ----
 
-async function rowsOf(ctx: ActionCtx, workspaceId: Id<"workspaces">, table: string) {
+async function rowsOf(ctx: ActionCtx, workspaceId: Id<"workspaces">, table: string, keep: (r: Row) => boolean = () => true) {
   const rows: Row[] = [];
   let cursor: string | null = null;
   for (;;) {
     const p: { rows: unknown[]; cursor: string; done: boolean } = await ctx.runQuery(internal.yourData.page, { workspaceId, table, cursor });
-    rows.push(...(p.rows as Row[]));
+    for (const r of p.rows as Row[]) if (keep(r)) rows.push(r);
     if (p.done) return rows;
     cursor = p.cursor;
   }
 }
+
+// The roles CareerBot read from companies' job boards are a copy of those boards, read again after an import, and can
+// run to tens of thousands with their descriptions: far more than an export holds. So a role goes into the export only
+// when it's theirs to keep: they rated it, or something else in the export points to it (a pursuit, a tailored resume,
+// a note, a comparison...). Its description, freshness and ranks go with it; every other role is left out.
+const BOARD_CACHE = ["postings", "postingTexts", "postingCrawls", "roleRanks"];
 
 // Where a resume, cover letter or answers sits in the ZIP: the same folders Google Drive gets, under "Resumes and letters".
 function pathOf(node: DriveNode, byKey: Map<string, DriveNode>) {
@@ -64,12 +70,23 @@ export const runExport = internalAction({
       const schema = thisSchema();
       const tables: Record<string, Row[]> = {};
       let done = 0;
-      for (const table of [...CARRIED].sort()) {
+      const order = [...CARRIED].sort();
+      for (const table of [...order.filter((t) => !BOARD_CACHE.includes(t)), ...BOARD_CACHE.filter((t) => order.includes(t))]) {
         if (!(await ctx.runMutation(internal.yourData.exportProgress, { exportId, step: STEPS[table], done }))) return;
-        const rows = carried(table, await rowsOf(ctx, workspaceId, table));
+        let keep: ((r: Row) => boolean) | undefined;
+        if (table === "postings") {
+          const named = new Set<string>();
+          for (const [t, rows] of Object.entries(tables)) for (const r of rows) linksIn(schema.tables[t], r, "postings", named);
+          keep = (r) => r.provider === "manual" || named.has(r._id) || !!r.rating;
+        } else if (BOARD_CACHE.includes(table)) {
+          const kept = new Set((tables.postings ?? []).map((p) => p._id));
+          keep = (r) => kept.has(String(r.postingId));
+        }
+        const rows = carried(table, await rowsOf(ctx, workspaceId, table, keep));
         if (rows.length) tables[table] = rows;
         done++;
       }
+      checkHistory(tables);
       const outside = await idsHere(ctx, namedIds(String(workspaceId), tables));
 
       await ctx.runMutation(internal.yourData.exportProgress, { exportId, step: "Files", done });
@@ -126,7 +143,7 @@ export const runExport = internalAction({
       await ctx.runMutation(internal.yourData.exportDone, { exportId, fileId, name: zipName(at), bytes: bytes.byteLength });
     } catch (e) {
       console.error("export failed", e);
-      await ctx.runMutation(internal.yourData.exportFailed, { exportId, error: "The export didn’t finish. Try again." });
+      await ctx.runMutation(internal.yourData.exportFailed, { exportId, error: e instanceof Refusal ? e.message : "The export didn’t finish. Try again." });
     }
   },
 });

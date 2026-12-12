@@ -1,11 +1,10 @@
 "use client";
 
 import { useAction, useMutation, useQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type KeyboardEvent, type ReactNode, useCallback, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { pursuitHref as hrefOf, type Path, takesApply, takesOutreach } from "../../../convex/pursuitSteps";
@@ -33,47 +32,20 @@ import { draftKey } from "../localDrafts";
 import { ModelChoice, type ModelChoiceValue, useRecommended } from "../ModelChoice";
 import { day } from "../pursuits/dates";
 import { PersonRow } from "../pursuits/People";
+import { RoleDecision } from "../pursuits/RoleDecision";
+import { useCompaniesEnv } from "../companies/env";
+import { Likes } from "../companies/SearchSettings";
+import { PlanGroup } from "../settings/Account";
 import { DRIVE_RETURNED } from "../settings/Drive";
 import { modelOptions, useModelCatalog } from "../useModelCatalog";
 import { useBar } from "../shell/ShellContext";
 import { useConnectionReturn } from "../shell/useConnectionReturn";
-import { DONE, docsHref, type Go, type Learn, type Named, PATH_ROWS, type PathDef, type PathKey, PURSUIT_STEPS, type PursuitKey, SETUP_STEPS, type SetupKey, type StepKey, STORY_GUIDE, WHAT_TO_COVER } from "./steps";
-
-export type Setup = FunctionReturnType<typeof api.today.setup>;
+import { DONE, docsHref, type Go, type Learn, type Named, PATH_ROWS, type PathDef, type PathKey, progress, PURSUIT_STEPS, type PursuitKey, SETUP_STEPS, type Setup, type SetupKey, setupSteps, type StepKey, STORY_GUIDE, WHAT_TO_COVER } from "./steps";
+import { factsOn } from "../../../convex/factsSwitch";
 
 const failed = (e: unknown, fallback: string) => toast({ message: e instanceof ConvexError ? String(e.data) : e instanceof Error ? e.message : fallback, icon: "failed" });
-const NOT_YET: SetupStep = { done: false, detail: null, at: null };
 const HIDE = { detail: "Puts Getting started away; Today shows what needs you instead. Bring it back from Today’s ⋯ menu.", note: "Free · Undo with U" };
 const SHOW_TODAY = { detail: "Puts Getting started away and shows Today’s new roles and reminders. Bring it back from Today’s ⋯ menu.", note: "Free · Undo with U" };
-
-// The Setup steps a workspace takes: on careerbot.dev's own AI (setup.platformAi) there's no OpenRouter key to add, so
-// that step is left out, and the Apollo key is optional (Skip).
-const setupSteps = (setup: Setup) =>
-  setup.platformAi ? SETUP_STEPS.filter((s) => s.key !== "key").map((s) => (s.key === "apollo" ? { ...s, optional: true } : s)) : SETUP_STEPS;
-
-// Where Getting started stands: Setup until its steps are done (Google Drive connected or skipped), then the first
-// pursuit, then done. The first pursuit's steps: the shared ones and those of the path or paths it takes (either path
-// finishes it); a path it doesn't take shows as a row that adds it (Apply only where there's a posting to apply
-// through).
-function progress(setup: Setup) {
-  const first = setup.firstPursuit;
-  const setupDefs = setupSteps(setup);
-  const setupDone = setupDefs.every((s) => setup.steps[s.key].done);
-  const stepOf = (key: PursuitKey) => first?.steps[key] ?? NOT_YET;
-  const path = first?.path ?? null;
-  const takes = (part: "outreach" | "apply") => (part === "outreach" ? takesOutreach(path) : takesApply(path));
-  const steps = PURSUIT_STEPS.filter((s) => s.part === "shared" || takes(s.part));
-  const paths = PATH_ROWS.filter((r) => !takes(r.path) && (r.path === "outreach" || !first || first.postingId !== null));
-  const allDone = setupDone && steps.every((s) => stepOf(s.key).done);
-  const current: StepKey | "done" = !setupDone ? setupDefs.find((s) => !setup.steps[s.key].done)!.key : (steps.find((s) => !stepOf(s.key).done)?.key ?? "done");
-  return { first, setupDefs, setupDone, stepOf, steps, paths, allDone, current };
-}
-
-// The steps not done yet, of those showing: Setup's, then (once Setup is done) the first pursuit's.
-export const stepsLeft = (setup: Setup) => {
-  const { setupDefs, setupDone, steps, stepOf } = progress(setup);
-  return setupDefs.filter((s) => !setup.steps[s.key].done).length + (setupDone ? steps.filter((s) => !stepOf(s.key).done).length : 0);
-};
 
 const isPursuitKey = (k: string): k is PursuitKey => PURSUIT_STEPS.some((s) => s.key === k);
 const isPathKey = (k: string): k is PathKey => PATH_ROWS.some((r) => r.key === k);
@@ -398,7 +370,9 @@ function SetupStepPane({ k, setup, small, onNext }: { k: SetupKey; setup: Setup;
   const next = defs[defs.indexOf(s) + 1]?.key ?? "pursuit";
   const go = s.go;
   const body =
-    k === "key" && !state.done ? (
+    k === "plan" ? (
+      <PlanGroup from="start" />
+    ) : k === "key" && !state.done ? (
       <KeyStep small={small} onSaved={() => onNext(next)} />
     ) : k === "story" && !state.done ? (
       <StoryWriter setup={setup} small={small} />
@@ -406,6 +380,10 @@ function SetupStepPane({ k, setup, small, onNext }: { k: SetupKey; setup: Setup;
       <ApolloStep small={small} skippable={!!setup.platformAi} onSaved={() => onNext(next)} />
     ) : k === "drive" ? (
       <DriveStep setup={setup} small={small} onDone={() => onNext(next)} />
+    ) : k === "seeds" ? (
+      <SeedsStep small={small} done={state.done} onDone={() => onNext(next)} />
+    ) : k === "roles" && !state.done && go ? (
+      <FirstRoles small={small} go={go} />
     ) : go ? (
       <>
         {k === "companies" && !state.done && setup.directions.rows.length > 0 && <DirectionsForSearch directions={setup.directions} />}
@@ -616,10 +594,11 @@ function RolesToStart({ onStarted }: { onStarted: () => void }) {
         {roles.slice(0, 3).map((r) => (
           <li key={r.id} className="flex min-h-14 items-center gap-3 border-b py-2">
             <ScoreBadge score={r.score} level={r.level} />
-            <span className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
               <span className="truncate text-body-md leading-body-md font-medium text-text">{r.title}</span>
               <span className="truncate text-body-sm leading-body-sm text-muted">{[r.company.name, r.location].filter(Boolean).join(" · ")}</span>
-            </span>
+              <RoleDecision level={r.level} decision={r.decision} />
+            </div>
             <Button
               size="sm"
               detail="Starts a pursuit of this role: its status, resume, letter, answers and people in one place."
@@ -850,7 +829,7 @@ function StoryWriter({ setup, small }: { setup: Setup; small: boolean }) {
       loading={busy}
       loadingLabel="Saving"
       reason={reason}
-      detail="Saves this as your first story and reads it into roles and facts for you to review."
+      detail={factsOn() ? "Saves this as your first story and reads it into roles and facts for you to review." : "Saves this as your first story and reads it for the roles it covers, for you to review."}
       onClick={submit}
     >
       Done, read it
@@ -1055,6 +1034,116 @@ type ApolloMode = (typeof APOLLO_MODES)[number]["value"];
 // Setup, step 7 in place: the Apollo key (checked with Apollo), the credits set aside each month, and whether Apollo
 // work runs on its own, saved together by Save and continue. skippable: on careerbot.dev's own AI the step is optional
 // (Skip), since everything up to the first resume works without it.
+// Name companies you like: Companies' own list (Likes), then Continue, or Skip to leave it out (Undo puts it back).
+function SeedsStep({ small, done, onDone }: { small: boolean; done: boolean; onDone: () => void }) {
+  const data = useCompaniesEnv().useData();
+  const skip = useMutation(api.today.skipStep);
+  const named = (data?.likes.length ?? 0) > 0;
+  const skipLock = useRef(false);
+  const [skipping, setSkipping] = useState(false);
+  const skipSeeds = async () => {
+    if (skipLock.current) return;
+    skipLock.current = true;
+    setSkipping(true);
+    try {
+      await skip({ step: "seeds", skipped: true });
+    } catch (e) {
+      toast({ message: e instanceof ConvexError ? String(e.data) : "Couldn’t skip this step. Try again.", icon: "failed" });
+      return;
+    } finally {
+      skipLock.current = false;
+      setSkipping(false);
+    }
+    toast({
+      message: "Skipped",
+      action: { label: "Undo", key: "U", run: () => void skip({ step: "seeds", skipped: false }).catch((e: unknown) => failed(e, "Couldn’t undo it.")) },
+    });
+    onDone();
+  };
+  const action = (size: ButtonSize) => (
+    <Button
+      variant={named || done ? "primary" : "secondary"}
+      size={size}
+      className={size === "lg" ? "flex-1" : "self-start"}
+      keys={size === "md" ? "⌘↵" : undefined}
+      reason={skipping ? "Skipping this step." : named || done ? undefined : "Add a company first, or Skip."}
+      detail="Goes on to finding and rating companies. You can change this list any time in Companies, Search settings."
+      note="Free"
+      onClick={onDone}
+    >
+      Continue
+    </Button>
+  );
+  return (
+    <>
+      {data && (
+        <div className="flex flex-col">
+          <Likes data={data} small={small} />
+        </div>
+      )}
+      <Actions small={small} main={action}>
+        {!named && !done && (
+          <Button
+            variant="ghost"
+            size={small ? "lg" : "md"}
+            detail="Leaves this step out. Searches still find companies from your directions; you can name companies you like any time in Companies."
+            note="Free · Undo with U"
+            loading={skipping}
+            loadingLabel="Skipping"
+            onClick={skipSeeds}
+          >
+            Skip
+          </Button>
+        )}
+      </Actions>
+    </>
+  );
+}
+
+// See your first ranked roles, while the first check runs: boards read, then sorting and ranking, and Open Pursuits,
+// where roles appear as they're ranked. The step is done once a role is ranked.
+function FirstRoles({ small, go }: { small: boolean; go: Go }) {
+  const check = useQuery(api.roles.firstCheck);
+  if (!check) return null;
+  const n = (x: number) => (x > check.cap ? `${check.cap.toLocaleString("en-US")}+` : x.toLocaleString("en-US"));
+  const reading = check.boards.read < check.boards.total;
+  const sortingLeft = check.describing + check.sorting;
+  const rows: { label: string; state: "done" | "now" | "next"; line: string }[] = [
+    { label: "Reading job boards", state: reading ? "now" : "done", line: `${check.boards.read} of ${check.boards.total}` },
+    { label: "Sorting roles into your directions", state: reading ? "next" : sortingLeft ? "now" : "done", line: reading ? "Next" : sortingLeft ? `${n(sortingLeft)} to go` : "Done" },
+    { label: "Ranking the roles that fit", state: reading || sortingLeft ? "next" : check.judging ? "now" : "done", line: reading || sortingLeft ? "Next" : `${n(check.ranked)} ranked${check.judging ? `, ${n(check.judging)} to go` : ""}` },
+  ];
+  return (
+    <>
+      {!check.boards.total ? (
+        <Text size="md" muted>
+          No Target or Maybe companies with a job board yet. Rate some in Companies first.
+        </Text>
+      ) : (
+        <ul aria-label="First check of roles" className="flex flex-col border-b">
+          {rows.map((r) => (
+            <li key={r.label} className="flex items-center gap-3 border-t py-3">
+              <span
+                aria-hidden="true"
+                className={`flex size-5 shrink-0 items-center justify-center rounded-sm ${r.state === "done" ? "bg-good-subtle text-good-text" : r.state === "now" ? "border border-steel" : "border"}`}
+              >
+                {r.state === "done" ? <Icons.approve className="size-3" /> : r.state === "now" ? <span className="size-2 bg-steel" /> : null}
+              </span>
+              <span className={`min-w-0 flex-1 text-body-sm leading-body-sm font-medium ${r.state === "next" ? "text-muted" : "text-text"}`}>{r.label}</span>
+              <span className="text-body-sm leading-body-sm text-muted tabular-nums">{r.line}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {check.pass?.status === "failed" && <Text size="sm">{`The check stopped: ${check.pass.error ?? "something went wrong"}. Retry it from Activity.`}</Text>}
+      <Text size="sm" muted>
+        You can leave this page; it carries on, and this step is done when roles are ranked.
+      </Text>
+      <Actions small={small} main={(size) => <GoLink go={go} href={go.href} size={size} variant="secondary" className={size === "md" ? "self-start" : ""} />} />
+    </>
+  );
+}
+
 function ApolloStep({ small, skippable, onSaved }: { small: boolean; skippable: boolean; onSaved: () => void }) {
   const key = useQuery(api.apolloKey.status);
   const budgets = useQuery(api.budgets.status);

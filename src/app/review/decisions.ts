@@ -57,6 +57,7 @@ const PICKS = {
   company: ["Not the work", "Company", "Size", "Location", "Industry"],
   role: ["Not my role", "Wrong dates", "Said twice"],
   project: ["Not career work", "Too small", "Private"],
+  education: ["Wrong school", "Wrong dates", "Not relevant"],
   fact: ["Overstates my part", "Wrong role", "Not true"],
   rewrite: ["Changes the meaning", "Overstates it", "I prefer mine"],
   conflict: ["The story is off", "Rounded", "An old story"],
@@ -68,6 +69,8 @@ const PICKS = {
 };
 
 const FREE_UNDO = "Free · Undo with U";
+// Combining: Undo brings the facts back, but resume lines it made one stay one.
+const COMBINE_UNDO = "Free · Undo with U brings the facts back; resume lines already made one stay one";
 // A negative decision made with a note.
 export const NOTED = "Free · Undo with U · Why steers what’s proposed next";
 
@@ -86,6 +89,7 @@ export const MUTATIONS = {
   approvePart: api.directions.approvePart,
   unapprovePart: api.directions.unapprovePart,
   rate: api.enrich.rate,
+  rateMany: api.enrich.rateMany,
   keepAnyway: api.enrich.keepAnyway,
   answerConflict: api.conflicts.answer,
   reopenConflict: api.conflicts.reopen,
@@ -99,6 +103,12 @@ export const MUTATIONS = {
   connect: api.sameWork.connect,
   keepSeparate: api.sameWork.keepSeparate,
   reopenSameWork: api.sameWork.reopen,
+  combine: api.combine.accept,
+  undoCombine: api.combine.undo,
+  keepCombineSeparate: api.combine.keepSeparate,
+  reopenCombine: api.combine.reopen,
+  keepInsight: api.combine.keepInsight,
+  reopenInsight: api.combine.reopenInsight,
   mergeSkills: api.skills.merge,
   unmergeSkills: api.skills.unmerge,
   keepApart: api.skills.keepApart,
@@ -124,6 +134,7 @@ export const TYPE_LABEL: Record<Card["type"], string> = {
   company: "Company to rate",
   role: "New role",
   project: "New project",
+  education: "Education",
   fact: "New fact",
   rewrite: "Rewrite",
   conflict: "Question",
@@ -131,6 +142,7 @@ export const TYPE_LABEL: Record<Card["type"], string> = {
   insight: "Insight",
   skill: "Skill",
   skillPair: "Same thing?",
+  combine: "Tells one story",
   duplicate: "Said twice",
   sameWork: "Same work?",
   resume: "Resume update",
@@ -245,18 +257,19 @@ export function decisionsFor(card: Card, m: Decide, costs?: DecisionCosts): Deci
         goTo("Edit", `/goals/directions?direction=${card.id}`, "Opens the direction to change how you’re positioned for it."),
       ];
     case "company": {
-      const back = () => m.rate({ id: card.id, value: card.rating });
+      const back = () => m.rate({ id: card.id, value: card.rating, reason: card.ratingReason ?? undefined });
       const notForMe: Decision = {
         label: "Not for me",
         keys: "R",
         intent: "reject",
         icon: "reject",
-        detail: "Passes on it: its roles aren’t read, and it isn’t proposed again.",
+        detail: "Stops watching its roles and sets it aside. With learning on, this also steers discovery away from similar companies.",
         note: FREE_UNDO,
         why: { decision: "Not for me", picks: PICKS.company },
         run: ({ reason }) => m.rate({ id: card.id, value: "no", reason }),
         done: `Not for me: ${card.name}`,
         undo: back,
+        bulk: !card.misfit,
       };
       if (card.misfit)
         return [
@@ -279,21 +292,23 @@ export function decisionsFor(card: Card, m: Decide, costs?: DecisionCosts): Deci
           keys: "A",
           intent: "approve",
           icon: "approve",
-          detail: "Makes it a target: its open roles are read and ranked for you.",
-          note: FREE_UNDO,
+          detail: "Watches its roles, with earlier polling and lookalike discovery. Final role order still follows job fit, preferences and newness.",
+          note: "Free to rate · Watching and scoring use existing budgets · Undo with U",
           run: () => m.rate({ id: card.id, value: "excited" }),
           done: `Target: ${card.name}`,
           undo: back,
+          bulk: true,
         },
         {
           label: "Maybe",
           keys: "M",
           icon: "time",
-          detail: "Keeps it in view: its open roles are read too, ranked after your targets’.",
-          note: FREE_UNDO,
+          detail: "Watches its roles just like Target; Maybe does not lower their final job ranking. It needn’t be a dream employer.",
+          note: "Free to rate · Watching and scoring use existing budgets · Undo with U",
           run: () => m.rate({ id: card.id, value: "maybe" }),
           done: `Maybe: ${card.name}`,
           undo: back,
+          bulk: true,
         },
         notForMe,
       ];
@@ -309,6 +324,12 @@ export function decisionsFor(card: Card, m: Decide, costs?: DecisionCosts): Deci
         approve("Approve", "Adds the project to your record, with its facts to review."),
         goTo("Edit", `/record/projects?project=${card.id}`, "Opens it in Record to change its name, summary or dates."),
         reject(PICKS.project, "Leaves it out, with the facts read from it."),
+      ];
+    case "education":
+      return [
+        approve("Approve", "Adds this education entry to your record so resumes can show it."),
+        goTo("Edit", `/record/education?education=${card.id}`, "Opens it in Record to correct the school, degree, field or dates."),
+        reject(PICKS.education, "Leaves it out of your record. It isn’t proposed again."),
       ];
     case "fact": {
       if (card.orphan) {
@@ -509,6 +530,34 @@ export function decisionsFor(card: Card, m: Decide, costs?: DecisionCosts): Deci
       ];
     }
     case "insight":
+      if (card.afterCombine) {
+        const lead = card.afterCombine;
+        return [
+          {
+            label: "Keep as is",
+            keys: "A",
+            intent: "approve",
+            icon: "approve",
+            detail: "Keeps the insight approved as it reads; it leaves Review.",
+            note: FREE_UNDO,
+            run: () => m.keepInsight({ id }),
+            done: `Kept: ${card.title}`,
+            undo: () => m.reopenInsight({ id, lead }),
+          },
+          {
+            label: "Reject",
+            keys: "R",
+            intent: "reject",
+            icon: "reject",
+            detail: "Takes it out of your record, for when another insight already tells this story.",
+            note: FREE_UNDO,
+            why: { decision: "Reject", picks: PICKS.insight },
+            run: ({ reason }) => m.review({ id, status: "rejected", note: reason }),
+            done: `Rejected: ${card.title}`,
+            undo: () => m.review({ id, status: "approved" }),
+          },
+        ];
+      }
       return [
         approve("Approve", "Adds it to your record; resumes and letters can draw on it."),
         {
@@ -564,6 +613,42 @@ export function decisionsFor(card: Card, m: Decide, costs?: DecisionCosts): Deci
           run: ({ reason }) => m.keepApart({ id: card.id, reason }),
           done: `Kept both: ${card.name} and ${card.otherName}`,
           undo: () => m.reopenSkills({ id: card.id, other: card.other }),
+        },
+      ];
+    case "combine":
+      return [
+        {
+          label: "Combine",
+          keys: "A",
+          intent: "approve",
+          icon: "approve",
+          detail: "One fact in the combined wording, approved, with every fact’s sources and history. A resume’s lines resting only on them become one; a line that also rests on other facts stays, marked changed for Update lines.",
+          note: COMBINE_UNDO,
+          run: () => m.combine({ id }),
+          done: `Combined: ${card.text}`,
+          undo: () => m.undoCombine({ id }),
+        },
+        {
+          label: "Edit",
+          keys: "E",
+          icon: "edit",
+          detail: "Your wording for the combined fact, combined as you write it.",
+          note: COMBINE_UNDO,
+          field: { label: "The combined fact", initial: card.text, save: "Save and combine" },
+          run: ({ text }) => m.combine({ id, text: text ?? card.text }),
+          done: "Combined in your words",
+          undo: () => m.undoCombine({ id }),
+        },
+        {
+          label: "Keep separate",
+          keys: "R",
+          intent: "reject",
+          icon: "reject",
+          detail: "They tell different stories; Find duplicates doesn’t suggest them together again.",
+          note: FREE_UNDO,
+          run: () => m.keepCombineSeparate({ id }),
+          done: "Kept separate",
+          undo: () => m.reopenCombine({ id }),
         },
       ];
     case "duplicate":
@@ -677,8 +762,11 @@ function homeOf(card: Card): [label: string, href: string] | null {
       return ["Open in Record", `/record/roles?role=${card.id}`];
     case "project":
       return ["Open in Record", `/record/projects?project=${card.id}`];
+    case "education":
+      return ["Open in Record", `/record/education?education=${card.id}`];
     case "fact":
     case "rewrite":
+    case "combine":
     case "duplicate":
     case "sameWork":
       return ["Open in Record", `/record/roles?fact=${card.id}`];
@@ -731,6 +819,8 @@ export function restore(d: Declined, m: Decide) {
       return m.reopenDuplicate({ id: r.id, other: r.other });
     case "sameWork":
       return m.reopenSameWork({ id: r.id, other: r.other, lead: r.other });
+    case "combine":
+      return m.reopenCombine({ id: r.id });
     case "skillPair":
       return m.reopenSkills({ id: r.id, other: r.other });
     case "resume":

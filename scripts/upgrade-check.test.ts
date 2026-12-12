@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, test, vi } from "vitest";
-import { currentRegistries, retryColdStart } from "./upgrade-check-helpers";
+import { currentRegistries, releaseToUpdateFrom, retryColdStart } from "./upgrade-check-helpers";
 
 test("an older compose file pulls Convex's images from ghcr.io/convex, same tags, nothing else changed", () => {
   const old = [
@@ -41,4 +41,12 @@ test("the cold-start error stops after three tries", async () => {
   const call = vi.fn<() => Promise<string>>().mockRejectedValue(new Error("Function execution timed out"));
   await expect(retryColdStart(call, 3, 0)).rejects.toThrow("Function execution timed out");
   expect(call).toHaveBeenCalledTimes(3);
+});
+
+test("the release to update from is the newest earlier tag that published images, so a failed release run doesn't fail the next one's check", () => {
+  const tags = ["v1.4.2", "v1.4.1", "v1.4.0"];
+  expect(releaseToUpdateFrom(tags, (t) => t !== "v1.4.2")).toBe("v1.4.1");
+  expect(releaseToUpdateFrom(tags, () => true)).toBe("v1.4.2");
+  // None can be told to have images (from before release images, or the registry can't be reached): the newest, as before.
+  expect(releaseToUpdateFrom(tags, () => false)).toBe("v1.4.2");
 });

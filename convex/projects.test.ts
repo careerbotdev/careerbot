@@ -3,8 +3,13 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { seedModelPrices } from "./modelPrices.testing";
+import { approvedRecord } from "./recordContext";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
+
+// Reading a repository into facts: pinned on, the contract for the dormant facts-on code (factsSwitch). With facts
+// off, projectStories.test.ts.
+vi.mock("./factsSwitch", () => ({ factsOn: () => true }));
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -100,15 +105,49 @@ async function setup() {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     return n;
   };
-  const record = (w = a.w) => t.query(internal.resume.inputs, { workspaceId: w });
+  // The approved record as AI steps read it (facts on).
+  const record = async (w = a.w) => ({ record: await t.run((ctx) => approvedRecord(ctx, w)) });
   return { t, asA, asB, a, b, stub, reply, read, record, sent, tokens };
 }
+
+test("a paused repository read is reused case-insensitively without blocking other repositories", async () => {
+  const { t, a, asA } = await setup();
+  await t.run((ctx) => ctx.db.insert("jobs", { workspaceId: a.w, kind: "project", args: { repo: "octo/trail" }, status: "paused" }));
+  expect(await asA.mutation(api.projects.read, { repos: ["Octo/Trail", "octo/new", "octo/NEW"] })).toBe(1);
+  const jobs = await t.run((ctx) => ctx.db.query("jobs").collect());
+  expect(jobs.filter((j) => j.kind === "project").map((j) => [j.args.repo, j.status])).toEqual([["octo/trail", "paused"], ["octo/new", "queued"]]);
+});
+
+test("a bad repository or an oversized selection queues nothing, even alongside a valid choice", async () => {
+  const { t, asA } = await setup();
+  for (const bad of ["someone/else", "not-a-repo", "octo/.", "octo/..", "octo/%2e%2e", "octo/trail/x", "octo/trail?x", "octo/a#x", "octo/\\b", "octo/ x", "octo/trail\n", `octo/${"x".repeat(101)}`]) {
+    await expect(asA.mutation(api.projects.read, { repos: ["octo/trail", bad] }), bad).rejects.toThrow("connected GitHub account");
+  }
+  await expect(asA.mutation(api.projects.read, { repos: [] })).rejects.toThrow("repositories at a time");
+  await expect(asA.mutation(api.projects.read, { repos: Array(101).fill("octo/trail") })).rejects.toThrow("repositories at a time");
+  expect(await t.run((ctx) => ctx.db.query("jobs").collect())).toEqual([]);
+  const repos = Array.from({ length: 100 }, (_, n) => `Octo/.tool-kit_${n}`);
+  expect(await asA.mutation(api.projects.read, { repos })).toBe(100);
+});
+
+test("a queued read cannot mint a token against a replacement GitHub account", async () => {
+  const { t, asA, stub, reply, tokens, sent } = await setup();
+  stub(reply);
+  await asA.mutation(api.projects.read, { repos: ["octo/trail"] });
+  await t.run(async (ctx) => {
+    const install = (await ctx.db.query("githubInstalls").unique())!;
+    await ctx.db.patch(install._id, { account: "another" });
+  });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await asA.query(api.projects.runs, {})).runs["octo/trail"].status).toBe("failed");
+  expect(tokens).toEqual([]);
+  expect(sent).toEqual([]);
+});
 
 test("reading a repository proposes a project and facts citing its files, from a token for that repository only", async () => {
   const { asA, stub, reply, read, sent, tokens } = await setup();
   stub(reply);
-  // Only their own account's repositories.
-  expect(await read(["octo/trail", "someone/else", "not-a-repo"])).toBe(1);
+  expect(await read(["octo/trail"])).toBe(1);
   expect(tokens).toEqual([{ permissions: { contents: "read", metadata: "read" }, repositories: ["trail"] }]);
   const items = await asA.query(api.extract.items, {});
   const project = items.find((i) => i.kind === "project");

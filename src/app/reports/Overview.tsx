@@ -10,6 +10,7 @@ import { budgetUsd, count, monthDay, num, type Overview as OverviewReport, type 
 export type ViewProps = { period: Period; onPeriod: (p: Period) => void; size: ScreenSize };
 
 const DAY = 86_400_000;
+const STRONG_FIT = "Strong work fits without a known firm conflict when counted. A role may still miss a preference or need details checked.";
 
 // This period's numbers, then everything since the workspace began, each with what this period added.
 export function Overview({ period, onPeriod, size }: ViewProps) {
@@ -99,14 +100,20 @@ function PeriodNumbers({ data }: { data: OverviewReport }) {
       </Cell>
       <Cell>
         <ChartNumber
-          label="New strong roles"
+          label="New strong fits"
           value={num(n.strongRoles)}
-          explain={{ title: "New strong roles", detail: `${n.strongRoles} ${when}, ${dates}.`, note: "Roles ranked a strong fit for one of your directions." }}
+          explain={{ title: "New strong fits", detail: `${n.strongRoles} ${when}, ${dates}.`, note: STRONG_FIT }}
         />
       </Cell>
-      <Cell>
-        <ChartNumber label="Facts approved" value={num(n.factsApproved)} explain={{ title: "Facts approved", detail: `${n.factsApproved} ${when}, ${dates}.`, note: "Facts you approved for your record." }} />
-      </Cell>
+      {data.facts ? (
+        <Cell>
+          <ChartNumber label="Facts approved" value={num(n.factsApproved)} explain={{ title: "Facts approved", detail: `${n.factsApproved} ${when}, ${dates}.`, note: "Facts you approved for your record." }} />
+        </Cell>
+      ) : (
+        <Cell>
+          <ChartNumber label="Stories written" value={num(n.stories)} explain={{ title: "Stories written", detail: `${n.stories} ${when}, ${dates}.`, note: "Stories and notes you wrote about your work." }} />
+        </Cell>
+      )}
     </Numbers>
   );
 }
@@ -120,9 +127,11 @@ function SinceStart({ data, small, sparks }: { data: OverviewReport; small: bool
   const all = data.period === "all";
   const addedWords = data.period === "month" ? "This month" : "This quarter";
   const rows: Row[] = [
-    { key: "facts", label: "Facts approved", total: s.factsApproved, added: n.factsApproved, show: num, spark: sparks.factsApproved, good: true, what: "Facts you approved for your record." },
+    data.facts
+      ? { key: "facts", label: "Facts approved", total: s.factsApproved, added: n.factsApproved, show: num, spark: sparks.factsApproved, good: true, what: "Facts you approved for your record." }
+      : { key: "stories", label: "Stories written", total: s.stories, added: n.stories, show: num, good: true, what: "Stories and notes you wrote about your work." },
     { key: "companies", label: "Companies found", total: s.companiesFound, added: n.companiesFound, show: num, spark: sparks.companiesFound, what: "Companies found for your directions." },
-    { key: "strong", label: "Strong roles", total: s.strongRoles, added: n.strongRoles, show: num, what: "Roles ranked a strong fit for one of your directions." },
+    { key: "strong", label: "Strong work fits", total: s.strongRoles, added: n.strongRoles, show: num, what: STRONG_FIT },
     { key: "pursuits", label: "Pursuits started", total: s.pursuitsStarted, added: n.pursuitsStarted, show: num, what: "Roles you began pursuing." },
     { key: "out", label: "Contacted or applied", sub: `${num(s.contacted)} contacted · ${num(s.applied)} applied`, total: s.contactedOrApplied, added: n.contactedOrApplied, show: num, what: "Pursuits you wrote to someone at or applied to. A pursuit can be both." },
     { key: "replies", label: "Replies", total: s.replies, added: n.replies, show: num, good: true, what: "The first reply from someone at the company." },

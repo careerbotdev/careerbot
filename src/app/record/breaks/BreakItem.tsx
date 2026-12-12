@@ -23,6 +23,7 @@ import { useFreshLook } from "../freshLook";
 import { BreakForm, type BreakValues } from "./BreakForm";
 import { choiceOf, OnResumes, usePlaceBreak } from "./OnResumes";
 import { employerName, fullSpan, jobsOf, lengthOf, neighbours, type Role, type Row, span } from "./words";
+import { factsOn } from "../../../../convex/factsSwitch";
 
 // A career break: its months and reason, Edit (E) and Remove (at once, with Undo; Remove with a note, in ⋯, asks why first); how it shows on every resume, with
 // the excerpt; its facts and notes; its details beside (under it on smaller screens): dates, length, reason, the roles
@@ -142,7 +143,8 @@ export function BreakItem({
 
   const menu: MenuEntry[] = [
     { label: "Edit", icon: "edit", keys: "E", onSelect: () => setEditing(true), detail: "Changes its months or its reason.", note: "Free" },
-    { label: "Add a fact", icon: "add", keys: "F", onSelect: openAddFact, detail: "Adds a fact about this break to your record.", note: "Free" },
+    // Facts, and adding one, only while facts are on (convex/factsSwitch).
+    ...(factsOn() ? [{ label: "Add a fact", icon: "add" as const, keys: "F", onSelect: openAddFact, detail: "Adds a fact about this break to your record.", note: "Free" }] : []),
     { label: "Add a note", icon: "add", keys: "N", onSelect: addNote, detail: "Adds a dated note to this break.", note: "Free" },
     "separator",
     ...(role.status === "approved" ? [{ label: "Undo approval", icon: "undo" as const, onSelect: () => approval(false), detail: "Takes the break back to review, so resumes stop using it.", note: "Free · Undo with U" }] : []),
@@ -239,7 +241,7 @@ export function BreakItem({
                 onChange={(c, side) => void place({ roleKey, start: d.start ?? undefined, end: d.end ?? undefined, reason: d.reason }, c, side ?? into)}
               />
             )}
-            <Facts owner={{ roleKey }} open={fact} onOpen={onFact} />
+            {factsOn() && <Facts owner={{ roleKey }} open={fact} onOpen={onFact} />}
             {!large && details}
             <Notes id={role.id} />
           </div>

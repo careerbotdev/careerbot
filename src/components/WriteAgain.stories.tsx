@@ -3,6 +3,7 @@ import { useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
 import { Button } from "./Button";
 import { WriteAgain } from "./WriteAgain";
+import { inPane } from "../../.storybook/storyPane";
 
 const meta = { title: "Components/WriteAgain", component: WriteAgain, parameters: { layout: "padded" } } satisfies Meta<typeof WriteAgain>;
 export default meta;
@@ -71,8 +72,7 @@ export const Closed: Story = {
   args: Resume.args,
   render: () => <Specimen startOpen={false} {...RESUME} />,
   play: async ({ canvasElement }) => {
-    const pane = (canvasElement.querySelector("[data-theme]") as HTMLElement | null) ?? canvasElement;
-    const canvas = within(pane);
+    const canvas = inPane(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: "Write again" }));
     const page = within(document.body);
     await userEvent.click(await page.findByRole("button", { name: "Stronger verbs" }));

@@ -10,13 +10,13 @@ sources:
   - src/app/record/story/words.ts
   - src/components/Talk.tsx
   - src/app/review/decisions.ts
-  - src/app/record/facts/actions.ts
+  - src/app/resumes/EditSheet.tsx
   - src/app/record/breaks/Breaks.tsx
   - src/app/record/fixtures.ts
   - convex/breaks.ts
 ---
 
-CareerBot starts from your own words. It reads your stories into roles and facts, you approve them, and every resume, letter and note is written from what you approved. A good story gives it plenty to work with.
+CareerBot starts from your own words. Your stories are your record: every resume, letter and message is written from them, read whole, and each line quotes the words of your story it rests on. CareerBot reads them for the roles they cover, and you approve those. A good story gives it plenty to work with.
 
 Be ready to give it real time. 20 minutes or more for one job is normal, and a job you did for years can take longer. That time is the whole point: it's where the results you've forgotten to mention come back.
 
@@ -33,7 +33,7 @@ After that, stories live in <Screen id="record" />, under Story. Choose **New st
 Tell each piece of work in the order you'd tell it in an interview. Most of the detail belongs in what you did.
 
 <Terms>
-<Term title="The situation">Where things stood when you arrived: the team, the customers, what was broken or missing. A sentence or two is enough. CareerBot keeps this as context, which sharpens your facts without becoming one.</Term>
+<Term title="The situation">Where things stood when you arrived: the team, the customers, what was broken or missing. A sentence or two is enough. CareerBot keeps this as context, which helps the rest read right without becoming a claim of its own.</Term>
 <Term title="What you owned">What was yours to deliver or decide, including work outside your title. If you drove it, say you drove it.</Term>
 <Term title="What you did">The steps you took, the tools and methods you used, and who you worked with. This is where most of your words should go.</Term>
 <Term title="What came of it">The result, with a number if you have one: money, time, customers, people, the size of the thing. Two results are worth two sentences.</Term>
@@ -52,7 +52,7 @@ Beside your first story, Getting started shows the app's own short list, **What 
 <Check title="The tools and methods you used">The ones you used day to day, by name.</Check>
 <Check title="The people and the setting">Who you worked with, for and alongside: customers, other teams, vendors.</Check>
 <Check title="What was hard">The constraint, the deadline, the thing that went wrong and what you did about it.</Check>
-<Check title="Why you moved on">Kept as context, not as a fact.</Check>
+<Check title="Why you moved on">Kept as context, not as something to put on a resume.</Check>
 </Checklist>
 
 ## What to cover for each project
@@ -78,14 +78,16 @@ Time between jobs is fine to mention in a story, but a break is added on its own
 
 Most people describe their work more modestly than it deserves. Skip “helped with” and “supported” for work you drove. CareerBot writes in the strongest terms your story supports, and it won't invent a customer, a result or a skill you didn't mention. The more you say, the stronger it can be.
 
-<StoryToFact
-  story="I joined Ironbridge Logistics in February 2020 to run network operations for its Pittsburgh terminals, a month before grocery volume doubled. I led the switch to a new transportation management system for about 180 dispatchers and planners."
-  fact="Led the move to a new transportation management system for about 180 dispatchers and planners at four terminals."
-/>
+> In your story: "I joined Ironbridge Logistics in February 2020 to run network operations for its Pittsburgh terminals,
+> a month before grocery volume doubled. I led the switch to a new transportation management system for about 180
+> dispatchers and planners."
+>
+> A resume line built on it: "Led the move to a new transportation management system for about 180 dispatchers and
+> planners."
 
 That's from the record of Wren Castellano, a fictional person used throughout these docs.
 
-Every line has a root. Each fact keeps the words from your story it came from, so you can always see where a line on your resume came from, and talk to it in an interview.
+Every line has a root. Each line quotes the words of your story it came from, shown under **Built on**, so you can always see where a line on your resume came from, and talk to it in an interview. That's also why your own words matter: they're what's quoted.
 
 ## Talk instead of typing
 
@@ -108,19 +110,19 @@ If the microphone is blocked, the browser's speech service can't be reached, or 
 <Term title="Count things">People, money, time, volume, percentages. If you only know roughly, say “about”.</Term>
 <Term title="Say who did what">“We” hides your part. Say “I” for what you did.</Term>
 <Term title="Include the hard parts">What went wrong and how you handled it often makes the best line.</Term>
-<Term title="Don't polish">CareerBot does the wording; your job is the facts.</Term>
+<Term title="Don't polish">CareerBot does the wording; your job is what happened.</Term>
 <Term title="From memory, in your own words">CareerBot starts from what you tell it, not from text written for another purpose.</Term>
 </Terms>
 
 ## After you write
 
-Choose **Read** (<Kbd>R</Kbd>). The cost shows beside it first; it uses your AI budget. CareerBot reads the story into roles, facts and context, and what it proposes waits in <Screen id="review" />. Approve what's right, edit what's close, reject what's wrong. Only what you approve is used. See [Reviewing facts](/docs/start/review).
+Choose **Read** (<Kbd>R</Kbd>). The cost shows beside it first; it uses your AI budget. CareerBot reads the story for the roles it covers and context around them, and what it proposes waits in <Screen id="review" />. Approve what's right, edit what's close, reject what's wrong. See [Reviewing what was read](/docs/start/review).
 
-If a fact misses something, choose **Add context or rewrite** on it in Record (or **Ask for a rewrite** in Review). Say what it leaves out (“a team of three, and I led it”) or how to say it (“lead with the savings”). The new wording comes back for you to accept.
+If your story misses something or says it wrong, change the story. To steer how a resume line says it (“lead with the savings”), use **Rewrite this line…** on the resume.
 
 ## Coming back later
 
-Remembered something? Add it to the same story and save. Each save keeps a version: **Versions** (<Kbd>⇧V</Kbd>) lets you compare two or restore one. Read it again and CareerBot proposes only what changed: new facts, updates to facts you approved, and any the story no longer says. Nothing approved changes without your okay.
+Remembered something? Add it to the same story and save. Each save keeps a version: **Versions** (<Kbd>⇧V</Kbd>) lets you compare two or restore one. The new version is what everything reads from; resume lines that quote the earlier one are marked, with an update offered. Read it again and CareerBot proposes only what changed in its roles and context. Nothing approved changes without your okay.
 
 **Read again…** asks what it missed first (“The plant move, the safety award”), and can look past what you rejected, for that read only.
 

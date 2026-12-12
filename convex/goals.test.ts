@@ -462,7 +462,8 @@ test("what limits do to the listed roles: a firm pay floor hides a role under it
     t.run(async (ctx) => {
       const postingId = await ctx.db.insert("postings", {
         workspaceId: w, companyId: company, provider: "greenhouse", externalId: title, url: `https://x/${title}`, title, remote: false, firstSeen: 0, lastSeen: 0,
-        ...(stated ? { boardDetails: { pay: { ...stated, currency: "USD", period: "year" as const } } } : {}),
+        fitAt: 1, fit: [{ directionId: direction, method: "model", level: "strong" }],
+        boardDetails: { travel: row.travel, pay: stated ? { ...stated, currency: "USD", period: "year" as const } : undefined },
       });
       await ctx.db.insert("roleRanks", { workspaceId: w, best: direction, postingId, companyId: company, companyRating: "excited", state: "judged", level: "strong", newest, at: 0, ...row });
       return postingId;
@@ -472,15 +473,16 @@ test("what limits do to the listed roles: a firm pay floor hides a role under it
   await role("High", { payMin: 200000, travel: 50 }, { min: 200000 }, 2);
   await role("Silent", {}, null, 1);
 
-  expect(await asA.query(api.goals.effects, {})).toEqual({ total: 4, hidden: 1, limits: [{ id: pay, fails: 1 }, { id: travel, fails: 1 }], draft: null, capped: false });
-  expect(await asA.query(api.goals.hiddenBy, { id: pay })).toEqual([{ postingId: low, directionId: direction, title: "Low", company: "Acme" }]);
+  const why = "Pays at most $120,000 a year, below your $135,000 floor";
+  expect(await asA.query(api.goals.effects, {})).toMatchObject({ total: 4, hidden: 1, limits: [{ id: pay, fails: 1, unknown: 1, examples: [why, "Pay isn’t stated"] }, { id: travel, fails: 1, unknown: 3 }], draft: null, capped: false });
+  expect(await asA.query(api.goals.hiddenBy, { id: pay })).toEqual([{ postingId: low, directionId: direction, title: "Low", company: "Acme", reason: why }]);
 
-  // A higher floor, being edited: the range no longer reaches it, nor does the role stating only $200,000.
+  // The range no longer reaches it. The role starting at $200,000 doesn't state a ceiling.
   const draft = { id: pay, kind: "pay", firm: true, rule: { min: 210000, currency: "USD" }, appliesTo: [], when: [] };
-  expect(await asA.query(api.goals.effects, { draft })).toMatchObject({ hidden: 1, draft: { fails: 3, hidden: 3 } });
-  expect((await asA.query(api.goals.hiddenBy, { id: pay, draft })).map((r) => r.title)).toEqual(["Low", "Range", "High"]);
+  expect(await asA.query(api.goals.effects, { draft })).toMatchObject({ hidden: 1, draft: { fails: 2, unknown: 2, hidden: 2 } });
+  expect((await asA.query(api.goals.hiddenBy, { id: pay, draft })).map((r) => r.title)).toEqual(["Low", "Range"]);
   // The same floor as a preference ranks them lower but hides none.
-  expect((await asA.query(api.goals.effects, { draft: { ...draft, firm: false } })).draft).toEqual({ fails: 3, hidden: 0 });
+  expect((await asA.query(api.goals.effects, { draft: { ...draft, firm: false } })).draft).toMatchObject({ fails: 2, unknown: 2, hidden: 0 });
 
   // Switched off, it hides nothing, and still says what it would do.
   await asA.mutation(api.goals.setLimitOn, { id: pay, on: false });

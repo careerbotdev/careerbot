@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { budgetStatus, monthStart } from "./budgets";
 import { itemsOf } from "./itemShapes";
+import { factsOn } from "./factsSwitch";
 import { CONTACT_GROUPS, type ContactGroup, groupOf } from "./contactGroups";
 import { CLOSED_REASONS, type ClosedReason, outcomeSuggestions, PATHS, type Path, pathOf, reachedOf, wentOut } from "./pursuitSteps";
 import { addSpend, DAY_MS, dayOf, type Metric, STANDING, tally, talliedSince } from "./tallies";
@@ -132,6 +133,7 @@ export const overview = query({
     const { workspaceId, began, now, from } = await scopeOf(ctx, p);
     const spend = await spendSince(ctx, workspaceId, began);
     const pursuits = await pursuitsSince(ctx, workspaceId, dayOf(began));
+    const narratives = (await ctx.db.query("narratives").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect()).filter((n) => n.kind !== "goals");
     const tallied = async (metric: Metric) => {
       const rows = await talliedSince(ctx, workspaceId, metric, dayOf(began));
       return { inPeriod: sumN(rows.filter((r) => r.day >= from)), sinceBegan: sumN(rows) };
@@ -142,6 +144,7 @@ export const overview = query({
         aiUsd: s.aiUsd,
         apolloCredits: s.apolloCredits,
         pursuitsStarted: pursuits.filter((x) => x.at >= since).length,
+        stories: narratives.filter((n) => n._creationTime >= since).length,
         // By the day of the first outreach message, the application, and the earlier of the two.
         contacted: pursuits.filter((x) => (x.contactedAt ?? -1) >= since).length,
         applied: pursuits.filter((x) => (x.appliedAt ?? -1) >= since).length,
@@ -156,6 +159,8 @@ export const overview = query({
       to: now,
       began,
       budget: await budgetStatus(ctx, workspaceId, now),
+      // Whether facts show: false while they're switched off (recordContext.factsOn); their tallies still count.
+      facts: factsOn(),
       inPeriod: { ...progress(from), strongRoles: strongRoles.inPeriod, factsApproved: factsApproved.inPeriod, companiesFound: companiesFound.inPeriod, ...(await unsettledSince(ctx, workspaceId, from)) },
       sinceBegan: { ...progress(began), strongRoles: strongRoles.sinceBegan, factsApproved: factsApproved.sinceBegan, companiesFound: companiesFound.sinceBegan },
     };
@@ -405,6 +410,8 @@ export const record = query({
       period: p,
       from,
       to: now,
+      // Whether facts show: false while they're switched off (recordContext.factsOn).
+      facts: factsOn(),
       weeks,
       // Everything since the workspace began: what the record holds now.
       totals: {

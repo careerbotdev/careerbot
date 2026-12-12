@@ -7,6 +7,7 @@ sources:
   - src/app/resumes/Drive.tsx
   - src/app/today/GettingStarted.tsx
   - convex/drive.ts
+  - convex/connections.ts
   - convex/drivePaths.ts
   - convex/crons.ts
 ---
@@ -27,7 +28,7 @@ CareerBot/
 - A renamed direction or company renames its folder. A new version of a resume updates the same Doc.
 - Once a pursuit is marked Applied (or later), its files are written once as sent, then left alone, like the app keeps what you sent.
 
-CareerBot syncs after each change and checks every ten minutes. If you delete one of its files in Drive, the next sync makes it again.
+CareerBot syncs soon after changes to your documents, contact details, layout or sources, and checks once a day as a safety net. Use **Sync now** to recreate a file you deleted in Drive.
 
 ## What it can see
 
@@ -38,6 +39,8 @@ Only the files it makes, and the folder you choose for them. Google calls this a
 1. In Settings, **Connections**, under Resumes and projects, choose **Connect Google Drive** (or from the step on Today).
 2. On Google's screen, keep the box that lets CareerBot see the files it makes. If you untick it, CareerBot isn't connected: "Google Drive isn’t connected: CareerBot needs access to the files it makes."
 3. You come back to CareerBot, signed in as the account that started connecting, and the first sync starts. A connection started from another account is refused, so nobody can send you a link that puts your Drive in their account.
+
+Stay in the same browser. Return from Google within 30 minutes, then finish in CareerBot within 10 minutes. If the link expires, start again from Settings or Today.
 
 ## Settings, Connections
 

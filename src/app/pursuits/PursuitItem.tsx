@@ -4,7 +4,8 @@ import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useWindowKey } from "@/components/useWindowKey";
 import { api } from "../../../convex/_generated/api";
 import { CLOSED_REASONS, type ClosedReason, DONE, PURSUIT_STATUSES, type PursuitStatus, REASON_LABELS, remindersOf, STATUS_LABELS, takesApply } from "../../../convex/pursuitSteps";
 import { Button, type ButtonSize, buttonLook } from "@/components/Button";
@@ -12,6 +13,7 @@ import { CostAction } from "@/components/CostEstimate";
 import { Icons } from "@/components/icons";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { Select } from "@/components/Select";
+import { StatusTag } from "@/components/StatusTag";
 import { TabPanel, Tabs } from "@/components/Tabs";
 import { Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
@@ -24,17 +26,20 @@ import { MARK_SENT, SendActions, useFollowUp } from "./FollowUp";
 import { LetterTab } from "./Letter";
 import { Notes, PursuitOverview, showsFollowUp } from "./Overview";
 import { PeopleTab } from "./People";
+import { PostingDialog } from "./PostingDialog";
 import { ResumeTab } from "./Resume";
+import { RoleDecision } from "./RoleDecision";
 import { Head, RoleBody, Section, useRoleEntries } from "./RoleItem";
 import { type ItemNav, ItemTop, onItemKey, useThird } from "./third";
-import { ASK_BESIDE, placeAndPay, type Pursuit, RESUME_BESIDE, type Role } from "./words";
+import { ASK_BESIDE, DONT_WORK_HERE, FROM_RECORD, placeAndPay, type Pursuit, RESUME_BESIDE, type Role, WORK_HERE } from "./words";
 
-// A started pursuit: its status (Closed with why), when it was sent or the step to take (Apply, prepare for the
+// A started pursuit: an Internal move tag when it's at the company they work at now (their own answer in ⋯, else told
+// from their record), its status (Closed with why), when it was sent or the step to take (Apply, prepare for the
 // interview), Ask and People, and the tailored resume beside it. Tabs: Overview (next step, the follow-up, the
 // interview day, timeline), Role (the role as it showed before it was started), Resume, Letter, Answers, People, Notes;
 // ?tab= opens it at one (Getting started's links). A role pursued for a direction it wasn't matched to says so on
 // Overview, with Score it for … and the offer to add its title to the direction's titles. A pursuit with no open role
-// (role null) has Overview, Role (what the company does and the direction it's for; none if neither is known), People
+// (role null) has Overview, Role (the company, direction and choice of posting to attach), People
 // and Notes, and no resume, letter or Ask beside it.
 
 const failed = (e: unknown, fallback: string) => toast({ message: e instanceof ConvexError ? String(e.data) : fallback, icon: "failed" });
@@ -79,8 +84,8 @@ function Step({ p, role, size, primary, onPrepare, onPeople }: { p: Pursuit; rol
         Find contacts
       </Button>
     );
-  if (role && (p.status === "preparing" || (p.status === "contacted" && takesApply(p.path))) && p.appliedAt === null) {
-    const href = role.applyUrl ?? role.url;
+  const href = role?.applyUrl ?? role?.url;
+  if (href && !p.closed && (p.status === "preparing" || (p.status === "contacted" && takesApply(p.path))) && p.appliedAt === null) {
     return (
       <a href={href} target="_blank" rel="noreferrer" className={buttonLook(primary ? "primary" : "secondary", size === "lg" ? "flex-1" : "", size)}>
         <Icons.openElsewhere aria-hidden />
@@ -109,34 +114,53 @@ export function PursuitItem({ p, role, nav, small }: { p: Pursuit; role: Role | 
   // Ask and the tailored resume open beside a pursuit of a role.
   const open = role ? openThird : null;
   const asked = useSearchParams().get("tab");
-  const outreach = p.companySummary !== null || p.direction !== null;
-  const tabNames: readonly Tab[] = role ? TABS : TABS.filter((t) => t === "overview" || (t === "role" && outreach) || t === "people" || t === "notes");
+  const [linking, setLinking] = useState(false);
+  const tabNames: readonly Tab[] = role ? TABS : TABS.filter((t) => t === "overview" || t === "role" || t === "people" || t === "notes");
   const [tab, setTab] = useState<Tab>(() => tabNames.find((t) => t === asked) ?? "overview");
   const now = useNow(true);
   const done = useMutation(api.pursuits.done);
+  const setInternal = useMutation(api.pursuits.setInternal);
   const people = useQuery(api.people.list, { pursuitId: p.id });
   const notes = useQuery(api.notes.list, { subject: { kind: "pursuit", id: p.id } });
   const f = useFollowUp(p.id);
-  const common = useRoleEntries(role, p.direction?.id ?? null);
+  const common = useRoleEntries(role, p.direction?.id ?? null, p.id);
+  const fit = role?.fit.find((f) => f.directionId === p.direction?.id);
+  const decision = fit?.decision ?? role?.unscored.find((d) => d.directionId === p.direction?.id)?.decision;
   const due = remindersOf(p, now, p.rules)[0];
   const following = showsFollowUp(due, f);
   const toggle = (kind: "ask" | "resume") => open?.(third?.kind === kind ? null : { kind });
   const prepare = open ? () => open({ kind: "ask" }) : null;
 
+  // Whether they work at its company now: their own answer, which Undo puts back as it was.
+  const answer = (internal: boolean | null, message: string) =>
+    void setInternal({ id: p.id, internal }).then(
+      () => toast({ message: `${p.company}: ${message}`, icon: "done", action: { label: "Undo", key: "U", run: () => void setInternal({ id: p.id, internal: p.internal.own }).catch((e: unknown) => failed(e, "Couldn’t undo that.")) } }),
+      (e: unknown) => failed(e, "Couldn’t save that."),
+    );
+
+  const linkRole = {
+    label: role ? "Change linked role" : "Attach a role",
+    icon: "link" as const,
+    detail: `Choose a saved role at ${p.company} or paste a posting for interview prep. Your notes and sent materials stay.`,
+    note: "Free · review before linking",
+    onSelect: () => setLinking(true),
+  };
   const menu: MenuEntry[] = [
     ...(open ? [{ label: "Ask about this role", icon: "ask" as const, keys: "/", ...ASK_BESIDE, onSelect: () => open({ kind: "ask" }) }] : []),
     { label: "People", icon: "people", detail: `Shows people at ${p.company} you could reach out to.`, note: "Free", onSelect: () => setTab("people") },
+    linkRole,
     ...(open ? [{ label: "Tailored resume", icon: "thirdPane" as const, ...RESUME_BESIDE, onSelect: () => open({ kind: "resume" }) }] : []),
     ...(due && !due.step ? ["separator" as const, { label: DONE[due.rule].label, icon: "done" as const, hint: "Free", detail: "Marks it done on the timeline.", note: "Free", onSelect: () => void done({ id: p.id, rule: due.rule }).catch((e: unknown) => failed(e, "Couldn’t save that.")) }] : []),
     ...(small && following && f.data?.draft ? [{ label: "Mark as sent", icon: "done" as const, hint: "Free", ...MARK_SENT, onSelect: f.markSent }] : []),
+    "separator",
+    p.internal.on
+      ? { label: "I don’t work here", icon: "roles" as const, hint: "Free", ...DONT_WORK_HERE, onSelect: () => answer(false, "Not an internal move") }
+      : { label: "I work here now", icon: "roles" as const, hint: "Free", ...WORK_HERE, onSelect: () => answer(true, "Internal move") },
+    ...(p.internal.own !== null ? [{ label: "Tell from my record", icon: "record" as const, hint: "Free", ...FROM_RECORD, onSelect: () => answer(null, "Told from your record") }] : []),
     ...(common.length ? ["separator" as const, ...common] : []),
   ];
 
-  useEffect(() => {
-    const onKey = onItemKey({ ...(open ? { "/": () => toggle("ask") } : {}), ...(role ? { o: () => window.open(role.url, "_blank", "noreferrer") } : {}) });
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  useWindowKey(onItemKey({ ...(open ? { "/": () => toggle("ask") } : {}), ...(role?.url ? { o: () => window.open(role.url, "_blank", "noreferrer") } : {}) }));
 
   // On a phone the bar holds ⋯, the resume (as its icon) and the pane's one main action. While a follow-up is due Copy
   // and open Mail takes the room, with Mark as sent and the resume in ⋯, so the bar never runs past the screen.
@@ -183,7 +207,10 @@ export function PursuitItem({ p, role, nav, small }: { p: Pursuit; role: Role | 
           }
         />
       )}
-      <Head score={p.score} level={p.level} title={p.title} companyId={p.companyId} company={p.company} line={role ? placeAndPay(role) : "No open role"} closed={p.closed}>
+      <Head score={p.score} level={p.level} title={p.title} tag={p.internal.on && <StatusTag tone="info">Internal move</StatusTag>} companyId={p.companyId} company={p.company} line={role ? placeAndPay(role) : "No open role"} closed={p.closed}>
+        {decision && (fit?.stale || decision.conflicts.length > 0 || decision.preferences.length > 0 || decision.unknowns.length > 0) && (
+          <RoleDecision level={fit?.level ?? null} decision={decision} stale={fit?.stale} />
+        )}
         <div data-tour="pursuits.status" className="flex flex-wrap items-center gap-x-3 gap-y-2 md:pl-[54px]">
           <StatusSelect p={p} />
           {!small && <Step p={p} role={role} size="md" primary={!following} onPrepare={prepare} onPeople={() => setTab("people")} />}
@@ -200,17 +227,21 @@ export function PursuitItem({ p, role, nav, small }: { p: Pursuit; role: Role | 
           {role && <ChosenDirection p={p} role={role} small={small} />}
           <PursuitOverview p={p} f={f} due={due} onPeople={() => setTab("people")} />
         </TabPanel>
-        {role ? (
-          <TabPanel value="role">
-            <RoleBody role={role} />
-          </TabPanel>
-        ) : (
-          outreach && (
-            <TabPanel value="role" className="px-4 py-6 md:px-6 lg:px-8">
-              <OutreachRole p={p} />
-            </TabPanel>
-          )
-        )}
+        <TabPanel value="role">
+          <div className="flex flex-col gap-3 border-b px-4 py-4 md:px-6 lg:px-8">
+            <div className="flex flex-wrap items-center gap-2">
+              <Text size="label" className="mr-auto">{p.savedPosting ? "Saved for interview prep" : role ? "Latest posting" : "No linked role"}</Text>
+              <Button size={small ? "lg" : "md"} icon={linkRole.icon} detail={linkRole.detail} note={linkRole.note} onClick={linkRole.onSelect}>{linkRole.label}</Button>
+            </div>
+            {p.savedPosting ? <InterviewCopy saved={p.savedPosting} /> : role ? (
+              <Text size="sm" muted>Choose this role again to save the current description for interview prep.</Text>
+            ) : <OutreachRole p={p} />}
+          </div>
+          {role && p.savedPosting?.changed && (
+            <Text size="label" className="px-4 pt-4 wrap-anywhere md:px-6 lg:px-8">Latest posting: {[role.title, role.location].filter(Boolean).join(" · ")}</Text>
+          )}
+          {role && <RoleBody role={role} showDescription={!p.savedPosting || p.savedPosting.changed} />}
+        </TabPanel>
         {role && (
           <>
             <TabPanel value="resume" className="px-4 py-6 md:px-6 lg:px-8">
@@ -231,6 +262,24 @@ export function PursuitItem({ p, role, nav, small }: { p: Pursuit; role: Role | 
           <Notes subject={{ kind: "pursuit", id: p.id }} heading={false} />
         </TabPanel>
       </Tabs>
+      {linking && <PostingDialog pursuit={p} small={small} close={() => setLinking(false)} />}
+    </div>
+  );
+}
+
+function InterviewCopy({ saved }: { saved: NonNullable<Pursuit["savedPosting"]> }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="flex flex-col gap-2 wrap-anywhere">
+      <Text size="sm">{[saved.title, saved.location, saved.manual && "Added by hand", `Saved ${day(saved.savedAt)}`].filter(Boolean).join(" · ")}</Text>
+      {saved.changed && <Text size="sm" className="border-l-2 border-caution pl-3">The listing changed. Ask still uses your saved copy.</Text>}
+      {!saved.description ? <Text size="sm" muted>No description saved. Interview prep won’t read a link.</Text> : (
+        <>
+          <Button detail="Read the exact posting saved for interview preparation." note="Free" variant="ghost" className="self-start" icon={expanded ? "expand" : "goIn"} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Saved description</Button>
+          {expanded && <Text measure size="sm" className="whitespace-pre-wrap">{saved.description}</Text>}
+        </>
+      )}
+      {saved.url && <Text size="sm" muted>{saved.url}</Text>}
     </div>
   );
 }

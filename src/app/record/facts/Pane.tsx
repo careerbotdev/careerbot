@@ -17,6 +17,7 @@ import { ReasonField } from "@/components/ReasonField";
 import { Skeleton } from "@/components/Skeleton";
 import { StatusTag } from "@/components/StatusTag";
 import { EXPLAIN, factMenu, useFactActions } from "./actions";
+import { CombinePicker } from "./CombinePicker";
 import { act, type Fact, failed, FREE_UNDO, monthDay, NOTED, PICKS, projectOf, type RecordData, storyLine, useRecord } from "./shared";
 import { WordsField } from "./WordsField";
 
@@ -53,15 +54,22 @@ function PaneMenu({ id }: { id: string }) {
   const a = useFactActions(r, f);
   const look = useFreshLook();
   const noteFor = look.approveNote;
+  const [combining, setCombining] = useState(false);
   if (!r || !f) return null;
   const cost = aboutUsd(costs?.rewrite) ?? "Uses your AI budget";
   const open = (m: Mode) => () => setPaneMode?.(m);
+  const combine = { open: () => setCombining(true), cost: aboutUsd(costs?.duplicates) ?? "Uses your AI budget" };
   const items = [
-    ...factMenu(r, f, a, { edit: open("edit"), context: open("context"), why: open("why") }, cost, { approve: noteFor([f]), reject: look.rejectNote([f]) }),
+    ...factMenu(r, f, a, { edit: open("edit"), context: open("context"), why: open("why"), combine }, cost, { approve: noteFor([f]), reject: look.rejectNote([f]) }),
     "separator" as const,
     { label: "Copy link", icon: "copy" as const, onSelect: () => void navigator.clipboard.writeText(`${window.location.origin}${linkTo(r, f)}`) },
   ];
-  return <Menu items={items} label="More for this fact" title="Fact" description={f.data.text} />;
+  return (
+    <>
+      <Menu items={items} label="More for this fact" title="Fact" description={f.data.text} />
+      {combining && <CombinePicker r={r} f={f} open onOpenChange={setCombining} />}
+    </>
+  );
 }
 
 // Where the fact lives in Record: its role's or project's page, opened on it.
@@ -153,7 +161,7 @@ function FactPane({ id }: { id: string }) {
                       icon="tryAgain"
                       amount={cost}
                       detail={EXPLAIN.rewrite.detail}
-                      reason={sug ? (sug.pending ? "A rewrite is being written" : "A rewrite is waiting") : undefined}
+                      reason={!f.counts ? "Restore its story or project before rewriting" : sug ? (sug.pending ? "A rewrite is being written" : "A rewrite is waiting") : undefined}
                       onClick={() => a.rework("")}
                     >
                       Rewrite

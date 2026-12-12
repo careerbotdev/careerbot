@@ -9,14 +9,15 @@ import type { ScreenSize } from "@/components/Panes";
 import { Switch } from "@/components/Switch";
 import { Text } from "@/components/Text";
 import { useDemo } from "../demo/demo";
+import { Chats } from "./Chats";
 import { Drive } from "./Drive";
 import { FindingCompanies } from "./FindingCompanies";
 import { CompanyKeys, OpenRouterKey } from "./Keys";
 import { GroupHead, Rows, saved, SettingRow, SettingsPane } from "./ui";
 
-// Settings, Connections: the accounts and keys CareerBot works through, in three groups. AI: the OpenRouter key.
+// Settings, Connections: the accounts and keys CareerBot works through, in four groups. AI: the OpenRouter key.
 // Companies: how companies are found (Finding companies), the Apollo and Brave Search keys and Job postings
-// from Apollo. Resumes and projects: Google Drive and GitHub. The demo carries no keys and calls out to nothing, which
+// from Apollo. Resumes and projects: Google Drive and GitHub. Chats: Claude or ChatGPT reading the record (Chats), not in the demo. The demo carries no keys and calls out to nothing, which
 // is all its key rows say.
 export function Connections({ size }: { size: ScreenSize }) {
   const demo = useDemo();
@@ -42,6 +43,14 @@ export function Connections({ size }: { size: ScreenSize }) {
           <GitHub size={size} />
         </Rows>
       </section>
+      {!demo && (
+        <section aria-label="Chats">
+          <GroupHead label="Chats" />
+          <Rows>
+            <Chats size={size} />
+          </Rows>
+        </section>
+      )}
     </SettingsPane>
   );
 }

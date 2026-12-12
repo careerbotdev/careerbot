@@ -36,7 +36,7 @@ export function wantedFor(g: IndustryGoals, direction: string): string[] {
   return [...new Set(scoped.flatMap((w) => w.industries))].filter((i) => !g.avoid.includes(i));
 }
 
-// A direction's industries as judging reads them (fit of companies, roles): the wanted ones first, then its own.
+// A direction's industries for company fit: the wanted ones first, then its own.
 export function directionIndustries(g: IndustryGoals, direction: string, own: string[]): string[] {
   return [...new Set([...wantedFor(g, direction), ...own])].filter((i) => !g.avoid.includes(i));
 }

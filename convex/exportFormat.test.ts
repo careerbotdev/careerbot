@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { FORMAT, MIGRATIONS, readExport } from "./exportFormat";
+import { FORMAT, MIGRATIONS, omissionsOf, readExport } from "./exportFormat";
 import { newer, NEWER_FORMAT, WRONG_FILE } from "./exportRules";
 import { VERSION } from "./version";
 
@@ -41,4 +41,11 @@ test("Companies you like come forward: old seed and named lists, and 0.14.0's tw
   expect(fromLists.seeds).toBeUndefined();
   const twoChoices = discovery(2, { likes: [{ domain: "nvidia.com", add: true, like: false }, { domain: "copperline.io", add: false, like: true }] });
   expect(twoChoices.likes).toEqual([{ domain: "nvidia.com", like: false }, { domain: "copperline.io", like: true }]);
+});
+
+test("unfinished wording and guidance cannot be omitted as disposable job links", () => {
+  for (const path of ["resumes.partDraft", "resumes.partDraft.runId", "items.data.suggestion.jobId"]) {
+    expect(omissionsOf([], [path]).map((o) => o.essential)).toEqual([true]);
+  }
+  expect(omissionsOf([], ["resumes.partRun"]).map((o) => o.essential)).toEqual([false]);
 });

@@ -45,10 +45,12 @@ places to work from free sources first, in batches, strongest-sourced companies 
 - What the company builds. One AI call per batch writes a one-sentence summary from the company's own website text
   only. A site that turns away direct requests is read through a page reader that loads public pages. With no readable
   site, a well-known company gets a summary from the model's general knowledge, labelled as such.
-- Its job board. In order: a board link you gave; a link on the company's site or careers page; a web search result
-  that names the company, if you added a Brave Search key; a guessed board, kept only if it links back to the company's
-  site; and last, only if you turned it on, Apollo's job postings. From the board it counts open roles, remote ones,
-  and roles matching your directions' titles inside your approved Location limit.
+- Its job board. In order: a board link you gave; a link on the company's site or careers pages; its own career site,
+  read from its sitemap and job pages; a web search result, if you added a Brave Search key; a guessed board. One found
+  by search or guessed is kept only if its page links to the company's site. Last, only if you turned it on, Apollo's
+  job postings. Finding the board and counting its roles take no AI; the roles' descriptions are read by AI later, when
+  roles are ranked. From the board it counts open roles, remote ones, and roles matching your directions' titles inside
+  your approved Location limit.
 - Fit. Once details are in, it judges each company against each direction that has approved criteria: strong,
   some, weak or none, with a reason, from the summary, the roles, the direction and your approved limits.
 

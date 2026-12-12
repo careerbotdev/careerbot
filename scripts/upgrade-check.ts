@@ -2,7 +2,7 @@
 // in it, is updated to this checkout's release images the way the docs tell self-hosters to (the new compose.yaml,
 // then `docker compose up -d`), and the check proves that nothing was lost and everyone can still sign in.
 //
-//   1. The previous release (--from, default the newest v* tag before this commit) runs from its own compose.yaml in a
+//   1. The previous release (--from, default the newest v* tag before this commit whose images were published) runs from its own compose.yaml in a
 //      compose project of its own (careerbot-upgrade-check), with self-hosted Convex. Its images are pulled from GHCR,
 //      or built from that release's files when it predates the release images or they can't be pulled.
 //   2. The owner account is made with the setup code, then filled through the app's own functions with a test
@@ -27,7 +27,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference, type FunctionReference } from "convex/server";
-import { currentRegistries, retryColdStart } from "./upgrade-check-helpers";
+import { currentRegistries, releaseToUpdateFrom, retryColdStart } from "./upgrade-check-helpers";
 
 const PROJECT = "careerbot-upgrade-check";
 const PERSONA = join("testdata", "personas", "renata-alvarez");
@@ -62,17 +62,6 @@ const out = (cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.Pro
 
 // ---- What runs where ----
 
-const from =
-  flag("from") ??
-  (() => {
-    try {
-      return out("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD^"]);
-    } catch {
-      // A history with no earlier release (the public repository's first one) has nothing to update from.
-      console.log("Upgrade check: no earlier version tag in this history, so there's no release to update from.");
-      process.exit(0);
-    }
-  })();
 const compose = readFileSync(join(root, "compose.yaml"), "utf8");
 // The release images and version this checkout's compose.yaml runs (their registry follows the repository's owner).
 const image = (name: string) =>
@@ -80,6 +69,22 @@ const image = (name: string) =>
   fail(`compose.yaml doesn't run <registry>/${name}:\${CAREERBOT_VERSION:-<version>}.`);
 const [, webImage, to] = image("careerbot-web");
 const IMAGES = { web: webImage, "convex-setup": image("careerbot-setup")[1] } as const;
+
+// The release to update from: --from, else the newest earlier release (releaseToUpdateFrom).
+const from =
+  flag("from") ??
+  (() => {
+    const tags = out("git", ["tag", "--merged", "HEAD^", "--sort=-v:refname", "--list", "v*"]).split("\n").filter(Boolean).slice(0, 8);
+    if (!tags.length) {
+      // A history with no earlier release (the public repository's first one) has nothing to update from.
+      console.log("Upgrade check: no earlier version tag in this history, so there's no release to update from.");
+      process.exit(0);
+    }
+    // Published: both of its images are there (each is pushed by a job of its own).
+    const picked = releaseToUpdateFrom(tags, (tag) => Object.values(IMAGES).every((image) => spawnSync("docker", ["manifest", "inspect", `${image}:${tag.slice(1)}`], { stdio: "ignore" }).status === 0));
+    if (picked !== tags[0]) console.log(`Upgrade check: ${tags.slice(0, tags.indexOf(picked)).join(", ")} published no images, so updating from ${picked}.`);
+    return picked;
+  })();
 
 const base = Number(process.env.UPGRADE_CHECK_PORT ?? 3390);
 const ports = { web: base, api: base + 1, site: base + 2, dashboard: base + 3 };

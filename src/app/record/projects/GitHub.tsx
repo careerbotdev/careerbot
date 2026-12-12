@@ -22,7 +22,8 @@ import { toast } from "@/components/Toast";
 import { aboutUsd } from "../../costs";
 import { useBar, useCommands } from "../../shell/ShellContext";
 import { Body, Head, Section } from "./parts";
-import { CHOOSES_REPOS, type Project, SENDS_FILES, when } from "./words";
+import { factsOn } from "../../../../convex/factsSwitch";
+import { CHOOSES_REPOS, type Project, projectWords, when } from "./words";
 
 // The GitHub connection, opened from the row pinned under the Projects list (?github=1): the account and which
 // repositories CareerBot can see (chosen on GitHub), then those repositories to pick and read as projects, each with how
@@ -110,6 +111,7 @@ function Connected({ projects, small, large, onBack, onOpenProject, c }: Props &
   const [loading, setLoading] = useState(false);
   const kept = projects.filter((p) => p.status !== "rejected").length;
   const rejected = projects.length - kept;
+  const words = projectWords(factsOn());
 
   const fetchRepos = useCallback(
     () =>
@@ -138,7 +140,7 @@ function Connected({ projects, small, large, onBack, onOpenProject, c }: Props &
     setAsking(false);
     void disconnect().then(() => toast({ message: "GitHub is disconnected. Your projects stay.", icon: "link" }), (e: unknown) => failed(e, "GitHub didn’t let go. Try again."));
   };
-  const stays = `Your ${kept === 1 ? "project and its facts stay" : `${kept} projects and their facts stay`} in your record. Read again stops working until you connect GitHub again. To remove CareerBot’s access entirely, uninstall the app in GitHub’s settings.`;
+  const stays = `${words.STAYS(kept)} Read again stops working until you connect GitHub again. To remove CareerBot’s access entirely, uninstall the app in GitHub’s settings.`;
 
   const menu: MenuEntry[] = [
     { label: "Choose repositories", icon: "openElsewhere", detail: CHOOSES_REPOS, note: "Free", onSelect: choose },
@@ -239,15 +241,17 @@ function Repositories({
   const runs = useQuery(api.projects.runs);
   const costs = useQuery(api.estimates.costs, {});
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const words = projectWords(factsOn());
 
   const n = picked.size;
   const amount = costs?.repository != null && n ? aboutUsd(costs.repository * n) : null;
   const readPicked = () => {
     if (!n) return;
-    const names = [...picked];
-    setPicked(new Set());
-    void read({ repos: names }).then(
-      (queued) => toast({ message: queued ? `Reading ${repositories(queued)}` : "Already reading those", icon: "running" }),
+    void read({ repos: [...picked] }).then(
+      (queued) => {
+        setPicked((current) => current === picked ? new Set() : current);
+        toast({ message: queued ? `Reading ${repositories(queued)}` : "Already reading those", icon: "running" });
+      },
       (e: unknown) => failed(e, "Couldn’t start reading."),
     );
   };
@@ -275,7 +279,7 @@ function Repositories({
       keys={size === "md" ? "↵" : undefined}
       className={size === "lg" ? "flex-1" : ""}
       reason={n ? undefined : "Pick repositories to read"}
-      detail={`Reads each repository you picked into a project with its facts, for you to review. Only new facts are added. ${SENDS_FILES}`}
+      detail={words.READS_PICKED}
       note={amount ?? "Uses your AI budget"}
       onClick={readPicked}
     >
@@ -354,7 +358,7 @@ function Repositories({
           {readButton("md")}
           {amount && <CostEstimate amount={amount} />}
           <Text size="sm" muted className="ml-auto">
-            Only new facts are added.
+            {words.READ_LINE}
           </Text>
         </div>
       )}

@@ -10,7 +10,7 @@
 // addresses and phone numbers masked, for the recorded tests (convex/boards.test.ts), which never go online.
 import { writeFileSync } from "node:fs";
 import type { BoardProvider } from "../convex/boardProviders";
-import { type Board, type Job, readBoard, readDescription, setSearchTitles } from "../convex/boards";
+import { type Board, type Job, readBoard, readDescription } from "../convex/boards";
 import { cleanDetails } from "../convex/roleDetails";
 
 const COMPANIES: Partial<Record<BoardProvider, string[]>> = {
@@ -21,10 +21,12 @@ const COMPANIES: Partial<Record<BoardProvider, string[]>> = {
   eightfold: ["micron|micron.com", "lockheedmartin"],
   // GitHub's iCIMS search page sends it on to its iCIMS career site (www.github.careers); GDMS's lists roles itself.
   icims: ["careers-githubinc", "careers-gdms"],
+  // One company on its group's site, by the site's own filter.
+  directemployers: ["careers.newscorp.com|company2|HarperCollins Publishers", "careers.newscorp.com|company2|Dow Jones"],
 };
 const PAUSE_MS = 500;
 // Large boards are searched by title (Eightfold, Workday, Oracle); the canary searches one.
-setSearchTitles(["Software Engineer"]);
+const TITLES = ["Software Engineer"];
 
 const args = process.argv.slice(2);
 const record = args.includes("--record");
@@ -74,7 +76,7 @@ function trim(body: string): string {
 // One company: its board, one role's description, and what's wrong with them; its replies saved when recording.
 async function check(provider: BoardProvider, slug: string, save: boolean) {
   replies = {};
-  const read = await readBoard({ provider, slug, url: "" } satisfies Board);
+  const read = await readBoard({ provider, slug, url: "" } satisfies Board, TITLES);
   const sample = read?.jobs[0];
   const description = sample ? await readDescription(read.board, sample) : null;
   const issues = !read ? ["board not read"] : [...(read.jobs.length || read.total ? [] : ["no roles"]), ...read.jobs.flatMap(problems)];

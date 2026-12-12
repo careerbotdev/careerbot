@@ -6,6 +6,7 @@ import type { Doc, Id } from "../../../../convex/_generated/dataModel";
 import { answer } from "../../storyConvex";
 import { itemId, NOW, recordFixture, type RecordState } from "../fixtures";
 import { RecordStory } from "../RecordStory";
+import { inPane } from "../../../../.storybook/storyPane";
 import { Insights } from "./Insights";
 
 // The Insights screen with the fixture record, one story per board of the Record page's Insights: an approved insight
@@ -55,6 +56,7 @@ function insightAnswers(state: RecordState) {
                 projectKey: f?.projectKey ?? null,
               };
             }),
+            quotes: [],
             usedIn: i.status === "approved" ? (usedIn[i._id] ?? []) : [],
           })),
       };
@@ -89,7 +91,7 @@ function insightAnswers(state: RecordState) {
 
 function Screen({ query, empty = false, setup }: { query?: string; empty?: boolean; setup?: (state: RecordState) => void }) {
   const [answers] = useState(() => {
-    const fx = recordFixture({ empty });
+    const fx = recordFixture({ empty, facts: true });
     setup?.(fx.state);
     return { ...fx.answers, ...insightAnswers(fx.state) };
   });
@@ -112,8 +114,8 @@ export const Insight: Story = { render: () => <Screen query={oneNumber} /> };
 export const FactsPeek: Story = {
   name: "Facts peek",
   render: () => <Screen query={oneNumber} />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Built on 4: show sources" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Built on 4: show sources" }));
   },
 };
 
@@ -122,9 +124,9 @@ export const Rejected: Story = { render: () => <Screen query={`tab=rejected&insi
 export const Rejecting: Story = {
   name: "Reject with a note",
   render: () => <Screen query={`insight=${itemId("ins-growth")}`} />,
-  play: async () => {
-    await page().findByRole("heading", { name: /You plan growth/ });
-    const more = await page().findAllByRole("button", { name: /^More for You plan growth/ });
+  play: async ({ canvasElement }) => {
+    await inPane(canvasElement).findByRole("heading", { name: /You plan growth/ });
+    const more = await inPane(canvasElement).findAllByRole("button", { name: /^More for You plan growth/ });
     await userEvent.click(more.at(-1)!);
     await userEvent.click(await page().findByRole("menuitem", { name: /^Reject with a note/ }));
   },

@@ -112,7 +112,7 @@ function items(): Item[] {
 
 function story(version: number, versions: Story["versions"]): Story {
   const current = versions[0];
-  return { id: STORY_ID, kind: "goals", title: "Goals", body: current?.body ?? "", version, rejected: false, rejectedBecause: null, roleKey: null, versions };
+  return { id: STORY_ID, kind: "goals", title: "Goals", body: current?.body ?? "", version, rejected: false, rejectedBecause: null, roleKey: null, foldedInto: null, versions };
 }
 
 // empty: no goals story yet. reading: a read under way.
@@ -135,7 +135,7 @@ export function goalsFixtures({ empty = false, reading = false }: { empty?: bool
     ...answer(api.narratives.list, () =>
       !data.created
         ? []
-        : [{ id: STORY_ID, kind: "goals" as const, title: "Goals", version: version(), updatedAt: data.versions[0]?.at ?? Date.now(), rejected: false, rejectedBecause: null, words: (data.versions[0]?.body ?? "").split(/\s+/).filter(Boolean).length, roleKey: null }],
+        : [{ id: STORY_ID, kind: "goals" as const, title: "Goals", version: version(), updatedAt: data.versions[0]?.at ?? Date.now(), rejected: false, rejectedBecause: null, words: (data.versions[0]?.body ?? "").split(/\s+/).filter(Boolean).length, roleKey: null, under: null }],
     ),
     ...answer(api.narratives.get, () => story(version(), data.versions)),
     ...answer(api.goals.items, () => data.items),

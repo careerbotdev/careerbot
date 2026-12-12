@@ -1,8 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
-import { userEvent, within } from "storybook/test";
+import { userEvent } from "storybook/test";
 import type { NotAllowed } from "../../convex/allowlist";
 import type { PasswordRefusal } from "../../convex/passwordRules";
+import { inPane } from "../../.storybook/storyPane";
 import { SelfHostedScreen, type Start } from "./SelfHostedSignIn";
 
 // The signed-out screen of a self-hosted copy (the Self-hosted — … boards on Self-hosting and getting started), large
@@ -72,20 +73,19 @@ function Screen({
   );
 }
 
-const page = () => within(document.body);
-
 export const CreateAccount: Story = { name: "Create your account", render: () => <Screen ownerNeeded /> };
 export const CreateAccountPhone: Story = { name: "Create your account, phone", globals: phone, render: () => <Screen ownerNeeded /> };
 export const CreateAccountWrongCode: Story = {
   name: "Create your account, setup code didn’t work",
   render: () => <Screen ownerNeeded />,
-  play: async () => {
-    await userEvent.type(await page().findByRole("textbox", { name: "Setup code" }), "7KQ4-M2XB");
-    await userEvent.type(page().getByRole("textbox", { name: "Username" }), "sam");
-    await userEvent.type(page().getByLabelText("Password"), "correct horse");
-    await userEvent.type(page().getByLabelText("Confirm password"), "correct horse");
-    await userEvent.click(page().getByRole("button", { name: "Create account" }));
-    await page().findByText(/That setup code doesn’t work/);
+  play: async ({ canvasElement }) => {
+    const page = inPane(canvasElement);
+    await userEvent.type(await page.findByRole("textbox", { name: "Setup code" }), "7KQ4-M2XB");
+    await userEvent.type(page.getByRole("textbox", { name: "Username" }), "sam");
+    await userEvent.type(page.getByLabelText("Password"), "correct horse");
+    await userEvent.type(page.getByLabelText("Confirm password"), "correct horse");
+    await userEvent.click(page.getByRole("button", { name: "Create account" }));
+    await page.findByText(/That setup code doesn’t work/);
   },
 };
 
@@ -102,11 +102,12 @@ export const ForgotPhone: Story = { name: "Forgotten password, phone", globals: 
 export const ChooseNewPassword: Story = {
   name: "Choose a new password",
   render: () => <Screen />,
-  play: async () => {
-    await userEvent.type(await page().findByRole("textbox", { name: "Username" }), "alex");
-    await userEvent.type(page().getByLabelText("Password"), "maple-tide-4182");
-    await userEvent.click(page().getByRole("button", { name: "Sign in" }));
-    await page().findByRole("heading", { name: "Choose a new password" });
+  play: async ({ canvasElement }) => {
+    const page = inPane(canvasElement);
+    await userEvent.type(await page.findByRole("textbox", { name: "Username" }), "alex");
+    await userEvent.type(page.getByLabelText("Password"), "maple-tide-4182");
+    await userEvent.click(page.getByRole("button", { name: "Sign in" }));
+    await page.findByRole("heading", { name: "Choose a new password" });
   },
 };
 export const ChooseNewPasswordPhone: Story = { name: "Choose a new password, phone", globals: phone, render: () => <Screen start={{ view: "newPassword", username: "alex", password: "maple-tide-4182" }} /> };

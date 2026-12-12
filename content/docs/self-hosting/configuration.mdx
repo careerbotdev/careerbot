@@ -92,6 +92,8 @@ The Convex backend and dashboard image tag for self-hosted Convex. Unset, `compo
   "This copy’s Convex isn’t set up for username and password sign-in: set CAREERBOT_MODE=self-hosted in its
   environment."
 - `AUTH_REDIRECT_ORIGINS`: more addresses, comma-separated, that sign-in may send people back to besides `SITE_URL`.
+  Give the scheme, hostname and port if needed, such as `http://localhost:3000`. Leave out paths and credentials.
+  Only exact HTTP or HTTPS origins count; a different port or subdomain needs its own entry.
   `scripts/sync-convex-env.sh` sets it when it's in the environment; compose doesn't pass it, so set it with
   `npx convex env set` or in Convex's dashboard if you need it.
 - `LIQUIDAI_API_KEY`: in `.env.example` under Optional, for an experiment in sorting roles. You don't need it.

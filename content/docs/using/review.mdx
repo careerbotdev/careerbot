@@ -11,7 +11,7 @@ screen: review
 
 <ScreenFacts screen="review" />
 
-CareerBot proposes; you decide. Everything it reads or works out (a fact from your story, a limit from your goals, a company to rate, a new resume version) waits here until you approve it, change it or turn it down. Nothing reaches your resumes until you approve it. The sidebar, the bottom bar and Today all show the same count of what waits.
+CareerBot proposes; you decide. Everything it reads or works out (a role from your story, a limit from your goals, a company to rate, a new resume version) waits here until you approve it, change it or turn it down. Nothing reaches your resumes until you approve it. The sidebar, the bottom bar and Today all show the same count of what waits.
 
 ## The groups
 
@@ -24,47 +24,50 @@ The left side lists the groups, each with how many wait and a preview. The group
 3. **Direction criteria**: what company search looks for in a direction.
 4. **Positioning**: how your record is told for a direction.
 
-Then, under **Then**: **Companies to rate**, **Facts**, **Rewrites**, **Questions**, **Insights**, **Skills**, **Same work** and **Resume updates**. Open a group to go through it.
+Then, under **Then**: **Companies to rate**, **From your stories** (roles and projects read from your stories and repositories), **Questions**, **Insights**, **Skills** and **Resume updates**. Open a group to go through it.
 
 ## Cards or List
 
 **Show as** switches between two ways of working:
 
-- **Cards** shows one decision at a time, with **Built on** (the approved facts it rests on, or the story words and when they were written), its actions, and the next one waiting.
+- **Cards** shows one decision at a time, with **Built on** (the words of your stories it rests on, with the story and when they were written), its actions, and the next one waiting.
 - **List** shows the whole group as rows. **Select** (or **Select all**) in the group's ⋯ menu, <Kbd>X</Kbd> on a row, or <Kbd>⇧</Kbd>- or <Kbd>⌘</Kbd>-click shows checkboxes; check several and use **Approve** or **Reject** on all of them together (**Reject with a note** is in the bar's ⋯ menu), and **Done** or <Kbd>Esc</Kbd> stops (see [Selecting several](/docs/using/keyboard#selecting-several)). Under **Turned down** you see what you rejected in this group, with your reason if you gave one, and **Restore** brings one back.
+
+For companies, **Select companies** on the cards opens the same selection list. Check companies, then choose **Target**, **Maybe** or **Not for me**; the count and explainer identify exactly which selected companies change, on desktop and phone. Ratings are free; later monitoring and scoring use your existing budgets. **Undo** restores every changed company’s original rating and reason. You can include companies hidden by your goals in **Not for me** immediately. If any selected company still needs **Keep anyway**, **Target** and **Maybe** are disabled for the whole selection with an explanation; open those companies and make that decision first. Nothing is silently omitted or kept for you.
+
+Company cards show a tappable website and the last saved job snapshot, not a promise of current openings. Unknown is different from zero. Matching-title samples and their count come only from saved evidence; a date, partial coverage or failed latest read stays visible. Opening Review does not scan all the companies waiting there. Both Target and Maybe watch roles; their final ranking follows job fit, preferences and newness. Not for me stops watching and, with learning on, steers discovery away from similar companies. Skipped and unrated companies are not watched.
 
 ## Decide a card
 
 <Steps>
-<Step title="Read what it rests on">The card says what it is ("New fact", "Limit", "Company to rate" and so on) and shows **Built on**.</Step>
-<Step title="Approve, change or turn it down">Each kind has its own words. A fact has **Approve**, **Edit** (approved in your words) and **Reject**; when deciding it finishes its story's review, the tooltip says it then reads insights and gathers your skills, with about what that costs. A rewrite has **Use this**, **Edit** and **Keep current**. A company to rate has **Target**, **Maybe** and **Not for me**. A pair said twice has **Keep this wording**, **Keep the other** and **Keep both**. Same work has **Connect** and **Keep separate**. A question has **Answer** and **Not now**. A new resume version has **Keep** and **Discard**.</Step>
-<Step title="Say why, if you like">**Reject** (or the card's no) decides at once. **Reject with a note**, in the card's ⋯ menu or with <Kbd>↓</Kbd>, asks **Why?** first, with a few quick reasons ("Not true", "Overstates it", "Too vague" and others) or your own words. The reason is saved with the decision and steers what is proposed next.</Step>
+<Step title="Read what it rests on">The card says what it is ("New role", "Limit", "Company to rate" and so on) and shows **Built on**.</Step>
+<Step title="Approve, change or turn it down">Each kind has its own words. A role or project has **Approve**, **Edit** (approved in your words) and **Reject**; approving one, the tooltip says it then reads insights and gathers your skills, with about what that costs. A company to rate has **Target**, **Maybe** and **Not for me**. A question has **Answer** and **Not now**. A new resume version has **Keep** and **Discard**.</Step>
+<Step title="Say why, if you like">**Reject** (or the card's no) decides at once. **Reject with a note**, in the card's ⋯ menu or with <Kbd>↓</Kbd>, asks **Why?** first, with a few quick reasons ("Wrong dates", "Not true", "Too vague" and others) or your own words. The reason is saved with the decision and steers what is proposed next.</Step>
 <Step title="Move on or undo">The next card appears. **Skip** (<Kbd>S</Kbd>, or in the card's menu) moves on and brings the card back at the end of the group. <Kbd>U</Kbd> or **Undo** in the message reverses the last decision.</Step>
 </Steps>
 
-A fact card also offers **Ask for a rewrite**: say what to change or add ("It was a team of three and I led it") and a rewrite comes back under **Rewrites**. Each card can open where the thing lives (**Open in Record**, **Open in Limits**, **Open in Companies** and so on).
+Each card can open where the thing lives (**Open in Record**, **Open in Limits**, **Open in Companies** and so on).
 
 ## Keys
 
 | Key | Does |
 | --- | --- |
 | <Kbd>A</Kbd> or <Kbd>→</Kbd> | Approve (or the card's yes: **Target**, **Use this**, **Keep**) |
-| <Kbd>E</Kbd> or <Kbd>↑</Kbd> | Edit, where the card can be edited |
+| <Kbd>E</Kbd> or <Kbd>↑</Kbd> | Edit, where the card can be edited; on a company, <Kbd>↑</Kbd> is **Maybe** instead |
 | <Kbd>R</Kbd> or <Kbd>←</Kbd> | Reject (or the card's no), at once |
 | <Kbd>↓</Kbd> | Reject with a note |
 | <Kbd>S</Kbd> | Skip: move on, and see the card again at the end of the group |
 | <Kbd>J</Kbd> / <Kbd>K</Kbd> | Next / previous card |
 | <Kbd>U</Kbd> | Undo the last decision |
 
-Some cards have more letters, shown on their buttons: <Kbd>M</Kbd> for **Maybe**, <Kbd>O</Kbd> for **Keep the other**, <Kbd>D</Kbd> for **Fix start date**. The arrow keys leave alone whatever already uses arrows: a text field, a menu, a list of rows, a slider, or an open dialog.
+Some cards have more letters, shown on their buttons: <Kbd>M</Kbd> or <Kbd>↑</Kbd> for **Maybe** on companies, <Kbd>D</Kbd> for **Fix start date**. Company cards use <Kbd>→</Kbd> for Target, <Kbd>←</Kbd> for Not for me and <Kbd>↓</Kbd> for Not for me with a note; a goals misfit keeps its **Keep anyway** decision instead of silently becoming a Target. The arrow keys leave alone whatever already uses arrows: a text field, a menu, a list of rows, a slider, or an open dialog.
 
 ## Look for more to decide
 
-**More for Review** (the ⋯ menu) has three searches that use your AI budget. What they find waits here.
+**More for Review** (the ⋯ menu) has two searches that use your AI budget. What they find waits here.
 
-- **Suggest questions**: questions whose answers would sharpen your record.
+- **Suggest questions**: questions whose answers would sharpen your record. If the search is paused, asking again leaves it waiting in **Activity** instead of starting a second search.
 - **Look for conflicts**: places your record and your stories disagree.
-- **Find facts said twice**: pairs to merge or keep both.
 
 ## On a phone
 
@@ -74,6 +77,6 @@ The groups come first; a group opens full screen. The card swipes: right approve
 
 <Cards>
 <Card href="/docs/how-it-works/record-and-approval" title="The record and approval">Why nothing counts until you approve it.</Card>
-<Card href="/docs/start/review" title="Reviewing facts">Your first review, step by step.</Card>
+<Card href="/docs/start/review" title="Reviewing what was read">Your first review, step by step.</Card>
 <Card href="/docs/ai/record" title="Keeping the record clean">The AI steps that put cards here.</Card>
 </Cards>

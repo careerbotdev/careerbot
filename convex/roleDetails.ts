@@ -2,7 +2,7 @@
 // states them, else by the AI from the description; the board wins. Pure, so the Roles pages use it too.
 // Vocabularies are the ones limits use (limitBuckets.ts), so a role's details compare with the person's limits.
 import { v } from "convex/values";
-import { CLEARANCES, cap, LEVELS, MODES } from "./limitBuckets";
+import { BASES, CLEARANCES, cap, LEVELS, MODES } from "./limitBuckets";
 
 export const SETUPS = MODES;
 export const EMPLOYMENT_TYPES = ["full-time", "part-time", "contract", "temporary", "internship"] as const;
@@ -14,7 +14,7 @@ export type Seniority = (typeof LEVELS)[number];
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
 export type Clearance = (typeof CLEARANCES)[number];
 export type PayPeriod = (typeof PAY_PERIODS)[number];
-export type Pay = { min?: number; max?: number; currency: string; period: PayPeriod };
+export type Pay = { min?: number; max?: number; currency: string; period: PayPeriod; basis?: (typeof BASES)[number] };
 
 // Missing fields mean the role doesn't say. travel: the most travel it expects, in percent of time (0: none).
 // clearance: the clearance it requires ("none": says none is needed). visa: whether it sponsors a visa.
@@ -36,7 +36,7 @@ export type SourcedDetails = { [K in keyof Details]?: { value: NonNullable<Detai
 const literals = <T extends string>(list: readonly T[]) => v.union(...list.map((x) => v.literal(x)));
 // Details as stored: what a board states, or what the AI read from the description.
 export const detailsValidator = v.object({
-  pay: v.optional(v.object({ min: v.optional(v.number()), max: v.optional(v.number()), currency: v.string(), period: literals(PAY_PERIODS) })),
+  pay: v.optional(v.object({ min: v.optional(v.number()), max: v.optional(v.number()), currency: v.string(), period: literals(PAY_PERIODS), basis: v.optional(literals(BASES)) })),
   setup: v.optional(literals(SETUPS)),
   locations: v.optional(v.array(v.string())),
   seniority: v.optional(literals(LEVELS)),
@@ -46,6 +46,18 @@ export const detailsValidator = v.object({
   clearance: v.optional(literals(CLEARANCES)),
   visa: v.optional(v.boolean()),
 });
+
+// How a role is done when the board's word or place for it names one way only.
+export function setupOf(s?: string | null) {
+  const said = (
+    [
+      ["remote", /remote/i],
+      ["hybrid", /hybrid/i],
+      ["onsite", /on[-_ ]?site|in[-_ ]office/i],
+    ] as const
+  ).filter(([, re]) => re.test(s ?? ""));
+  return said.length === 1 ? said[0][0] : undefined;
+}
 
 // What the board says, then what the AI read for the rest; each field says where it came from.
 export function mergeDetails(board?: Details | null, ai?: Details | null): SourcedDetails {
@@ -78,7 +90,8 @@ export function cleanPay(x: unknown): Pay | undefined {
   const currency = typeof r.currency === "string" && /^[A-Za-z]{3}$/.test(r.currency.trim()) ? r.currency.trim().toUpperCase() : undefined;
   const period = oneOf(PAY_PERIODS, r.period);
   if (!currency || !period) return undefined;
-  return { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), currency, period };
+  const basis = oneOf(BASES, r.basis);
+  return { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), currency, period, ...(basis ? { basis } : {}) };
 }
 
 // Details reduced to known fields with valid values (an AI reply or a board's own fields).
@@ -110,7 +123,7 @@ export function cleanDetails(x: unknown): Details {
 
 // ---- Pay compared across roles: yearly, in US dollars ----
 
-const PER_YEAR: Record<PayPeriod, number> = { year: 1, month: 12, week: 52, day: 260, hour: 2080 };
+export const PER_YEAR: Record<PayPeriod, number> = { year: 1, month: 12, week: 52, day: 260, hour: 2080 };
 
 // The low end of a pay range (or its top, or its only end) as yearly US dollars; undefined when it isn't in dollars.
 export function yearlyUsd(pay?: Pay, end: "low" | "top" = "low"): number | undefined {

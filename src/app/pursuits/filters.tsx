@@ -1,7 +1,7 @@
 "use client";
 
 import type { FunctionReturnType } from "convex/server";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
@@ -28,12 +28,14 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { ToggleGroup } from "@/components/ToggleGroup";
 
 // The role filters of All roles and Interested, as the chips of the filter bar. Each filter a role may not state keeps
-// the roles that don't say unless they untick it. The clearance and visa filters start from their firm eligibility
-// limits, and again whenever those change.
+// the roles that don't say unless they untick it. Saved limits already apply per direction;
+// the filters here only narrow what the person wants to see.
 
 export type Overview = FunctionReturnType<typeof api.roles.overview>;
 
 export type Form = {
+  preferences: "any" | "gap" | "clear";
+  unknowns: "any" | "missing" | "known";
   minScore: number | null;
   scoreUnknown: boolean;
   minPay: number | null;
@@ -62,6 +64,7 @@ export type Form = {
 };
 
 export const EMPTY: Form = {
+  preferences: "any", unknowns: "any",
   minScore: null, scoreUnknown: true, minPay: null, payUnknown: true, location: "", locationUnknown: true, setups: [...SETUPS], setupUnknown: true, days: null, daysUnknown: true,
   companies: "all", companyIds: [], seniority: [], seniorityUnknown: true, maxYears: null, yearsUnknown: true, types: [], typesUnknown: true, rating: "default",
   maxTravel: null, travelUnknown: true, clearance: "any", clearanceUnknown: true, visa: false, visaUnknown: true,
@@ -72,6 +75,8 @@ const PRESETS = ["7", "30", "90"] as const;
 
 export function toFilters(f: Form): RoleFilters {
   return {
+    ...(f.preferences !== "any" ? { meetsPreferences: f.preferences === "clear" } : {}),
+    ...(f.unknowns !== "any" ? { hasUnknowns: f.unknowns === "missing" } : {}),
     ...(f.minScore !== null ? { minScore: { value: f.minScore, unknown: f.scoreUnknown } } : {}),
     ...(f.minPay !== null ? { minPay: { value: f.minPay, unknown: f.payUnknown } } : {}),
     ...(f.location.trim() ? { locations: { value: [f.location.trim()], unknown: f.locationUnknown } } : {}),
@@ -90,28 +95,26 @@ export function toFilters(f: Form): RoleFilters {
 
 // The form, and the filters it makes once typing pauses. `company`: a company asked for in the address (?company=),
 // which the Company filter starts on.
-export function useRoleForm(overview: Overview | undefined, company: string | null) {
-  const [form, setForm] = useState<Form>(() => (company ? { ...EMPTY, companies: "pick", companyIds: [company as Id<"companies">] } : EMPTY));
-  const [seeded, setSeeded] = useState<string | null>(null);
-  const fromLimits = overview ? JSON.stringify(overview.fromLimits) : null;
-  if (overview && fromLimits !== seeded) {
-    setSeeded(fromLimits);
-    setForm((f) => ({ ...f, clearance: overview.fromLimits.clearance ?? "any", clearanceUnknown: true, visa: overview.fromLimits.visa, visaUnknown: true }));
-  }
+export function useRoleForm(company: Id<"companies"> | null) {
+  const [form, setForm] = useState<Form>(() => (company ? { ...EMPTY, companies: "pick", companyIds: [company] } : EMPTY));
   const [asked, setAsked] = useState(company);
+  const wanted = useMemo(() => JSON.stringify(toFilters(form)), [form]);
+  const [applied, setApplied] = useState(wanted);
   if (company !== asked) {
     setAsked(company);
-    if (company) setForm((f) => ({ ...f, companies: "pick", companyIds: [company as Id<"companies">] }));
+    if (company) {
+      const next: Form = { ...form, companies: "pick", companyIds: [company] };
+      setForm(next);
+      setApplied(JSON.stringify(toFilters(next)));
+    }
   }
-  const wanted = JSON.stringify(toFilters(form));
-  const [filters, setFilters] = useState<RoleFilters>(() => JSON.parse(wanted) as RoleFilters);
   useEffect(() => {
-    const t = setTimeout(() => setFilters(JSON.parse(wanted) as RoleFilters), 300);
+    if (wanted === applied) return;
+    const t = setTimeout(() => setApplied(wanted), 300);
     return () => clearTimeout(t);
-  }, [wanted]);
-  // What the form starts as for them: nothing but their limits.
-  const start: Form = { ...EMPTY, clearance: overview?.fromLimits.clearance ?? "any", visa: overview?.fromLimits.visa ?? false };
-  return { form, setForm, filters, start };
+  }, [wanted, applied]);
+  const filters = useMemo(() => JSON.parse(applied) as RoleFilters, [applied]);
+  return { form, setForm, filters, start: EMPTY };
 }
 
 const Unknown = ({ label = "Include roles that don’t say", checked, onChange }: { label?: string; checked: boolean; onChange: (v: boolean) => void }) => (
@@ -133,13 +136,43 @@ export function roleFilters({ form, setForm, start, overview, places, rating }: 
   const companyName = (id: string) => overview.companies.find((c) => c.id === id)?.name ?? "";
   const filters: (Filter | null)[] = [
     {
+      id: "preferences",
+      label: "Preferences",
+      value: { any: undefined, gap: "Gap", clear: "No known gap" }[form.preferences],
+      onClear: reset("preferences"),
+      editor: (
+        <FilterOptions
+          label="Preferences"
+          multiple={false}
+          selected={[form.preferences]}
+          onChange={([v]) => set({ preferences: v as Form["preferences"] })}
+          options={[{ value: "any", label: "Any" }, { value: "gap", label: "Preference gap" }, { value: "clear", label: "No known gap" }]}
+        />
+      ),
+    },
+    {
+      id: "unknowns",
+      label: "Limit details",
+      value: { any: undefined, missing: "Unknowns", known: "No unknowns" }[form.unknowns],
+      onClear: reset("unknowns"),
+      editor: (
+        <FilterOptions
+          label="Limit details"
+          multiple={false}
+          selected={[form.unknowns]}
+          onChange={([v]) => set({ unknowns: v as Form["unknowns"] })}
+          options={[{ value: "any", label: "Any" }, { value: "missing", label: "With unknowns" }, { value: "known", label: "No unknowns" }]}
+        />
+      ),
+    },
+    {
       id: "score",
-      label: "Score at least",
+      label: "Work fit at least",
       value: form.minScore !== null ? String(form.minScore) : undefined,
       onClear: reset("minScore", "scoreUnknown"),
       editor: (
         <Editor>
-          <NumberField label="Score at least" value={form.minScore} min={0} max={100} onChange={(v) => set({ minScore: v })} />
+          <NumberField label="Work fit at least" value={form.minScore} min={0} max={100} onChange={(v) => set({ minScore: v })} />
           <Unknown checked={form.scoreUnknown} onChange={(v) => set({ scoreUnknown: v })} />
         </Editor>
       ),

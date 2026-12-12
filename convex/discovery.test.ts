@@ -409,3 +409,52 @@ test("foldLikes drops 0.14.0's add: an add-only like keeps finding more like it 
   expect((await t.run((ctx) => ctx.db.query("discovery").collect()))[0].likes).toEqual(now);
   expect(await t.mutation(internal.discovery.foldLikes, {})).toEqual({ folded: 0 });
 });
+
+test("search, fill-in and the web handoff reuse the budget-paused passes", async () => {
+  const { t, w, as } = await setup();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("items", {
+      workspaceId: w, kind: "direction", status: "approved", sources: [], at: 0,
+      data: { name: "Sales", criteriaStatus: "approved", criteria: { industries: [], sizes: [], stages: [], titles: [], keywords: [] } },
+    });
+    for (const kind of ["discover", "enrich"] as const) await ctx.db.insert("jobs", { workspaceId: w, kind, status: "paused", args: {} });
+  });
+  expect(await as.mutation(api.discovery.start, {})).toBeNull();
+  expect(await as.mutation(api.enrich.start, {})).toBeNull();
+  await t.mutation(internal.webDiscovery.lookUp, { workspaceId: w });
+  const jobs = await t.run((ctx) => ctx.db.query("jobs").collect());
+  expect(jobs.map((j) => [j.kind, j.status])).toEqual([["discover", "paused"], ["enrich", "paused"]]);
+});
+
+test("discovery keeps its last runs and active duplicate guard beyond unrelated job traffic", async () => {
+  const { t, w, as } = await setup();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("items", {
+      workspaceId: w, kind: "direction", status: "approved", sources: [], at: 0,
+      data: { name: "Sales", criteriaStatus: "approved", criteria: { industries: [], sizes: [], stages: [], titles: [], keywords: [] } },
+    });
+    await ctx.db.insert("jobs", { workspaceId: w, kind: "discover", args: {}, status: "running" });
+    await ctx.db.insert("jobs", { workspaceId: w, kind: "enrich", args: {}, status: "failed", error: "Try again", result: { remaining: 7 } });
+    for (let i = 0; i < 120; i++) await ctx.db.insert("jobs", { workspaceId: w, kind: "roles", args: {}, status: "done" });
+  });
+  expect((await as.query(api.discovery.list, {}))).toMatchObject({
+    last: { status: "running" }, enriching: { status: "failed", error: "Try again", remaining: 7 },
+  });
+  expect(await as.mutation(api.discovery.start, {})).toBeNull();
+  expect(await t.run(async (ctx) => (await ctx.db.query("jobs").withIndex("by_workspace_kind", (q) => q.eq("workspaceId", w).eq("kind", "discover")).collect()).length)).toBe(1);
+});
+
+test("a company named in Search settings shows in their companies at once, once; a later search makes it the one it finds", async () => {
+  const { t, w, as } = await setup();
+  const companies = () => t.run(async (ctx) => (await ctx.db.query("companies").collect()).filter((c) => c.workspaceId === w));
+  await as.mutation(api.discovery.setLikes, { likes: [{ domain: "ashgrove.com", name: "Ashgrove Manufacturing", like: true }] });
+  await as.mutation(api.discovery.setLikes, { likes: [{ domain: "ashgrove.com", name: "Ashgrove Manufacturing", like: true }, { domain: "kestrelfreight.com", like: true }] });
+  // One named by its website alone waits for the next search, which reads its name: never saved under its website.
+  expect((await companies()).map((c) => [c.name, c.domain, c.found.map((f) => f.via)])).toEqual([["Ashgrove Manufacturing", "ashgrove.com", ["hand"]]]);
+  // One liked before they were added at once is added by the operator's pass, which changes nothing run again.
+  await t.run(async (ctx) => {
+    for (const c of await ctx.db.query("companies").collect()) await ctx.db.delete(c._id);
+  });
+  expect(await t.mutation(internal.discovery.addLiked, {})).toEqual({ added: 1 });
+  expect(await t.mutation(internal.discovery.addLiked, {})).toEqual({ added: 0 });
+});

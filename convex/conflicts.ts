@@ -1,3 +1,4 @@
+import { syncSoon } from "./driveSoon";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -8,8 +9,10 @@ import { chatJson } from "./metering";
 import { orNull, replyOf, string } from "./replyJson";
 import { type ItemOf, type ItemStatus, itemsOf, pickConflict } from "./itemShapes";
 import { counted, sourceCheck, squash } from "./recordContext";
+import { factsOn } from "./factsSwitch";
 import { dateLabel, monthOf } from "./resumeDoc";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
+import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
 
 // Finds places where a narrative disagrees with the approved record (dates, titles, employers, numbers)
 // and asks the person which is right. The record doesn't change until they answer. Jobs in the record whose dates
@@ -51,6 +54,8 @@ export const start = mutation({
   args: {},
   handler: async (ctx) => {
     const { workspaceId } = await requireWorkspace(ctx);
+    const pending = await pendingJobsOfKind(ctx, workspaceId, "check").first();
+    if (pending) return pending._id;
     const jobId = await ctx.db.insert("jobs", { workspaceId, kind: "check", args: {}, status: "queued", origin: "you" });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
     return jobId;
@@ -62,7 +67,8 @@ export const inputs = internalQuery({
   handler: async (ctx, { workspaceId }) => {
     const stands = await sourceCheck(ctx, workspaceId);
     const roles = (await counted(ctx, workspaceId, "role", stands)).map((r) => ({ roleKey: r.roleKey, employer: r.data.employer, title: r.data.title, start: r.data.start, end: r.data.end }));
-    const facts = (await counted(ctx, workspaceId, "fact", stands)).map((f) => ({ roleKey: f.roleKey, text: f.data.text }));
+    // With facts off (factsSwitch) the roles are checked against the stories alone.
+    const facts = factsOn() ? (await counted(ctx, workspaceId, "fact", stands)).map((f) => ({ roleKey: f.roleKey, text: f.data.text })) : null;
     // Narratives they rejected raise no questions.
     const narratives = (await ctx.db.query("narratives").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect())
       .filter((n) => n.body.trim() && n.rejectedAt === undefined)
@@ -125,7 +131,7 @@ export async function runCheck(ctx: ActionCtx, job: Doc<"jobs">) {
       { role: "system", content: SYSTEM },
       {
         role: "user",
-        content: `Approved record roles:\n${JSON.stringify(roles)}\n\nApproved facts:\n${JSON.stringify(facts)}\n\nAlready answered (don't raise these again):\n${JSON.stringify(answered)}\n\nNarratives:\n${JSON.stringify(narratives)}`,
+        content: `Approved record roles:\n${JSON.stringify(roles)}${facts ? `\n\nApproved facts:\n${JSON.stringify(facts)}` : ""}\n\nAlready answered (don't raise these again):\n${JSON.stringify(answered)}\n\nNarratives:\n${JSON.stringify(narratives)}`,
       },
     ],
   });
@@ -146,8 +152,7 @@ export const lastCheck = query({
   args: {},
   handler: async (ctx) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(50);
-    const j = jobs.find((x) => x.kind === "check");
+    const j = await jobsOfKind(ctx, workspaceId, "check").first();
     return j ? { status: j.status, error: j.error, result: j.result } : null;
   },
 });
@@ -185,6 +190,7 @@ export const answer = mutation({
     const answer = { pick, value: next ?? null, field: overlap ? field : undefined, reason: reason?.trim() || undefined, at: Date.now() };
     await ctx.db.patch(id, { status: "approved", data: { ...c.data, answer } });
     await checkOverlaps(ctx, workspaceId);
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -208,6 +214,7 @@ export const reopen = mutation({
     }
     await ctx.db.patch(id, { status: "proposed", data });
     await checkOverlaps(ctx, workspaceId);
+    await syncSoon(ctx, workspaceId);
   },
 });
 

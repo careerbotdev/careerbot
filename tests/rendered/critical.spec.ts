@@ -131,7 +131,7 @@ for (const size of WIDTHS) {
         await page.keyboard.press("Home");
         await expect(rows.first()).toBeFocused();
         await page.keyboard.press("Enter");
-        await expect(rows).toHaveCount(folded + 9);
+        await expect(rows).toHaveCount(folded + 11);
         await expectNothingPastTheEdge(page);
         await page.keyboard.press("Enter");
         await expect(rows).toHaveCount(folded);

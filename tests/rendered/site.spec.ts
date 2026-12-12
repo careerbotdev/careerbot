@@ -306,7 +306,7 @@ test.describe("the website's menu on a phone", () => {
     await expect(menu).toBeVisible();
     expect(await pageLocked(page)).toBe(true);
     // Tab goes on into the menu's rows and Get notified, then round to the wordmark, and back.
-    for (const name of ["Home", "How it works", "Open source", "Questions", "Docs"]) {
+    for (const name of ["Home", "How it works", "Open source", "Pricing", "Questions", "Docs"]) {
       await page.keyboard.press("Tab");
       await expect(menu.getByRole("link", { name, exact: true })).toBeFocused();
     }
@@ -379,7 +379,7 @@ test.describe("Home on a phone", () => {
     await expectTabReaches(page, folds.nth(1));
     await page.keyboard.press("Enter");
     await expect(folds.nth(1)).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByText(/^The open-source version is free to run/).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText(/^The hosted version is \$19 a month/).filter({ visible: true })).toBeVisible();
     await folds.nth(0).click();
     await expect(folds.nth(0)).toHaveAttribute("aria-expanded", "false");
     expect(errors).toEqual([]);

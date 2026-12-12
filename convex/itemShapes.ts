@@ -32,7 +32,7 @@ const apartBecause = opt(v.array(v.object({ id: str, reason: str })));
 
 export const suggestion = v.union(
   v.null(),
-  v.object({ text: opt(str), note: opt(str), pending: opt(v.boolean()), from: opt(v.literal("revision")), at: v.number() }),
+  v.object({ text: opt(str), note: opt(str), pending: opt(v.boolean()), jobId: opt(v.id("jobs")), from: opt(v.literal("revision")), at: v.number() }),
 );
 
 // A change to a role's details made by answering a question, logged on the role.
@@ -79,6 +79,14 @@ export const factData = v.object({
   keptApart: opt(strs),
   // Set when this fact was merged away (status superseded): the fact that kept its sources and history.
   mergedInto: opt(v.id("items")),
+  // Facts that tell one story with this one (combine.ts), on the first of them: the others and one wording that keeps
+  // every claim of all of them, awaiting Combine or Keep separate. Suggested by Find duplicates or asked for by Combine.
+  combine: opt(v.object({ ids: v.array(v.id("items")), text: str })),
+  // A combine they kept separate (combine.keepSeparate), on the first fact: listed as turned down, and what
+  // combine.reopen puts back.
+  combineDeclined: opt(v.object({ ids: v.array(v.id("items")), text: str })),
+  // On a fact the others were combined into: what it was before, so Undo can take the combine back (combine.undo).
+  undoCombine: opt(v.object({ text: str, status: itemStatus, sources: v.number(), history: v.number(), merged: v.array(v.object({ id: v.id("items"), status: itemStatus })) })),
   // A project's fact: the repository files it rests on ("commit history" for what the commits show).
   files: opt(strs),
   // Same work (sameWork.ts), between a linked project's fact and an approved fact of its role. sameWorkAs: on the
@@ -112,6 +120,19 @@ export const projectData = v.object({
   commits: opt(v.number()),
   edited: opt(v.boolean()),
   readAt: opt(v.number()),
+  rejectedBecause: opt(strOrNull),
+});
+
+// Education from their stories or added directly on the record: school, degree, field, location, dates and honors.
+export const educationData = v.object({
+  school: str,
+  degree: opt(str),
+  field: opt(str),
+  location: opt(strOrNull),
+  start: opt(strOrNull),
+  end: opt(strOrNull),
+  honors: opt(str),
+  edited: opt(v.boolean()),
   rejectedBecause: opt(strOrNull),
 });
 
@@ -233,6 +254,9 @@ export const insightData = v.object({
   suggestion: opt(suggestion),
   edited: opt(v.boolean()),
   rejectedBecause: opt(strOrNull),
+  // Set when facts it rests on were combined into this fact (combine.accept): it may now tell that one story twice
+  // with another insight, so Review asks to keep it as it is or take it out.
+  afterCombine: opt(v.id("items")),
 });
 
 // A skill, tool or certification (kinds "skill", "tool", "certification"): its name as resumes and postings write it, a
@@ -299,7 +323,8 @@ export const followupData = v.object({
 
 // ---- Reducing model output to a kind's fields ----
 
-const s = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : undefined);
+// A string that says something. A model made to fill every field writes "." or "," where it has nothing: that's no value.
+const s = (x: unknown) => (typeof x === "string" && /[\p{L}\p{N}]/u.test(x) ? x.trim() : undefined);
 const list = (x: unknown) => (Array.isArray(x) ? x.map(s).filter((i): i is string => !!i) : undefined);
 const drop = <T extends Record<string, unknown>>(o: T) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined)) as T;
 
@@ -368,6 +393,21 @@ export function pickConflict(c: Record<string, unknown>) {
     narrativeSays: s(c.narrativeSays) ?? "",
     narrativeValue: s(c.narrativeValue) ?? (c.narrativeValue === null ? null : undefined),
     question: s(c.question) ?? "",
+  });
+}
+
+export function pickEducation(raw: unknown) {
+  const e = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const school = s(e.school);
+  if (!school) return null;
+  return drop({
+    school,
+    degree: s(e.degree),
+    field: s(e.field),
+    location: s(e.location) ?? (e.location === null ? null : undefined),
+    start: s(e.start) ?? (e.start === null ? null : undefined),
+    end: s(e.end) ?? (e.end === null ? null : undefined),
+    honors: s(e.honors),
   });
 }
 

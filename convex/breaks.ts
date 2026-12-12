@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation } from "./functions";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
+import { syncSoon } from "./driveSoon";
 
 // Career breaks: time without a role, added by the person (often from a gap the record page points out; a gap is never
 // turned into a break on its own). A break is a role item with `break` set, so resumes place, fold or leave it out like
@@ -26,6 +27,7 @@ export const add = mutation({
     const taken = new Set(roles.map((r) => r.roleKey));
     let roleKey = `break-${data.start}`;
     for (let n = 2; taken.has(roleKey); n++) roleKey = `break-${data.start}-${n}`;
+    await syncSoon(ctx, workspaceId);
     return ctx.db.insert("items", { workspaceId, kind: "role", status: "approved", roleKey, data: { key: roleKey, title: "Career break", break: true, ...data }, sources: [], at: Date.now() });
   },
 });
@@ -39,5 +41,6 @@ export const edit = mutation({
     const data = { ...item.data, ...clean(args) };
     if (!args.reason?.trim()) delete data.reason;
     await ctx.db.patch(id, { data });
+    await syncSoon(ctx, workspaceId);
   },
 });

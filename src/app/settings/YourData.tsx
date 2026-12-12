@@ -264,7 +264,7 @@ function YourDataView({ status, account, reset, size }: { status: Status; accoun
   if ((deleting && account) || (resetting && reset)) {
     return (
       <SettingsPane title="Your data" size={size}>
-        <Rows>{deleting && account ? <DeleteAccount account={account} size={size} /> : reset && <ResetAccount reset={reset} size={size} />}</Rows>
+        <Rows>{deleting && account ? <DeleteAccount account={account} size={size} /> : reset && <ResetAccount reset={reset} size={size} exporting={ex?.status === "running"} />}</Rows>
       </SettingsPane>
     );
   }
@@ -362,7 +362,7 @@ function YourDataView({ status, account, reset, size }: { status: Status; accoun
             </div>
           )}
         </SettingRow>
-        {reset && <ResetAccount reset={reset} size={size} />}
+        {reset && <ResetAccount reset={reset} size={size} exporting={ex?.status === "running"} />}
         {account && <DeleteAccount account={account} size={size} />}
       </Rows>
     </SettingsPane>
@@ -374,7 +374,8 @@ function YourDataView({ status, account, reset, size }: { status: Status; accoun
 // Reset my account (the Reset account boards): asks for the account's name, then clears everything in this workspace
 // in the background (convex/accountReset.ts), its progress here and in the activity list; once done, a toast offers
 // Getting started on Today.
-function ResetAccount({ reset, size }: { reset: ResetStatus; size: ScreenSize }) {
+// `exporting`: an export is being made; reset waits for it, since a reset clears past exports.
+function ResetAccount({ reset, size, exporting }: { reset: ResetStatus; size: ScreenSize; exporting: boolean }) {
   const router = useRouter();
   const small = size === "small";
   const start = useMutation(api.accountReset.start);
@@ -403,6 +404,7 @@ function ResetAccount({ reset, size }: { reset: ResetStatus; size: ScreenSize })
       size={btn}
       detail="Clears your stories, record, goals, companies, companies you like, pursuits, resumes, notes, exports and activity. Keeps your sign-in, settings, spending and, unless you choose, your keys."
       note="Free · Can’t be undone"
+      disabled={exporting}
       onClick={() => setAsking(true)}
     >
       Reset my account
@@ -411,7 +413,7 @@ function ResetAccount({ reset, size }: { reset: ResetStatus; size: ScreenSize })
   return (
     <SettingRow
       title="Reset account"
-      line={running ? "Clearing this workspace. You stay signed in." : "Clears everything in this workspace, companies you like and past exports too, and keeps your sign-in, settings, keys and spending. Export first to keep a copy."}
+      line={running ? "Clearing this workspace. You stay signed in." : exporting ? "Available once your export is made. Download it first: a reset clears past exports." : "Clears everything in this workspace, companies you like and past exports too, and keeps your sign-in, settings, keys and spending. Export first to keep a copy."}
       control={control || undefined}
     >
       {running && (
@@ -475,7 +477,7 @@ function ResetDialog({ onOpenChange, name, small }: { onOpenChange: (open: boole
     <Button
       size={small ? "lg" : "md"}
       className={small ? "shrink-0" : "mr-auto"}
-      detail="Closes this and makes a .zip of everything in this workspace. Download it before you reset: a reset clears past exports too."
+      detail="Closes this and makes a .zip of everything in this workspace. Reset waits until it's made; download it before you reset, since a reset clears past exports."
       note="Free"
       onClick={() => {
         onOpenChange(false);

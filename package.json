@@ -1,6 +1,6 @@
 {
   "name": "careerbot",
-  "version": "0.16.0",
+  "version": "0.45.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -25,7 +25,9 @@
     "arch:build": "likec4 build docs/architecture -o architecture-static",
     "share:card": "tsx scripts/share-card.tsx",
     "personas:run": "tsx scripts/personas.ts",
+    "load:test": "tsx scripts/load-test.ts",
     "demo": "tsx --conditions=import scripts/demo.ts",
+    "restore:drill": "tsx scripts/restore-drill.ts",
     "release:notes": "tsx scripts/release-notes.ts",
     "release:version": "tsx scripts/release.ts version",
     "release:prepare": "tsx scripts/release.ts prepare",
@@ -80,7 +82,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "ajv": "^8.20.0",
-    "convex-test": "^0.0.59",
+    "convex-test": "0.0.62",
     "dependency-cruiser": "18.4.0",
     "eslint": "^9",
     "eslint-config-next": "16.3.6",

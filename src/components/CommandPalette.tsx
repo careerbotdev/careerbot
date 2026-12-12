@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Command as Cmdk } from "cmdk";
+import { Command as Cmdk, defaultFilter } from "cmdk";
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icons, type IconName } from "./icons";
 import { Kbd, Keys } from "./Kbd";
@@ -12,7 +12,9 @@ import { useSmall } from "./useSmall";
 
 // One thing ⌘K reaches: a screen, an item or an action, in a named group ("Actions", "Roles", "Go to"). `detail` is the
 // muted words after the name (its company). A role shows its fit score in place of an icon. `keywords` also match.
-// `onSelect` gets `beside: true` when chosen with ⌘↵, to open it in the pane beside rather than in place.
+// `onSelect` gets `beside: true` when chosen with ⌘↵, to open it in the pane beside rather than in place. `found`: a
+// search result for what's typed (search.everything, the docs), already matched, so it's always listed, after the
+// screen's own commands that match well.
 export type Command = {
   id: string;
   group: string;
@@ -22,8 +24,12 @@ export type Command = {
   score?: { value: number; level: FitLevel };
   keys?: string;
   keywords?: string[];
+  found?: boolean;
   onSelect: (how: { beside: boolean }) => void;
 };
+
+const FOUND = "\u0000found";
+const filter = (value: string, search: string, keywords?: string[]) => (keywords?.includes(FOUND) ? 0.5 : defaultFilter(value, search, keywords));
 
 function groupsOf(commands: Command[]) {
   const groups = new Map<string, Command[]>();
@@ -33,20 +39,30 @@ function groupsOf(commands: Command[]) {
 
 // ⌘K (Ctrl+K elsewhere) opens and closes the palette from anywhere. Arrow keys move, Enter opens, ⌘↵ opens beside,
 // Esc closes. What you're looking at comes first: order `commands` that way. A 640px panel over the backdrop on
-// medium screens and up; a near full-height sheet with the field at the top on a phone.
+// medium screens and up; a near full-height sheet with the field at the top on a phone. The field's words can be held
+// by the caller (search, onSearchChange), to find more as they're typed; `finding` while that's still looking, so
+// "Nothing matches" waits.
 export function CommandPalette({
   open,
   onOpenChange,
   commands,
   placeholder = "Search or jump to",
+  search: held,
+  onSearchChange,
+  finding = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   commands: Command[];
   placeholder?: string;
+  search?: string;
+  onSearchChange?: (search: string) => void;
+  finding?: boolean;
 }) {
   const small = useSmall();
-  const [search, setSearch] = useState("");
+  const [own, setOwn] = useState("");
+  const search = held ?? own;
+  const setSearch = onSearchChange ?? setOwn;
   const [selected, setSelected] = useState("");
   const [anchor, container] = useThemeRoot();
   // Each opening starts from an empty field.
@@ -65,7 +81,7 @@ export function CommandPalette({
     };
     window.addEventListener("keydown", toggle);
     return () => window.removeEventListener("keydown", toggle);
-  }, [open, onOpenChange]);
+  }, [open, onOpenChange, setSearch]);
 
   const choose = (command: Command, beside: boolean) => {
     change(false);
@@ -81,7 +97,7 @@ export function CommandPalette({
 
   const list = (
     <Cmdk.List className={small ? "min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2" : "max-h-[min(440px,60vh)] overflow-y-auto pt-1 pb-2"}>
-      <Cmdk.Empty className="px-3 py-8 text-center text-body-sm leading-body-sm text-muted">Nothing matches “{search}”.</Cmdk.Empty>
+      <Cmdk.Empty className="px-3 py-8 text-center text-body-sm leading-body-sm text-muted">{finding ? "Searching…" : <>Nothing matches “{search}”.</>}</Cmdk.Empty>
       {groupsOf(commands).map(([group, items]) => (
         <Cmdk.Group
           key={group}
@@ -98,7 +114,7 @@ export function CommandPalette({
               <Cmdk.Item
                 key={c.id}
                 value={c.id}
-                keywords={[c.label, c.detail ?? "", ...(c.keywords ?? [])]}
+                keywords={c.found ? [FOUND] : [c.label, c.detail ?? "", ...(c.keywords ?? [])]}
                 onSelect={() => choose(c, false)}
                 className={`group/cmd flex cursor-default items-center gap-2.5 rounded-sm px-2 select-none data-[selected=true]:bg-subtle dark:data-[selected=true]:bg-hover ${
                   small ? "h-11" : "mx-1.5 h-9"
@@ -129,6 +145,7 @@ export function CommandPalette({
   const root = (children: ReactNode) => (
     <Cmdk
       label={placeholder}
+      filter={filter}
       loop
       value={selected}
       onValueChange={setSelected}

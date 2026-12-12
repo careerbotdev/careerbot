@@ -24,7 +24,8 @@ import { useTour } from "../../shell/useTour";
 import { RECORD_TOUR } from "../../tours/record";
 import { GitHub } from "./GitHub";
 import { ProjectItem, rejectProject } from "./ProjectItem";
-import { byRecent, CHOOSES_REPOS, commits, EDITS, type Fact, jobsOf, OPENS_REPO, type Project, REJECTS, REJECTS_NOTED, type Role, span } from "./words";
+import { byRecent, CHOOSES_REPOS, commits, EDITS, type Fact, jobsOf, OPENS_REPO, type Project, projectWords, type Role, span } from "./words";
+import { factsOn } from "../../../../convex/factsSwitch";
 
 // Projects: the projects read from their GitHub repositories, as a list (All or Rejected, filtered by role) and the one
 // open beside it (?project=, with ?fact= a fact's sources in the third pane), and the GitHub connection opened from the
@@ -51,6 +52,7 @@ export function Projects() {
   const rows = useQuery(api.extract.items);
   const github = useQuery(api.github.status);
   const review = useMutation(api.extract.review);
+  const { REJECTS, REJECTS_NOTED } = projectWords(factsOn());
   const tour = useTour(RECORD_TOUR, !!rows && !!github);
   const [roleFilter, setRoleFilter] = useState<string | null>(null);
   const [reasonFilter, setReasonFilter] = useState<string | null>(null);

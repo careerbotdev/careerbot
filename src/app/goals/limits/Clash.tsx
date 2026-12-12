@@ -15,7 +15,7 @@ import { clashName, clashWhy, conditionsOf, effectShort, type Effects, type Limi
 // what it does to the listed roles, with Edit on the other one and Keep both (Undo with U). On a proposed or approved
 // limit, and on its Review card.
 
-export const KEEP_BOTH_WORDS = { detail: "Keeps both limits and stops marking them as clashing; a role has to meet both. Shows again if either one changes.", note: "Free · Undo with U" };
+export const KEEP_BOTH_WORDS = { detail: "Keeps both limits. Only firm limits rule out a role. The clash shows again if either one changes.", note: "Free · Undo with U" };
 
 export function ClashNotice({ limit: l, other, effects }: { limit: Limit; other: Limit; effects: Effects | undefined }) {
   const router = useRouter();
@@ -33,7 +33,7 @@ export function ClashNotice({ limit: l, other, effects }: { limit: Limit; other:
   return (
     <Notice tone="caution" title={`Clashes with ${name}`}>
       <div className="flex flex-col gap-2">
-        <p>{why.where}, so a role has to meet both. Keep one, change one, or keep both.</p>
+        <p>{why.where}. Only firm limits rule out a role. Keep one, change one, or keep both.</p>
         <ul className="flex flex-col border-y">
           <ClashRow limit={l} who="This limit" effects={effects} />
           <ClashRow
@@ -60,7 +60,7 @@ export function ClashNotice({ limit: l, other, effects }: { limit: Limit; other:
 // One of the two: its rule summed up, whose it is, its sentence, and what it does to the listed roles.
 function ClashRow({ limit: l, who, effects, edit }: { limit: Limit; who: string; effects: Effects | undefined; edit?: ReactNode }) {
   const d = l.data;
-  const firm = d.firm !== false;
+  const firm = d.firm === true;
   const saved = effects?.limits.find((x) => x.id === l.id)?.fails;
   const probe = useQuery(api.goals.effects, saved === undefined ? { draft: { kind: d.kind, firm, rule: d.rule ?? null, appliesTo: d.appliesTo ?? [], when: conditionsOf(d) } } : "skip");
   const fails = saved ?? probe?.draft?.fails;

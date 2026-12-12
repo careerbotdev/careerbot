@@ -5,6 +5,8 @@ import { clockNow } from "../../clock";
 export type Insight = FunctionReturnType<typeof api.insights.list>["insights"][number];
 export type RecordItem = FunctionReturnType<typeof api.extract.items>[number];
 export type Fact = Insight["basedOn"][number];
+// A passage of their stories it rests on (with facts off, convex/factsSwitch, these stand where its facts were).
+export type Quote = Insight["quotes"][number];
 
 // The reasons an insight is turned down, as quick picks.
 export const INSIGHT_REASONS = ["Not true", "Overstated", "Not how I see myself", "Repeats another"];
@@ -17,7 +19,10 @@ export const EXPLAIN = {
   rejectNoted: { detail: "Turns the insight down, so none like it come back. Asks why first.", note: "Free · Undo with U · Why steers what’s proposed next" },
   moveBack: { detail: "Puts the insight back in Review to decide again.", note: "Free · Undo with U" },
   reason: { note: "Free · Change it again any time" },
-  quotes: (open: boolean) => ({ detail: open ? "Closes the facts and story quotes beside it." : "Opens the facts it’s built on beside it, with the story words each was read from.", note: "Free" }),
+  quotes: (open: boolean, facts = true) =>
+    facts
+      ? { detail: open ? "Closes the facts and story quotes beside it." : "Opens the facts it’s built on beside it, with the story words each was read from.", note: "Free" }
+      : { detail: open ? "Closes the story quotes beside it." : "Opens the words from your stories it’s built on beside it.", note: "Free" },
 } as const;
 
 // An insight reads as its claim and, often, one sentence of evidence: the claim heads the item, the rest reads under it.
@@ -63,8 +68,10 @@ export function placeOf(f: Fact, owners: Owners): { key: string; label: string; 
   return { key, label: r?.label ?? f.role ?? "Role", href: key ? `/record/roles?role=${encodeURIComponent(key)}&fact=${f.id}` : null, where: "Roles" };
 }
 
-// "5 facts · Ironbridge Logistics, Lanebook": how many facts it's built on and the employers and projects they come from.
+// "5 facts · Ironbridge Logistics, Lanebook": how many facts it's built on and the employers and projects they come from;
+// with none (facts off), "3 quotes · Ironbridge story": the passages of their stories it rests on and which stories.
 export function rowLine(i: Insight, owners: Owners) {
+  if (!i.basedOn.length) return [plural(i.quotes.length, "quote"), [...new Set(i.quotes.map((q) => q.story))].join(", ")].filter(Boolean).join(" · ");
   const from = [
     ...new Set(i.basedOn.map((f) => (f.projectKey ? (owners.projects.get(f.projectKey)?.name ?? f.project) : (owners.roles.get(f.roleKey ?? "")?.employer ?? f.role)) ?? null).filter((x): x is string => !!x)),
   ];

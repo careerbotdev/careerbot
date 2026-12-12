@@ -1,11 +1,13 @@
 import { convexTest, type TestConvex } from "convex-test";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import * as adminPeople from "./adminPeople";
 import { monthStart } from "./budgets";
+import { addSpend } from "./tallies";
 import { NOT_OPERATOR } from "./operators";
+import { builtInPlan } from "./plan";
 import schema from "./schema";
 import { ensureWorkspace } from "./workspaces";
 
@@ -17,13 +19,17 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   delete process.env.CAREERBOT_MODE;
+  process.env.MASTER_KEY_V1 = "3a".repeat(32);
   process.env.PLATFORM_OPENROUTER_API_KEY = "sk-platform";
   process.env.PLATFORM_AI_LIMIT_USD = "100";
+  process.env.PLATFORM_AI_ALLOWANCE_USD = "5";
 });
 afterEach(() => {
   vi.useRealTimers();
+  delete process.env.MASTER_KEY_V1;
   delete process.env.PLATFORM_OPENROUTER_API_KEY;
   delete process.env.PLATFORM_AI_LIMIT_USD;
+  delete process.env.PLATFORM_AI_ALLOWANCE_USD;
   delete process.env.CAREERBOT_MODE;
 });
 
@@ -35,14 +41,16 @@ async function setup(t: T) {
     const op = await ctx.db.insert("users", { name: "Olive Operator", email: "olive@example.com" });
     await ensureWorkspace(ctx, op);
     await ctx.db.insert("operators", { userId: op, role: "owner" });
-    const priya = await ctx.db.insert("users", { name: "Priya Raman", email: "priya@example.com", lastSignInAt: NOW - 3_600_000 });
+    const priya = await ctx.db.insert("users", { name: "Priya Raman", email: "priya@example.com", emailVerificationTime: 0, lastSignInAt: NOW - 3_600_000 });
     const w = await ensureWorkspace(ctx, priya);
     await ctx.db.insert("narratives", { workspaceId: w, kind: "career", title: "SECRET-STORY", body: "SECRET-STORY body", version: 1, updatedAt: 0 });
     await ctx.db.insert("narratives", { workspaceId: w, kind: "goals", title: "Goals", body: "SECRET-GOAL", version: 1, updatedAt: 0 });
     await ctx.db.insert("items", { workspaceId: w, kind: "fact", status: "approved", roleKey: "acme", data: { text: "SECRET-FACT" }, sources: [], at: 0 });
     await ctx.db.insert("jobs", { workspaceId: w, kind: "extract", args: { note: "SECRET-JOB" }, status: "done" });
-    const month = monthStart(NOW);
-    const spend = (task: string, usd: number) => ctx.db.insert("spendTotals", { workspaceId: w, month, service: "openrouter", task, shard: 0, usd, credits: 0, calls: 1 });
+    const spend = async (purpose: string, costUsd: number) => {
+      const id = await ctx.db.insert("usage", { workspaceId: w, service: "openrouter", purpose, costUsd, at: NOW, ok: true });
+      await addSpend(ctx, (await ctx.db.get(id))!);
+    };
     await spend("read a story", 0.3);
     await spend("write a resume", 0.2);
     const stranger = await ctx.db.insert("users", { name: "Sam", email: "sam@example.com" });
@@ -52,18 +60,22 @@ async function setup(t: T) {
 }
 
 const as = (t: T, userId: Id<"users">) => t.withIdentity({ subject: `${userId}|s` });
-type Caller = Pick<T, "query" | "mutation">;
+const paginationOpts = { numItems: 25, cursor: null };
+type Caller = Pick<T, "query" | "mutation" | "action">;
 
-// Every admin function, called with arguments it would accept. A new one without a line here fails the first test.
-function calls(target: Id<"users">): Record<string, (c: Caller) => Promise<unknown>> {
+// Every public admin function, called with arguments it would accept. A new one without a line here fails the first test.
+function calls(target: Id<"users">, planId: Id<"plans">): Record<string, (c: Caller) => Promise<unknown>> {
   return {
-    people: (c) => c.query(api.adminPeople.people, {}),
-    costByStep: (c) => c.query(api.adminPeople.costByStep, {}),
-    log: (c) => c.query(api.adminPeople.log, {}),
+    people: (c) => c.query(api.adminPeople.people, { invites: false, paginationOpts }),
+    costByStep: (c) => c.action(api.adminPeople.costByStep, {}),
+    funnel: (c) => c.action(api.adminPeople.funnel, {}),
+    spending: (c) => c.action(api.adminPeople.spending, {}),
+    log: (c) => c.query(api.adminPeople.log, { paginationOpts }),
     invite: (c) => c.mutation(api.adminPeople.invite, { email: "new@example.com" }),
     resendInvite: (c) => c.mutation(api.adminPeople.resendInvite, { email: "new@example.com" }),
     revokeInvite: (c) => c.mutation(api.adminPeople.revokeInvite, { email: "new@example.com" }),
     setAllowance: (c) => c.mutation(api.adminPeople.setAllowance, { userId: target, allowanceUsd: 50 }),
+    setPlan: (c) => c.mutation(api.adminPeople.setPlan, { userId: target, planId }),
     suspend: (c) => c.mutation(api.adminPeople.suspend, { userId: target }),
     restore: (c) => c.mutation(api.adminPeople.restore, { userId: target }),
   };
@@ -83,9 +95,12 @@ async function refusal(run: Promise<unknown>) {
 test("every admin function refuses anyone who isn't an operator, signed in or not, and refuses operators on a self-hosted copy", async () => {
   const t = convexTest(schema, modules);
   const { op, priya, stranger } = await setup(t);
-  const all = calls(priya);
+  const planId = await t.run((ctx) =>
+    ctx.db.insert("plans", { ...builtInPlan(), visibility: "private", order: 1, at: 0 }),
+  );
+  const all = calls(priya, planId);
   const registered = Object.entries(adminPeople)
-    .filter(([, f]) => typeof f === "function" && ("isQuery" in f || "isMutation" in f || "isAction" in f))
+    .filter(([, f]) => typeof f === "function" && ("isQuery" in f || "isMutation" in f || "isAction" in f) && "isPublic" in f)
     .map(([name]) => name);
   expect(registered.sort()).toEqual(Object.keys(all).sort());
   for (const [name, call] of Object.entries(all)) {
@@ -93,7 +108,7 @@ test("every admin function refuses anyone who isn't an operator, signed in or no
     expect([name, await refusal(call(t))]).toEqual([name, NOT_OPERATOR]);
   }
   process.env.CAREERBOT_MODE = "self-hosted";
-  expect(await refusal(as(t, op).query(api.adminPeople.people, {}))).toBe(NOT_OPERATOR);
+  for (const call of Object.values(all)) expect(await refusal(call(as(t, op)))).toBe(NOT_OPERATOR);
   // Nothing was changed by the refused calls.
   await t.run(async (ctx) => {
     expect(await ctx.db.query("invites").collect()).toEqual([]);
@@ -107,9 +122,10 @@ test("admin reads show who someone is, their status, activity and AI cost, and n
   const { op } = await setup(t);
   const asOp = as(t, op);
   await asOp.mutation(api.adminPeople.invite, { email: "tom@example.com" });
-  const people = await asOp.query(api.adminPeople.people, {});
-  const costs = await asOp.query(api.adminPeople.costByStep, {});
-  const log = await asOp.query(api.adminPeople.log, {});
+  const people = (await asOp.query(api.adminPeople.people, { invites: false, paginationOpts })).page;
+  people.push(...(await asOp.query(api.adminPeople.people, { invites: true, paginationOpts })).page);
+  const costs = await asOp.action(api.adminPeople.costByStep, {});
+  const log = (await asOp.query(api.adminPeople.log, { paginationOpts })).page;
   const everything = JSON.stringify([people, costs, log]);
   for (const secret of PRIVATE) expect(everything).not.toContain(secret);
   const priya = people.find((p) => p.email === "priya@example.com")!;
@@ -137,7 +153,7 @@ test("invite, resend and revoke, set an allowance, suspend and restore: each wor
   expect(await refusal(asOp.mutation(api.adminPeople.invite, { email: "priya@example.com" }))).toContain("already has an account");
 
   await asOp.mutation(api.adminPeople.setAllowance, { userId: priya, allowanceUsd: 8 });
-  expect((await asOp.query(api.adminPeople.people, {})).find((p) => p.userId === priya)?.plan).toMatchObject({ allowanceUsd: 8, override: true });
+  expect((await asOp.query(api.adminPeople.people, { invites: false, paginationOpts })).page.find((p) => p.userId === priya)?.plan).toMatchObject({ allowanceUsd: 8, override: true });
   expect(await refusal(asOp.mutation(api.adminPeople.setAllowance, { userId: priya, allowanceUsd: -1 }))).toContain("0 or more");
 
   await t.run(async (ctx) => {
@@ -148,12 +164,12 @@ test("invite, resend and revoke, set an allowance, suspend and restore: each wor
   await t.run(async (ctx) => {
     expect(await ctx.db.query("authSessions").withIndex("userId", (q) => q.eq("userId", priya)).collect()).toEqual([]);
   });
-  const after = (await asOp.query(api.adminPeople.people, {})).find((p) => p.userId === priya);
+  const after = (await asOp.query(api.adminPeople.people, { invites: false, paginationOpts })).page.find((p) => p.userId === priya);
   expect(after).toMatchObject({ status: "suspended", plan: { allowanceUsd: 0 } });
   await asOp.mutation(api.adminPeople.restore, { userId: priya });
-  expect((await asOp.query(api.adminPeople.people, {})).find((p) => p.userId === priya)).toMatchObject({ status: "active", plan: { allowanceUsd: 8, override: true } });
+  expect((await asOp.query(api.adminPeople.people, { invites: false, paginationOpts })).page.find((p) => p.userId === priya)).toMatchObject({ status: "active", plan: { allowanceUsd: 8, override: true } });
 
-  const log = await asOp.query(api.adminPeople.log, {});
+  const log = (await asOp.query(api.adminPeople.log, { paginationOpts })).page;
   expect(log.map((e) => [e.action, e.email, e.by])).toEqual([
     ["restored", "priya@example.com", "Olive Operator"],
     ["suspended", "priya@example.com", "Olive Operator"],
@@ -163,6 +179,55 @@ test("invite, resend and revoke, set an allowance, suspend and restore: each wor
     ["invited", "tom@example.com", "Olive Operator"],
   ]);
   expect(log[2].amountUsd).toBe(8);
+});
+
+test("margin: what each person paid this month (plan invoices and top-ups) less their AI on CareerBot's key and Stripe's fee, per person and by plan", async () => {
+  const t = convexTest(schema, modules);
+  const { op, priya, w } = await setup(t);
+  const asOp = as(t, op);
+  const pro = await t.run((ctx) =>
+    ctx.db.insert("plans", { ...builtInPlan(), name: "Pro", visibility: "public", price: { cents: 1900, interval: "month", trialDays: 0 }, order: 1, at: 0 }),
+  );
+  await asOp.mutation(api.adminPeople.setPlan, { userId: priya, planId: pro });
+  await t.mutation(internal.stripe.saveCustomer, { workspaceId: w, customerId: "cus_priya" });
+  // Stripe: her $19 plan invoice (sent twice, counted once), a $10 top-up, and last month's invoice, which doesn't count.
+  await t.mutation(internal.stripe.recordInvoice, { customerId: "cus_priya", invoiceId: "in_1", cents: 1900 });
+  await t.mutation(internal.stripe.recordInvoice, { customerId: "cus_priya", invoiceId: "in_1", cents: 1900 });
+  await t.mutation(internal.stripe.applyTopUp, { workspaceId: w, customerId: "cus_priya", usd: 10, sessionId: "cs_1", cents: 1000 });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("charges", { workspaceId: w, kind: "plan", cents: 1900, feeCents: 85, stripeId: "in_0", at: monthStart(NOW) - 1 });
+    // AI on CareerBot's key costs CareerBot; AI on her own key doesn't.
+    await ctx.db.insert("usage", { workspaceId: w, service: "openrouter", purpose: "extract", costUsd: 1.25, ok: true, platform: true, at: NOW - 1000 });
+    await ctx.db.insert("usage", { workspaceId: w, service: "openrouter", purpose: "extract", costUsd: 3, ok: true, at: NOW - 1000 });
+  });
+  // Stripe's fee: 2.9% and 30¢ on each payment: 85¢ on $19, 59¢ on $10.
+  const expected = { paidCents: 2900, aiCents: 125, feeCents: 144, marginCents: 2900 - 125 - 144 };
+  await t.mutation(internal.adminTotals.backfillOne, { workspaceId: w });
+  const people = (await asOp.query(api.adminPeople.people, { invites: false, paginationOpts })).page;
+  expect(people.find((p) => p.email === "priya@example.com")?.margin).toEqual(expected);
+  expect(people.find((p) => p.email === "sam@example.com")?.margin).toEqual({ paidCents: 0, aiCents: 0, feeCents: 0, marginCents: 0 });
+
+  const spending = await asOp.action(api.adminPeople.spending, {});
+  expect(spending.margin).toEqual(expected);
+  expect(spending.byPlan[0]).toEqual({ plan: "Pro", people: 1, ...expected });
+  expect(spending.byPlan.slice(1).every((p) => p.paidCents === 0 && p.marginCents === 0)).toBe(true);
+});
+
+test("Sign-ups: how many workspaces reached each step, of everyone and of the last 30 days", async () => {
+  const t = convexTest(schema, modules);
+  const { op, w } = await setup(t);
+  const old = await t.run(async (ctx) => ensureWorkspace(ctx, await ctx.db.insert("users", { name: "Old", email: "old@example.com" })));
+  await t.run(async (ctx) => {
+    await ctx.db.insert("funnel", { workspaceId: old, step: "signedUp", at: NOW - 60 * 86_400_000 });
+    await ctx.db.insert("funnel", { workspaceId: old, step: "firstStory", at: NOW - 59 * 86_400_000 });
+  });
+  await t.mutation(internal.funnel.reached, { workspaceId: w, step: "signedUp" });
+  await t.mutation(internal.funnel.reached, { workspaceId: w, step: "firstStory" });
+  await t.mutation(internal.funnel.reached, { workspaceId: w, step: "firstFact" });
+  const { since, steps } = await as(t, op).action(api.adminPeople.funnel, {});
+  expect(since).toBe(NOW - 60 * 86_400_000);
+  const count = Object.fromEntries(steps.map((s) => [s.step, [s.all, s.recent]]));
+  expect(count).toMatchObject({ signedUp: [2, 1], firstStory: [2, 1], firstFact: [1, 1], paid: [0, 0], firstPursuit: [0, 0] });
 });
 
 test("percentile is the nearest rank", () => {

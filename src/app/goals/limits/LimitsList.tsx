@@ -53,7 +53,7 @@ export function LimitsList({
     if (d.sentenceChanged) words = <span className="text-caution-text">Sentence changed</span>;
     else if (d.clashWith) words = <span className="text-caution-text">Clashes</span>;
     else if (l.status === "approved" && d.off) words = "Off";
-    else if (n !== undefined) words = effectShort(d.firm !== false, n);
+    else if (n !== undefined) words = effectShort(d.firm === true, n);
     return (
       <span className="flex flex-col items-end gap-0.5">
         {l.status === "approved" && (
@@ -125,8 +125,8 @@ export function LimitsList({
         )}
       </div>
       {effects && (
-        <footer data-tour="limits.effects" className="flex h-11 shrink-0 items-center gap-2 border-t px-4">
-          <span className="min-w-0 flex-1 truncate text-body-sm leading-body-sm text-muted tabular-nums">{allWords(effects)}</span>
+        <footer data-tour="limits.effects" className="flex min-h-11 shrink-0 items-center gap-2 border-t px-4 py-1">
+          <span className="min-w-0 flex-1 text-body-sm leading-body-sm text-muted tabular-nums">{allWords(effects)}</span>
           <Link href="/pursuits?status=all" className="tap flex items-center gap-1 rounded-sm text-label leading-label font-medium text-muted transition-colors duration-100 hover:text-text">
             Pursuits
             <Icons.goIn aria-hidden="true" size={12} />

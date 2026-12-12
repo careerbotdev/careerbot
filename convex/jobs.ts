@@ -1,27 +1,29 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { type ActionCtx, internalAction, internalMutation, internalQuery, query } from "./_generated/server";
+import { type ActionCtx, internalAction, internalMutation, internalQuery, type MutationCtx, query } from "./_generated/server";
 import { mutation } from "./functions";
-import { aiHeld, BUDGET_REACHED, type BudgetReached, isHeldReason, monthStart } from "./budgets";
+import { aiHeld, ALLOWANCE_USED_UP, BUDGET_REACHED, type BudgetReached, emailAllowanceUsedUp, isHeldReason, monthStart } from "./budgets";
 import { HELD_BY_PLATFORM, platformMonth } from "./plan";
-import { runExtract, runRework } from "./extract";
-import { chat, spendingFor } from "./metering";
+import { clearReworkPending, runExtract, runRework } from "./extract";
+import { chat, retryConflicts, spendingFor } from "./metering";
+import { isRateWait, JOBS_WAITING, take, waitMs } from "./rateLimits";
 import { dayOf, tally } from "./tallies";
 import { modelFor } from "./aiSettings";
 import { runCompare } from "./compare";
 import { runGoals, runLimitRule, runMerge } from "./goals";
 import { runCheck } from "./conflicts";
-import { runInsights } from "./insights";
+import { lookAgain, runInsights } from "./insights";
 import { runFollowups } from "./followups";
 import { runResume } from "./resume";
+import { runRevise } from "./reviseResume";
 import { runDirections } from "./directions";
 import { runFind } from "./findCompanies";
 import { runEnrich } from "./enrich";
 import { runRoleFit, runRoles } from "./roles";
 import { runDuplicates } from "./duplicates";
 import { runProject } from "./projects";
-import { runSkills } from "./skills";
+import { queueGather, runSkills } from "./skills";
 import { runSameWork } from "./sameWork";
 import { runLetter } from "./letters";
 import { runAsk } from "./ask";
@@ -29,10 +31,13 @@ import { runOutreach } from "./people";
 import { runFollowUp } from "./followUpEmails";
 import { runDriveSync } from "./drive";
 import { runLineCheck } from "./lineCheck";
+import { runStoryUpdate } from "./storyUpdate";
 import { runLineUpdate } from "./factChanges";
 import { UnreadableReply } from "./replyJson";
 import { refuseCancelled } from "./cancel";
 import { requireWorkspace } from "./workspaces";
+import { jobsOfKind } from "./jobQueries";
+import { FANOUT_PAGE, NEXT_PAGE_MS } from "./scheduledPages";
 
 // What each kind of job does. Add a kind here and to the schema's `kind` union.
 const handlers: Record<Doc<"jobs">["kind"], (ctx: ActionCtx, job: Doc<"jobs">) => Promise<unknown>> = {
@@ -44,6 +49,7 @@ const handlers: Record<Doc<"jobs">["kind"], (ctx: ActionCtx, job: Doc<"jobs">) =
     return { ...reply, ms: Date.now() - started };
   },
   extract: runExtract,
+  storyUpdate: runStoryUpdate,
   rework: runRework,
   compare: runCompare,
   goals: runGoals,
@@ -51,7 +57,7 @@ const handlers: Record<Doc<"jobs">["kind"], (ctx: ActionCtx, job: Doc<"jobs">) =
   limitRule: runLimitRule,
   insights: runInsights,
   followups: runFollowups,
-  resume: runResume,
+  resume: (ctx, job) => (job.args?.revise ? runRevise(ctx, job) : runResume(ctx, job)),
   directions: runDirections,
   discover: runFind,
   enrich: runEnrich,
@@ -100,13 +106,12 @@ export const latest = query({
   },
 });
 
-// The newest test call (Settings, AI, Try it), among the workspace's last 100 jobs.
+// The newest test call (Settings, AI, Try it).
 export const latestTestCall = query({
   args: {},
   handler: async (ctx) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    const recent = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
-    const job = recent.find((j) => j.kind === "firstCall");
+    const job = await jobsOfKind(ctx, workspaceId, "firstCall").first();
     return job ? { status: job.status, result: job.result, error: job.error, pausedFor: job.pausedFor } : null;
   },
 });
@@ -125,6 +130,8 @@ export const setState = internalMutation({
     const job = await ctx.db.get(jobId);
     // Cancelled from Activity: how the run itself ended doesn't change that.
     if (job?.status === "cancelled") return;
+    // Paused, a run starts over when it resumes and reads the record afresh: a look asked of it meanwhile is that one.
+    if ((job?.kind === "insights" || job?.kind === "skills") && patch.status === "paused" && job.args?.again) await ctx.db.patch(jobId, { args: { ...job.args, again: undefined } });
     // Waiting on calls that have all settled since it was refused: it starts again instead (budgets.aiHeld; on
     // CareerBot's key, plan.platformMonth's held).
     const settledSince =
@@ -137,7 +144,19 @@ export const setState = internalMutation({
     // Its end is counted once (jobDone or jobFailed, by kind).
     const ends = !!job && !job.tallied && (patch.status === "done" || patch.status === "failed");
     await ctx.db.patch(jobId, { pausedFor: undefined, error: undefined, ...patch, ...(ends ? { tallied: true } : {}) });
+    if (job?.kind === "rework" && (patch.status === "done" || patch.status === "failed")) await clearReworkPending(ctx, job);
+    if (job && (patch.status === "done" || patch.status === "failed")) {
+      await lookAgain(ctx, job);
+      if (job.kind === "skills" && job.args?.again) {
+        await ctx.db.patch(jobId, { args: { ...job.args, again: undefined } });
+        await queueGather(ctx, job.workspaceId, "review");
+      }
+    }
     if (ends && job) await tally(ctx, job.workspaceId, patch.status === "done" ? "jobDone" : "jobFailed", dayOf(Date.now()), 1, job.kind);
+    // Paused because AI calls started too fast (rateLimits.ts): it starts again once the minute has turned.
+    if (job && patch.status === "paused" && isRateWait(patch.error)) await ctx.scheduler.runAfter(waitMs(), internal.jobs.run, { jobId });
+    // Paused for the plan's allowance: the person hears once that month.
+    if (job && patch.status === "paused" && patch.error === ALLOWANCE_USED_UP) await emailAllowanceUsedUp(ctx, job.workspaceId);
   },
 });
 
@@ -151,9 +170,9 @@ export const pursuitOf = internalQuery({
 export const run = internalAction({
   args: { jobId: v.id("jobs") },
   handler: async (ctx, { jobId }) => {
-    const job = await ctx.runQuery(internal.jobs.get, { jobId });
-    if (!job || job.status === "done" || job.status === "running" || job.status === "cancelled") return;
-    if (!(await ctx.runMutation(internal.jobs.markStarted, { jobId }))) return;
+    // Claim and read in the same transaction: two wake-ups must not both pay, or run with stale arguments.
+    const job: Doc<"jobs"> | false = await retryConflicts(() => ctx.runMutation(internal.jobs.markStarted, { jobId }));
+    if (!job) return;
     try {
       // Every paid call the job makes is spent on it, for whoever started it, and for its pursuit when it has one.
       const pursuitId: Id<"pursuits"> | undefined =
@@ -173,14 +192,19 @@ export const run = internalAction({
   },
 });
 
-// Whether it started: one cancelled since the run was scheduled doesn't.
+// Only a queued job or a minute's wait can start. Other pauses must be explicitly put back on the queue.
 export const markStarted = internalMutation({
   args: { jobId: v.id("jobs") },
-  handler: async (ctx, { jobId }) => {
+  handler: async (ctx, { jobId }): Promise<Doc<"jobs"> | false> => {
     const job = await ctx.db.get(jobId);
-    if (!job || job.status === "cancelled") return false;
+    if (!job || (job.status !== "queued" && !(job.status === "paused" && isRateWait(job.error)))) return false;
+    if (!(await take(ctx, job.workspaceId, "jobs"))) {
+      await ctx.db.patch(jobId, { status: "paused", pausedFor: undefined, error: JOBS_WAITING });
+      await ctx.scheduler.runAfter(waitMs(), internal.jobs.run, { jobId });
+      return false;
+    }
     await ctx.db.patch(jobId, { status: "running", pausedFor: undefined, error: undefined, startedAt: Date.now(), attempts: (job.attempts ?? 0) + 1 });
-    return true;
+    return job;
   },
 });
 
@@ -195,27 +219,40 @@ export const cancel = mutation({
     if (!job || job.workspaceId !== workspaceId) throw new ConvexError("Not found.");
     if (job.status !== "queued" && job.status !== "running" && job.status !== "paused") return;
     await ctx.db.patch(jobId, { status: "cancelled", pausedFor: undefined, error: undefined, tallied: true });
+    if (job.kind === "rework") await clearReworkPending(ctx, job);
   },
 });
 
 // A run can be cut off (a deploy, a crash) and leave its job "running" forever. Convex actions stop after 10 minutes,
 // so anything running for 15 is dead: start it again quietly, up to three tries, then fail it with a plain message.
-// Only the jobs table changes here; a reserved AI cost from the lost run is settled by metering's daily check (reconcile).
+// Failed fact rewrites also release their own pending suggestion; lost AI reservations settle in metering's daily check.
+// Every five minutes (crons.ts), only running work started before the cutoff is read, a page a run, each page
+// scheduling the next with the same cutoff.
 export const STALE_MS = 15 * 60 * 1000;
+const RECOVER_PAGE = 100;
 export const recoverStuck = internalMutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { cursor: v.optional(v.string()), before: v.optional(v.number()) },
+  handler: async (ctx, { cursor, before }) => {
     const now = Date.now();
-    for (const job of await ctx.db.query("jobs").withIndex("by_status", (q) => q.eq("status", "running")).collect()) {
-      if (now - (job.startedAt ?? job._creationTime) < STALE_MS) continue;
+    const cutoff = before ?? now - STALE_MS;
+    // A job from before startedAt was kept has none (it sorts first): its age is from when it was made.
+    const page = await ctx.db
+      .query("jobs")
+      .withIndex("by_status_started", (q) => q.eq("status", "running").lt("startedAt", cutoff))
+      .paginate({ cursor: cursor ?? null, numItems: RECOVER_PAGE });
+    for (const job of page.page) {
+      if ((job.startedAt ?? job._creationTime) >= cutoff) continue;
       if ((job.attempts ?? 1) >= 3) {
         await ctx.db.patch(job._id, { status: "failed", error: "This kept getting interrupted. Try again.", tallied: true });
+        if (job.kind === "rework") await clearReworkPending(ctx, job);
         if (!job.tallied) await tally(ctx, job.workspaceId, "jobFailed", dayOf(now), 1, job.kind);
         continue;
       }
       await ctx.db.patch(job._id, { status: "queued" });
       await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId: job._id });
     }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.jobs.recoverStuck, { cursor: page.continueCursor, before: cutoff });
+    return page.page.length;
   },
 });
 
@@ -230,15 +267,34 @@ export const checkpoint = internalMutation({
   },
 });
 
-// Called when a budget is raised, and on the 1st of each month for every workspace.
+// Keep the original arguments and finished steps. Both a budget change and Resume go through the normal spending checks.
+async function requeue(ctx: MutationCtx, jobId: Id<"jobs">) {
+  await ctx.db.patch(jobId, { status: "queued", pausedFor: undefined, error: undefined });
+  await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
+}
+
+export const resume = mutation({
+  args: { jobId: v.id("jobs") },
+  handler: async (ctx, { jobId }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const job = await ctx.db.get(jobId);
+    if (!job || job.workspaceId !== workspaceId) throw new ConvexError("Not found.");
+    if (job.status === "paused") await requeue(ctx, jobId);
+  },
+});
+
+// Called when a budget is raised (one workspace), and on the 1st of each month for every workspace. A page of paused
+// work a run, each page scheduling the next; work paused again meanwhile is behind the cursor and waits for the next call.
 export const resumePaused = internalMutation({
-  args: { workspaceId: v.optional(v.id("workspaces")) },
-  handler: async (ctx, { workspaceId }) => {
-    const paused = await ctx.db.query("jobs").withIndex("by_status", (q) => q.eq("status", "paused")).collect();
-    for (const job of paused) {
-      if (workspaceId && job.workspaceId !== workspaceId) continue;
-      await ctx.db.patch(job._id, { status: "queued" });
-      await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId: job._id });
-    }
+  args: { workspaceId: v.optional(v.id("workspaces")), cursor: v.optional(v.string()) },
+  handler: async (ctx, { workspaceId, cursor }) => {
+    const paused = workspaceId
+      ? ctx.db.query("jobs").withIndex("by_workspace_status", (q) => q.eq("workspaceId", workspaceId).eq("status", "paused"))
+      : ctx.db.query("jobs").withIndex("by_status", (q) => q.eq("status", "paused"));
+    const page = await paused.paginate({ cursor: cursor ?? null, numItems: FANOUT_PAGE });
+    // The rate limiter has already scheduled its own wake-up; a budget change doesn't shorten that wait.
+    for (const job of page.page) if (!isRateWait(job.error)) await requeue(ctx, job._id);
+    if (!page.isDone) await ctx.scheduler.runAfter(NEXT_PAGE_MS, internal.jobs.resumePaused, { ...(workspaceId ? { workspaceId } : {}), cursor: page.continueCursor });
+    return page.page.length;
   },
 });

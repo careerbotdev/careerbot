@@ -194,4 +194,10 @@ test("the gate: a patch that grows the map, or a setup change with no selfHost, 
   expect(gateProblems({ changed: setup, depsChanged: false, added: [change()], mapAdded: [] })[0]).toMatch(/\.env\.example.*selfHost/);
   expect(gateProblems({ changed: setup, depsChanged: false, added: [change({ selfHost: "Add `X` to .env." })], mapAdded: [] })).toEqual([]);
   expect(gateProblems({ changed: setup, depsChanged: false, added: [change({ reviewed: true })], mapAdded: [] })).toEqual([]);
+  const mixed = { changed: [...changed, ...setup], depsChanged: false, mapAdded };
+  const reviewed = change({ slug: "reviewed", reviewed: true });
+  const warnings = gateProblems({ ...mixed, added: [reviewed, change()] });
+  expect(warnings).toEqual([expect.stringMatching(/table notes.*patch/), expect.stringMatching(/\.env\.example.*selfHost/)]);
+  expect(gateProblems({ ...mixed, added: [reviewed, change({ reviewed: true })] })).toEqual([]);
+  expect(gateProblems({ ...mixed, added: [reviewed, change({ bump: "minor", selfHost: "Set X." })] })).toEqual([]);
 });

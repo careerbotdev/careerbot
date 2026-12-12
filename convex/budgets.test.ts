@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { HELD_BY_RUNNING, HELD_BY_UNSETTLED } from "./budgets";
-import { chat } from "./metering";
+import { chat, spendingFor } from "./metering";
+import { AI_WAITING, LIMITS, take } from "./rateLimits";
 import { seedModelPrices } from "./modelPrices.testing";
 import schema from "./schema";
 import { seal } from "./secretBox";
@@ -168,20 +169,23 @@ test("a worker's calls take what they hold from its lease and settle into it wit
   const calls = [await reserve("w0", 0.1)];
   expect((await monthTotal(t, w)).held).toBeCloseTo(0.4, 10);
   expect((await leaseOf("w0"))?.left).toBeCloseTo(0.3, 10);
-  // The next three take theirs from the lease: the month's total isn't read or written.
-  let total = await shards();
+  // The next three take theirs from the lease: the month's total isn't written.
+  const total = await shards();
   for (let i = 0; i < 3; i++) calls.push(await reserve("w0", 0.1));
   expect(await shards()).toEqual(total);
   expect((await leaseOf("w0"))?.left).toBeCloseTo(0, 10);
   // With the lease used up, the next call starts a new one.
   calls.push(await reserve("w0", 0.1));
   expect((await monthTotal(t, w)).held).toBeCloseTo(0.8, 10);
-  // Each settles into the lease: what it cost is spent there, what it didn't is the lease's again, and the month's
-  // total still holds all of it. The budget's meter counts what was spent.
-  total = await shards();
-  for (const usageId of calls) await t.mutation(internal.metering.settle, { usageId, holder: "w0", ok: true, costUsd: 0.05 });
-  expect(await shards()).toEqual(total);
-  expect(await leaseOf("w0")).toMatchObject({ left: expect.closeTo(0.55, 10), spent: expect.closeTo(0.25, 10) });
+  // Calls from the old lease settle late. None of their change or spend belongs to the replacement.
+  const replacement = await leaseOf("w0");
+  for (const usageId of calls.slice(0, 4)) await t.mutation(internal.metering.settle, { usageId, holder: "w0", ok: true, costUsd: 0.05 });
+  expect(await leaseOf("w0")).toEqual(replacement);
+  expect(await monthTotal(t, w)).toEqual({ settled: expect.closeTo(0.2, 10), held: expect.closeTo(0.4, 10) });
+  const before = await shards();
+  await t.mutation(internal.metering.settle, { usageId: calls[4], holder: "w0", ok: true, costUsd: 0.05 });
+  expect(await shards()).toEqual(before);
+  expect(await leaseOf("w0")).toMatchObject({ left: expect.closeTo(0.35, 10), spent: expect.closeTo(0.05, 10) });
   expect((await as.query(api.budgets.status, {})).aiSpentUsd).toBeCloseTo(0.25, 10);
 
   // What the lease holds counts as held by work running now: another worker's call that doesn't fit beside it waits.
@@ -200,6 +204,81 @@ test("a worker's calls take what they hold from its lease and settle into it wit
   expect((await t.run((ctx) => ctx.db.query("usage").collect())).map((u) => [u.purpose, u.state, u.costUsd])).toEqual([...Array(5).fill(["role fit", "settled", 0.05]), ["role fit", "settled", 0.5]]);
 });
 
+test("lowering a budget below concurrent workers' holds ends the lease, allowing only what fits beside the others", async () => {
+  const { t, w, as } = await setup();
+  await as.mutation(api.budgets.set, setBudget(1));
+  const reserve = (holder: string) => t.mutation(internal.budgets.reserve, { workspaceId: w, service: "openrouter", automated: true, amount: 0.1, purpose: "role fit", holder });
+  const [a, b] = await Promise.all([reserve("a"), reserve("b")]);
+  await t.mutation(internal.metering.settle, { usageId: a, ok: true, costUsd: 0.02 });
+  expect((await monthTotal(t, w)).held).toBeCloseTo(0.8, 10);
+  await as.mutation(api.budgets.set, setBudget(0.55));
+  // The other worker still holds $0.40. The $0.10 call fits, not a whole lease.
+  const next = await reserve("a");
+  expect(await monthTotal(t, w)).toEqual({ settled: expect.closeTo(0.02, 10), held: expect.closeTo(0.5, 10) });
+  expect(await t.run((ctx) => ctx.db.query("aiLeases").collect())).toMatchObject([{ holder: "b" }]);
+  await as.mutation(api.budgets.set, setBudget(0.25));
+  // Even giving up b's spare dollars won't cover a new call beside the two still out.
+  await expect(reserve("b")).rejects.toMatchObject({ data: { message: HELD_BY_RUNNING } });
+  await t.mutation(internal.budgets.giveBack, { workspaceId: w, holder: "b" });
+  expect((await monthTotal(t, w)).held).toBeCloseTo(0.2, 10);
+  for (const usageId of [b, next]) await t.mutation(internal.metering.settle, { usageId, ok: true, costUsd: 0.04 });
+  expect(await monthTotal(t, w)).toEqual({ settled: expect.closeTo(0.1, 10), held: expect.closeTo(0, 10) });
+});
+
+test("a cancellation refuses another leased start while the call already out is charged once and its answer discarded", async () => {
+  const { t, w, as } = await setup();
+  await as.mutation(api.budgets.set, setBudget(1));
+  const jobId = await t.run((ctx) => ctx.db.insert("jobs", { workspaceId: w, kind: "firstCall", args: { prompt: "hi" }, status: "running" }));
+  const args = { workspaceId: w, service: "openrouter" as const, automated: true, amount: 0.1, purpose: "role fit", holder: "worker", jobId };
+  const usageId = await t.mutation(internal.budgets.reserve, args);
+  await as.mutation(api.jobs.cancel, { jobId });
+  await expect(t.mutation(internal.budgets.reserve, args)).rejects.toMatchObject({ data: { code: "CANCELLED" } });
+  expect(await t.mutation(internal.metering.settle, { usageId, ok: true, costUsd: 0.03 })).toBe(true);
+  await t.mutation(internal.budgets.giveBack, { workspaceId: w, holder: args.holder });
+  await t.mutation(internal.metering.settle, { usageId, ok: true, costUsd: 0.03 });
+  expect(await monthTotal(t, w)).toEqual({ settled: expect.closeTo(0.03, 10), held: expect.closeTo(0, 10) });
+  expect(await t.run((ctx) => ctx.db.query("usage").collect())).toMatchObject([{ jobId, state: "settled", costUsd: 0.03 }]);
+});
+
+test("a lease from before call counts cannot start another call or donate a late settlement to the new lease", async () => {
+  const { t, w, as } = await setup();
+  await as.mutation(api.budgets.set, setBudget(1));
+  const args = { workspaceId: w, service: "openrouter" as const, automated: true, amount: 0.1, purpose: "role fit", holder: "worker" };
+  const old = await t.mutation(internal.budgets.reserve, args);
+  await t.run(async (ctx) => {
+    const row = (await ctx.db.get(old))!;
+    await ctx.db.patch(row.leaseId!, { callsLeft: undefined });
+    await ctx.db.patch(old, { leaseId: undefined });
+  });
+  const fresh = await t.mutation(internal.budgets.reserve, args);
+  expect((await monthTotal(t, w)).held).toBeCloseTo(0.5, 10);
+  await t.mutation(internal.metering.settle, { usageId: old, holder: args.holder, ok: true, costUsd: 0.02 });
+  expect(await monthTotal(t, w)).toEqual({ settled: expect.closeTo(0.02, 10), held: expect.closeTo(0.4, 10) });
+  await t.mutation(internal.budgets.giveBack, { workspaceId: w, holder: args.holder });
+  await t.mutation(internal.metering.settle, { usageId: fresh, ok: true, costUsd: 0.01 });
+  expect(await monthTotal(t, w)).toEqual({ settled: expect.closeTo(0.03, 10), held: expect.closeTo(0, 10) });
+});
+
+test("cheap settlements never replenish the minute's call tokens, and unused tokens don't carry over", async () => {
+  vi.setSystemTime(new Date("2026-09-20T12:00:00Z"));
+  const { t, w, as } = await setup();
+  await as.mutation(api.budgets.set, setBudget(1));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ choices: [{ message: { content: "ok" } }], usage: { cost: 0.001 } })));
+  const call = () => t.action((ctx) => chat(spendingFor(ctx, {}, "worker"), { workspaceId: w, purpose: "role fit", model: "test/model", messages: [] }));
+  await t.run((ctx) => take(ctx, w, "ai", LIMITS.ai - 4));
+  for (let i = 0; i < 4; i++) await call();
+  expect((await t.run((ctx) => ctx.db.query("aiLeases").unique()))!.left).toBeGreaterThan(0.3);
+  await expect(call()).rejects.toMatchObject({ data: { message: AI_WAITING } });
+  expect(await monthTotal(t, w)).toEqual({ settled: expect.closeTo(0.004, 10), held: expect.closeTo(0, 10) });
+  vi.setSystemTime(new Date("2026-09-20T12:01:00Z"));
+  await call();
+  vi.setSystemTime(new Date("2026-09-20T12:02:00Z"));
+  await t.run((ctx) => take(ctx, w, "ai", LIMITS.ai));
+  await expect(call()).rejects.toMatchObject({ data: { message: AI_WAITING } });
+  expect(fetch).toHaveBeenCalledTimes(5);
+  expect(await monthTotal(t, w)).toEqual({ settled: expect.closeTo(0.005, 10), held: expect.closeTo(0, 10) });
+});
+
 test("the daily check gives back a lease whose worker was cut off, and work paused for it picks up", async () => {
   vi.setSystemTime(new Date("2026-09-20T12:00:00Z"));
   const { t, w, as } = await setup();
@@ -216,4 +295,16 @@ test("the daily check gives back a lease whose worker was cut off, and work paus
   expect(await monthTotal(t, w)).toEqual({ settled: expect.closeTo(0.1, 10), held: expect.closeTo(0, 10) });
   expect(await t.run((ctx) => ctx.db.query("aiLeases").collect())).toEqual([]);
   expect((await t.run((ctx) => ctx.db.get(jobId)))?.status).toBe("queued");
+});
+
+test("replacing or removing an Apollo key clears the cached apolloWindow ceiling", async () => {
+  const { t, w, as } = await setup();
+  await as.mutation(api.budgets.set, { aiMonthlyUsd: 5, apolloMonthlyCredits: 100, apolloMode: "on" });
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    const b = (await ctx.db.query("budgets").withIndex("by_workspace", (q) => q.eq("workspaceId", w)).unique())!;
+    await ctx.db.patch(b._id, { apolloWindow: { start: now, end: now + 86_400_000, ceiling: 1, limit: 1000, prior: 999 } });
+  });
+  await as.mutation(internal.apolloKey.store, { sealed: "v1.new", last4: "9999" });
+  expect((await t.run((ctx) => ctx.db.query("budgets").withIndex("by_workspace", (q) => q.eq("workspaceId", w)).unique()))?.apolloWindow).toBeUndefined();
 });

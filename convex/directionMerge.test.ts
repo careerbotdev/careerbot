@@ -2,6 +2,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { planFor } from "./drive";
 import schema from "./schema";
 import { ensureWorkspace } from "./workspaces";
 
@@ -156,6 +157,90 @@ test("Undo puts every record back exactly as it was, with no AI call", async () 
   expect(fetch).not.toHaveBeenCalled();
 });
 
+test.each(["merged", "kept", "both"])("voice set on %s: retrying a merge keeps the destination's own voice or default and Undo restores the exact choices", async (which) => {
+  const { t, as, s, snapshot } = await setup();
+  const base = { voice: "plain" as const };
+  const source = { directionId: s.merged, voice: "plain" as const };
+  const kept = { directionId: s.kept, voice: "confident" as const };
+  const voices = which === "merged" ? [base] : [base, kept];
+  // Include a voice without a length, and a length without a voice. The base and kept choices must not move.
+  const lengths = [{ length: "one" as const }, { directionId: s.kept, length: "full" as const }];
+  await t.run((ctx) => ctx.db.patch(s.settings, {
+    voice: "confident",
+    voices: which === "kept" ? voices : [source, ...voices],
+    lengths: which === "merged" ? lengths : [{ directionId: s.merged, length: "one" }, ...lengths],
+  }));
+  const before = await snapshot();
+  const args = { id: s.merged, into: s.kept };
+  await as.mutation(api.goals.merge, args);
+  expect(await t.run((ctx) => ctx.db.get(s.settings))).toMatchObject({ voices, lengths });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  await as.mutation(api.goals.merge, args);
+  expect((await as.query(api.resume.list, { directionId: s.kept })).voice).toEqual({ own: which === "merged" ? null : "confident", record: "confident" });
+  expect(await t.run((ctx) => ctx.db.get(s.settings))).toMatchObject({ voices, lengths });
+  await as.mutation(api.goals.unmerge, { id: s.merged });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await snapshot()).toEqual(before);
+});
+
+test.each([true, false])("Undo keeps later choices on both resumes, including following the record (reset: %s)", async (reset) => {
+  const { t, as, s } = await setup();
+  await as.mutation(api.resume.setVoice, { directionId: s.merged, voice: "plain" });
+  await as.mutation(api.goals.merge, { id: s.merged, into: s.kept });
+  await as.mutation(api.resume.setRecordVoice, { voice: "plain" });
+  await as.mutation(api.resume.setVoice, { directionId: s.kept, voice: "confident" });
+  await as.mutation(api.resume.setLength, { directionId: s.kept, length: "full" });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  await as.mutation(api.goals.unmerge, { id: s.merged });
+  // The direction is editable again before the background Undo finishes.
+  await as.mutation(api.resume.setVoice, { directionId: s.merged, voice: reset ? null : "confident" });
+  await as.mutation(api.resume.setLength, { directionId: s.merged, length: reset ? null : "full" });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  const chosen = reset ? [s.kept] : [s.kept, s.merged];
+  expect(await t.run((ctx) => ctx.db.get(s.settings))).toMatchObject({
+    voice: "plain",
+    voices: chosen.map((directionId) => ({ directionId, voice: "confident" })),
+    lengths: [{ length: "two" }, ...chosen.map((directionId) => ({ directionId, length: "full" }))],
+  });
+});
+
+test("a retried settings sweep keeps the latest voice and restores the length only once", async () => {
+  const { t, as, s } = await setup();
+  await as.mutation(api.resume.setVoice, { directionId: s.merged, voice: "plain" });
+  await as.mutation(api.goals.merge, { id: s.merged, into: s.kept });
+  const job = await t.run(async (ctx) => (await ctx.db.query("jobs").collect()).find((j) => j.kind === "merge")!);
+  const latest = { directionId: s.merged, voice: "confident" as const };
+  await t.run((ctx) => ctx.db.patch(s.settings, { voice: "plain", voices: [latest] }));
+  const page = { jobId: job._id, phase: "settings" as const, cursor: null, total: 6, sweep: true };
+  await t.mutation(internal.goals.mergePage, page);
+  await t.mutation(internal.goals.mergePage, page);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await t.run((ctx) => ctx.db.get(s.settings))).toMatchObject({ voices: [], lengths: [{ length: "two" }] });
+  await as.mutation(api.goals.unmerge, { id: s.merged });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await t.run((ctx) => ctx.db.get(s.settings))).toMatchObject({ voices: [latest], lengths: [{ length: "two" }, { directionId: s.merged, length: "one" }] });
+});
+
+test("merging with a voice override leaves current resume versions intact in Resumes and Drive", async () => {
+  const { t, as, s } = await setup();
+  const kept = await t.run(async (ctx) => {
+    const doc = (summary: string) => ({ summary, experience: [], skills: [] });
+    await ctx.db.patch(s.ownResume, { doc: doc("Startup Operations") });
+    await ctx.db.patch(s.tailored, { doc: doc("Tailored") });
+    return ctx.db.insert("resumes", { workspaceId: s.w, directionId: s.kept, doc: doc("Chief of Staff"), model: "m", at: 1 });
+  });
+  const synced = () => t.run(async (ctx) => (await planFor(ctx, s.w, undefined)).flatMap((n) => !n.folder && n.content.kind === "resume" ? [n.sourceId] : []).sort());
+  await as.mutation(api.resume.setVoice, { directionId: s.merged, voice: "plain" });
+  await as.mutation(api.goals.merge, { id: s.merged, into: s.kept });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await as.query(api.resume.list, { directionId: s.kept })).versions[0].id).toBe(kept);
+  expect(await synced()).toEqual([kept, s.tailored].sort());
+  await as.mutation(api.goals.unmerge, { id: s.merged });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await as.query(api.resume.list, { directionId: s.merged })).versions[0].id).toBe(s.ownResume);
+  expect(await synced()).toEqual([kept, s.ownResume, s.tailored].sort());
+});
+
 test("Merge into… counts what each other direction would gain, and what moves with it", async () => {
   const { t, as, s } = await setup();
   await t.mutation(internal.roles.refreshRanks, { workspaceId: s.w });
@@ -275,6 +360,10 @@ const references = (t: Awaited<ReturnType<typeof setup>>["t"], id: Id<"items">) 
     for (const p of await ctx.db.query("pursuits").collect()) if (p.directionId === id) hits.push(`pursuit ${p.title}`);
     for (const r of await ctx.db.query("resumes").collect()) if (r.directionId === id && r.posting !== undefined) hits.push("tailored resume");
     for (const n of await ctx.db.query("notes").collect()) if (n.subject.id === id) hits.push(`note ${n.text}`);
+    for (const s of await ctx.db.query("resumeSettings").collect()) {
+      if (s.voices?.some((v) => v.directionId === id)) hits.push("resume voice");
+      if (s.lengths?.some((l) => l.directionId === id)) hits.push("resume length");
+    }
     return hits;
   });
 

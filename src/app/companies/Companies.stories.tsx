@@ -6,6 +6,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { BottomBar } from "@/components/BottomBar";
 import type { Note } from "@/components/NoteBlock";
 import { useScreenSize } from "@/components/Panes";
+import { inPane } from "../../../.storybook/storyPane";
 import { ShellProvider, useShellState } from "../shell/ShellContext";
 import { Companies } from "./Companies";
 import { type Act, type CompaniesData, type CompaniesEnv, CompaniesEnvContext, type Company, type CompanyCoverage, type CompanyRole, type Coverage, type Lookup, type Person, type Tab } from "./env";
@@ -156,6 +157,7 @@ const coverage: Record<string, Coverage> = Object.fromEntries(
       ];
     }),
 );
+const coverageById = new Map(Object.values(coverage).map((row) => [row.id, row]));
 // Every company's own coverage, Target or Maybe or not: Orchard (Found) had its roles checked once, today; the other
 // companies that aren't Targets or Maybe never had theirs read.
 const companyCoverage = (c: Company): CompanyCoverage => {
@@ -175,7 +177,7 @@ const role = (id: string, title: string, group: CompanyRole["group"], s: Partial
   directionId: null,
   level: null,
   score: null,
-  problems: [],
+  decision: { conflicts: [], preferences: [], unknowns: [] },
   place: "Remote, US",
   postedAt: now - 3 * DAY,
   firstSeen: now - 3 * DAY,
@@ -187,10 +189,10 @@ const OTHER_TITLES = ["Staff Software Engineer, Routing", "Senior Data Engineer"
 const roles: Record<string, CompanyRole[]> = {
   loadstar: [
     role("p1", "Senior Product Manager, Load Planning", "fit", { directionId: product, level: "strong", score: 91, pursuit: { id: "u1" as Id<"pursuits">, status: "preparing" } }),
-    role("p2", "Solutions Consultant, Shippers", "fit", { directionId: solutions, level: "strong", score: 86, place: "Columbus or remote", postedAt: now - DAY }),
-    role("p3", "Product Manager, Tendering", "fit", { directionId: product, level: "some", score: 72, place: "Columbus, OH", rating: "interested" }),
+    role("p2", "Solutions Consultant, Shippers", "fit", { directionId: solutions, level: "strong", score: 86, place: "Columbus or remote", postedAt: now - DAY, decision: { conflicts: [], preferences: [], unknowns: ["Base pay not listed"] } }),
+    role("p3", "Product Manager, Tendering", "fit", { directionId: product, level: "some", score: 72, place: "Columbus, OH", rating: "interested", decision: { conflicts: [], preferences: ["Travel exceeds your preferred 25%"], unknowns: [] } }),
     role("p4", "Carrier Success Manager", "fit", { directionId: solutions, level: "weak", score: 58, place: "Columbus, OH" }),
-    role("p5", "Director of Product, Freight Audit", "against", { directionId: product, level: "strong", score: 84, place: "Toronto, Canada", problems: ["Outside where you’ll work"] }),
+    role("p5", "Director of Product, Freight Audit", "against", { directionId: product, level: "strong", score: 84, place: "Toronto, Canada", decision: { conflicts: ["On-site in Toronto, outside the US"], preferences: [], unknowns: [] } }),
     ...OTHER_TITLES.map((t, i) => role(`o${i}`, t, "other", { place: i % 3 ? "Columbus, OH" : "Remote, US", postedAt: now - (i + 2) * DAY })),
     role("w1", "Implementation Manager, Shippers", "waiting", { postedAt: now }),
     role("w2", "Member of the Planning Staff", "waiting", { place: "Pittsburgh, PA", postedAt: null, firstSeen: now }),
@@ -267,7 +269,7 @@ const archivedData: CompaniesData = {
 };
 
 type Params = { tab: Tab | null; company: string | null; settings: boolean; sort: CompanySort };
-function createStore(initial: CompaniesData, initialParams: Params) {
+function createStore(initial: CompaniesData, initialParams: Params, writeDelay = 0) {
   let data = initial;
   let params = initialParams;
   let notes: Record<string, Note[]> = { loadstar: [{ id: "n1", text: "Rafael built a carrier app before joining. Ask how shipper requests make it onto the roadmap.", at: now - DAY }] };
@@ -279,7 +281,32 @@ function createStore(initial: CompaniesData, initialParams: Params) {
   };
   const done = async () => null;
   const act = {
-    rate: async ({ id, value, reason }: { id: string; value: Company["rating"]; reason?: string }) => patch(id, (c) => ({ ...c, rating: value, ratingReason: value === "no" ? (reason ?? null) : null })) ?? null,
+    rate: async ({ id, value, reason }: { id: string; value: Company["rating"]; reason?: string }) => {
+      if (writeDelay) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        setTimeout(resolve, writeDelay);
+        await promise;
+      }
+      patch(id, (c) => ({ ...c, rating: value, ratingReason: value === "no" ? (reason ?? null) : null }));
+      return null;
+    },
+    rateMany: async ({ changes }: Parameters<Act["rateMany"]>[0]) => {
+      if (writeDelay) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        setTimeout(resolve, writeDelay);
+        await promise;
+      }
+      const before = changes.map(({ id }) => {
+        const c = data.companies.find((c) => c.id === id)!;
+        return { id, value: c.rating, reason: c.ratingReason ?? undefined };
+      });
+      data = { ...data, companies: data.companies.map((c) => {
+        const change = changes.find((change) => change.id === c.id);
+        return change ? { ...c, rating: change.value, ratingReason: change.value === "no" ? change.reason ?? null : null } : c;
+      }) };
+      emit();
+      return before;
+    },
     archive: async ({ ids, archived }: { ids: string[]; archived: boolean }) => {
       for (const id of ids) patch(id, (c) => ({ ...c, archived: archived ? { at: Date.now() } : null }));
       return null;
@@ -401,13 +428,13 @@ const webLast: CompaniesData["last"] = {
   result: { finding: "web", report: [], named: { found: 1, added: 1, missing: ["harborline.example.com"] }, web: { report: webReport, named: { found: 1, added: 1, missing: ["harborline.example.com"] }, notes: [braveNote], boardQueries: 4, costUsd: 0.09 } },
 };
 
-function Fixture({ data = base, tab = null, company = null, settings = false, sort = "best", setup = apolloSetup }: { data?: CompaniesData; tab?: Tab | null; company?: string | null; settings?: boolean; sort?: CompanySort; setup?: FindSetup }) {
-  const [store] = useState(() => createStore(data, { tab, company, settings, sort }));
+function Fixture({ data = base, tab = null, company = null, settings = false, sort = "best", setup = apolloSetup, writeDelay = 0 }: { data?: CompaniesData; tab?: Tab | null; company?: string | null; settings?: boolean; sort?: CompanySort; setup?: FindSetup; writeDelay?: number }) {
+  const [store] = useState(() => createStore(data, { tab, company, settings, sort }, writeDelay));
   const env = useMemo((): CompaniesEnv => {
     const useData = () => useSyncExternalStore(store.subscribe, store.data, store.data);
     return {
       useData,
-      useCoverage: (id, watched) => (watched ? (coverage[id] ?? null) : null),
+      useCoverage: (show) => show ? coverageById : undefined,
       useCompanyCoverage: (id) => {
         const c = useData()?.companies.find((x) => x.id === id);
         return c && companyCoverage(c);
@@ -455,7 +482,7 @@ export const FoundNotForMe: Story = {
   name: "Found, Not for me with a note",
   render: () => <Fixture tab="found" company="orchard" />,
   play: async ({ canvasElement }) => {
-    const row = await within(canvasElement).findByRole("button", { name: /^Tidewell/ });
+    const row = await inPane(canvasElement).findByRole("button", { name: /^Tidewell/ });
     await userEvent.pointer({ keys: "[MouseRight]", target: row });
     await userEvent.click(await within(document.body).findByRole("menuitem", { name: /^Not for me with a note/ }));
   },
@@ -468,14 +495,12 @@ export const EditingTheJobBoard: Story = {
     await userEvent.keyboard("e");
   },
 };
-// In Storybook's "both" view the screen renders twice (light, then dark): plays act on the first one.
-const firstPane = (canvas: HTMLElement) => canvas.querySelector<HTMLElement>("[data-theme]") ?? canvas;
 
 export const FindCompanies: Story = {
   name: "Find companies",
   render: () => <Fixture tab="targets" company="loadstar" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(firstPane(canvasElement)).findByRole("button", { name: "More for Companies" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
     await userEvent.click(await within(document.body).findByRole("menuitem", { name: /Find companies/ }));
   },
 };
@@ -505,7 +530,7 @@ export const TargetOtherRoles: Story = {
   name: "Target, other roles",
   render: () => <Fixture tab="targets" company="loadstar" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(firstPane(canvasElement)).findByRole("button", { name: /^Other roles/ }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /^Other roles/ }));
   },
 };
 // A board too large to read whole: what a search by their titles found, and the job board for the rest.
@@ -516,13 +541,13 @@ export const SearchSettings: Story = {
   name: "Search settings",
   render: () => <Fixture tab="targets" company="loadstar" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(firstPane(canvasElement)).findByRole("button", { name: "More for Companies" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
     await userEvent.click(await within(document.body).findByRole("menuitem", { name: /Search settings/ }));
   },
 };
 // ⋯ > Search settings: a menu beside the button, a sheet of buttons on a phone.
 const openSettings = async (canvasElement: HTMLElement) => {
-  await userEvent.click(await within(firstPane(canvasElement)).findByRole("button", { name: "More for Companies" }));
+  await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
   const body = within(document.body);
   await waitFor(() => expect(body.queryByRole("menuitem", { name: /Search settings/ }) ?? body.queryByRole("button", { name: /^Search settings/ })).toBeTruthy());
   await userEvent.click(body.queryByRole("menuitem", { name: /Search settings/ }) ?? body.getByRole("button", { name: /^Search settings/ }));
@@ -621,14 +646,14 @@ export const Empty: Story = { render: () => <Fixture data={{ ...base, companies:
 // Nothing chosen: on a phone, the list; beside it, the first company opens.
 export const FoundList: Story = { name: "Found, list", render: () => <Fixture tab="found" /> };
 
-const rowIn = (canvas: HTMLElement, name: string) => within(firstPane(canvas)).findByRole("button", { name: new RegExp(`^${name}`) });
+const rowIn = (canvas: HTMLElement, name: string) => inPane(canvas).findByRole("button", { name: new RegExp(`^${name}`) });
 
 // The list's ⋯, Sort by: one order for Targets, Maybe, Found and Archived (?sort=).
 export const SortBy: Story = {
   name: "Sort by",
   render: () => <Fixture tab="found" company="orchard" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(firstPane(canvasElement)).findByRole("button", { name: "More for Companies" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
     await userEvent.click(await within(document.body).findByRole("menuitem", { name: /Sort by/ }));
   },
 };
@@ -637,7 +662,7 @@ export const SortByPhone: Story = {
   globals: { viewport: { value: "mobile2" } },
   render: () => <Fixture tab="found" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(firstPane(canvasElement)).findByRole("button", { name: "More for Companies" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
     await userEvent.click(await within(document.body).findByRole("button", { name: /^Sort by/ }));
   },
 };
@@ -652,26 +677,29 @@ export const RangeSelected: Story = {
   render: () => <Fixture tab="found" company="orchard" />,
   play: async ({ canvasElement }) => {
     const user = userEvent.setup();
-    await user.click(await within(firstPane(canvasElement)).findByRole("button", { name: "More for Companies" }));
+    await user.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
     await user.click(await within(document.body).findByRole("menuitem", { name: /^Select$/ }));
     await user.click(await rowIn(canvasElement, "Copperline"));
     await user.keyboard("{Shift>}");
     await user.click(await rowIn(canvasElement, "Tidewell"));
     await user.keyboard("{/Shift}");
-    await expect(within(firstPane(canvasElement)).getByRole("group", { name: "Selected rows" })).toHaveTextContent(/3 selected/);
+    await expect(inPane(canvasElement).getByRole("group", { name: "Selected rows" })).toHaveTextContent(/3 selected/);
   },
 };
-// On a phone: a long press checks a row and starts selecting; the bar offers Archive and Target.
+// On a phone, Target, Maybe and Not for me stay direct; Archive remains distinct in More.
 export const SelectingPhone: Story = {
   name: "Selecting, phone",
   globals: { viewport: { value: "mobile2" } },
   render: () => <Fixture tab="found" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(firstPane(canvasElement)).findByRole("button", { name: "More for Companies" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
     // On a phone the menu is a sheet of buttons.
     await userEvent.click(await within(document.body).findByRole("button", { name: "Select" }));
     await userEvent.click(await rowIn(canvasElement, "Fernhill"));
     await userEvent.click(await rowIn(canvasElement, "Tidewell"));
+    await expect(within(document.body).getByRole("button", { name: "Target" })).toBeVisible();
+    await expect(within(document.body).getByRole("button", { name: "Maybe" })).toBeVisible();
+    await expect(within(document.body).getByRole("button", { name: "Not for me" })).toBeVisible();
   },
 };
 // The open company's ⋯: Archive (A), kept apart from Not a place to work.
@@ -679,7 +707,7 @@ export const ArchiveFromMenu: Story = {
   name: "Archive from ⋯",
   render: () => <Fixture tab="found" company="orchard" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(firstPane(canvasElement)).findByRole("button", { name: "More for Orchard Forecasting" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Orchard Forecasting" }));
     await userEvent.hover(await within(document.body).findByRole("menuitem", { name: /^Archive/ }));
   },
 };
@@ -690,7 +718,7 @@ export const ArchivedWithUndo: Story = {
   play: async ({ canvasElement }) => {
     await rowIn(canvasElement, "Copperline");
     await userEvent.keyboard("a");
-    const pane = within(firstPane(canvasElement));
+    const pane = inPane(canvasElement);
     await waitFor(() => expect(pane.queryByRole("button", { name: /^Copperline/ })).toBeNull());
     await expect(await pane.findByRole("tab", { name: /Found/ })).toHaveTextContent(/Found\s*7/);
   },
@@ -701,8 +729,51 @@ export const ArchivedPhone: Story = {
   globals: { viewport: { value: "mobile2" } },
   render: () => <Fixture data={archivedData} tab="archived" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(firstPane(canvasElement)).findByRole("button", { name: "More for Companies" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
     await userEvent.click(await within(document.body).findByRole("button", { name: "Select" }));
     await userEvent.click(await rowIn(canvasElement, "Ashgrove"));
+  },
+};
+
+const quickRatingData: CompaniesData = { ...base, companies: [company("quick-first", { name: "First employer" }), company("quick-second", { name: "Second employer" })] };
+
+export const QuickIndependentRatings: Story = {
+  name: "Quick ratings while earlier saves wait",
+  globals: { theme: "light" },
+  render: () => <Fixture data={quickRatingData} tab="found" company="quick-first" writeDelay={1000} />,
+  play: async ({ canvasElement }) => {
+    const pane = inPane(canvasElement);
+    await userEvent.click(within(await pane.findByRole("group", { name: "Your rating of First employer" })).getByRole("button", { name: "Target" }));
+    await userEvent.click(within(await pane.findByRole("group", { name: "Your rating of Second employer" })).getByRole("button", { name: "Maybe" }));
+    await waitFor(() => expect(pane.getByRole("tab", { name: /Targets/ })).toHaveTextContent(/Targets\s*1/), { timeout: 4000 });
+    await waitFor(() => expect(pane.getByRole("tab", { name: /Maybe/ })).toHaveTextContent(/Maybe\s*1/), { timeout: 4000 });
+  },
+};
+
+export const BulkWhileSaving: Story = {
+  name: "Bulk busy leaves selection intact",
+  globals: { theme: "light" },
+  render: () => <Fixture data={quickRatingData} tab="found" writeDelay={1000} />,
+  play: async ({ canvasElement }) => {
+    const pane = inPane(canvasElement);
+    await userEvent.click(await pane.findByRole("button", { name: "More for Companies" }));
+    await userEvent.click(await within(document.body).findByRole("menuitem", { name: /^Select all 2/ }));
+    const bulk = await pane.findByRole("group", { name: "Selected rows" });
+    await userEvent.click(within(bulk).getByRole("button", { name: /^Target/ }));
+    await userEvent.click(within(bulk).getByRole("button", { name: /^Not for me/ }));
+    await expect(bulk).toHaveTextContent("2 selected");
+    await waitFor(() => expect(pane.getByRole("tab", { name: /Targets/ })).toHaveTextContent(/Targets\s*2/), { timeout: 4000 });
+  },
+};
+
+export const SelectingPhoneMore: Story = {
+  name: "Selecting on phone, Archive and Check again",
+  globals: { viewport: { value: "mobile2" }, theme: "light" },
+  render: () => <Fixture tab="found" />,
+  play: async (context) => {
+    await SelectingPhone.play!(context);
+    await userEvent.click(await within(document.body).findByRole("button", { name: "More for selected companies" }));
+    await expect(await within(document.body).findByRole("button", { name: /^Archive$/ })).toBeVisible();
+    await expect(await within(document.body).findByRole("button", { name: /^Check again$/ })).toBeVisible();
   },
 };

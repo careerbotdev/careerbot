@@ -2,8 +2,9 @@
 
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
+import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { DONE } from "../../../convex/pursuitSteps";
 import { Avatar } from "@/components/Avatar";
@@ -20,14 +21,16 @@ import { ScoreBadge } from "@/components/ScoreBadge";
 import { Spinner } from "@/components/Spinner";
 import { Heading, Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
+import { useWindowKey } from "@/components/useWindowKey";
 import { useNow } from "../clock";
 import { useDemo } from "../demo/demo";
 import { useBar, useCommands } from "../shell/ShellContext";
 import { useActivity } from "../shell/useActivity";
 import { type TodayData, type TodayLine, useToday } from "./data";
-import { GettingStarted, type Setup, stepsLeft } from "./GettingStarted";
+import { progress, type Setup } from "./steps";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { useFollowUp } from "../pursuits/FollowUp";
+import { DecisionLine } from "../pursuits/RoleDecision";
 import { ROLE_REASONS } from "../pursuits/RoleItem";
 import { INTERESTED, NOT_FOR_ME, NOT_FOR_ME_NOTE } from "../pursuits/words";
 import { TodayItem } from "./TodayItem";
@@ -35,6 +38,9 @@ import { AllowanceNotice } from "../settings/Allowance";
 import { documentLine, lineTitle, pursuitLine, resumeLine, resumeTitle } from "./words";
 import { TODAY_TOUR } from "../tours/today";
 import { useTour } from "../shell/useTour";
+
+// Keep the setup editors out of the daily list's initial download.
+const GettingStarted = dynamic(() => import("./GettingStarted").then((m) => m.GettingStarted));
 
 // Past this many lines a day is busy: Working folds to its count, then New strong roles to its best three.
 const BUSY = 10;
@@ -51,10 +57,14 @@ const OPEN_PURSUITS = { detail: "Opens Pursuits: your roles and the pursuits of 
 // done), its steps instead.
 export function Today() {
   const setup = useQuery(api.today.setup);
+  if (setup && !setup.hidden) return <GettingStarted setup={setup} />;
+  // Start the daily reads in parallel on a cold visit, but don't wait for or keep them during setup.
+  return <Daily setup={setup} />;
+}
+
+function Daily({ setup }: { setup: Setup | undefined }) {
   const data = useToday();
-  if (!setup || !data) return null;
-  if (!setup.hidden) return <GettingStarted setup={setup} />;
-  return <Lines data={data} setup={setup} />;
+  return setup && data ? <Lines data={data} setup={setup} /> : null;
 }
 
 function useItemParam() {
@@ -105,21 +115,17 @@ function Lines({ data, setup }: { data: TodayData; setup: Setup }) {
     if (next) open(next.id);
   }, [lines, at, open]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || busyElsewhere(e)) return;
-      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (key === "j" || key === "k") {
-        e.preventDefault();
-        move(key === "j" ? 1 : -1);
-      } else if (key === "Escape" && param) {
-        e.preventDefault();
-        open(null);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [move, open, param]);
+  useWindowKey((e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || busyElsewhere(e)) return;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (key === "j" || key === "k") {
+      e.preventDefault();
+      move(key === "j" ? 1 : -1);
+    } else if (key === "Escape" && param) {
+      e.preventDefault();
+      open(null);
+    }
+  });
 
   const commands = useMemo(
     (): Command[] =>
@@ -176,7 +182,7 @@ function Lines({ data, setup }: { data: TodayData; setup: Setup }) {
             </ListGroup>
           )}
           {data.roles.length > 0 && (
-            <ListGroup label="New strong roles" tour="today.roles" count={data.roles.length}>
+            <ListGroup label="New strong work fits" tour="today.roles" count={data.roles.length}>
               {shownRoles.map(row)}
               {rolesFolded && data.roles.length > TOP_ROLES && (
                 <li className="px-1.5">
@@ -226,7 +232,7 @@ function Lines({ data, setup }: { data: TodayData; setup: Setup }) {
           )}
         </List>
       )}
-      {stepsLeft(setup) > 0 && setup.hidden && small && !demo && (
+      {small && !demo && !progress(setup).allDone && (
         <div className="px-4 pb-4">
           <Button variant="ghost" {...SHOW_STEPS} onClick={() => void hide({ hidden: false })}>
             Show getting started
@@ -333,7 +339,13 @@ function Line({ line: l, selected, onOpen }: { line: TodayLine; selected: boolea
       return (
         <ListRow
           title={r.title}
-          line={[r.company.name, r.location].filter(Boolean).join(" · ")}
+          wrap
+          line={
+            <>
+              <span className="block truncate">{[r.company.name, r.location].filter(Boolean).join(" · ")}</span>
+              <DecisionLine level={r.level} decision={r.decision} />
+            </>
+          }
           lead={<ScoreBadge score={r.score} level={r.level} />}
           selected={selected}
           onOpen={onOpen}

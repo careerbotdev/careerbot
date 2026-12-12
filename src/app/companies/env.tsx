@@ -34,6 +34,7 @@ export type CompaniesParams = { tab: Tab | null; company: string | null; setting
 // Everything the screen changes, by name. The app runs the Convex mutations; the stories run fixtures.
 export const MUTATIONS = {
   rate: api.enrich.rate,
+  rateMany: api.enrich.rateMany,
   archive: api.enrich.archive,
   keepAnyway: api.enrich.keepAnyway,
   setEmployer: api.screening.setEmployer,
@@ -61,7 +62,7 @@ export type Act = { [K in keyof Mutations]: (args: FunctionArgs<Mutations[K]>) =
 // Each is a hook, called the same way on every render.
 export type CompaniesEnv = {
   useData: () => CompaniesData | undefined;
-  useCoverage: (id: CompanyId, watched: boolean) => Coverage | null | undefined;
+  useCoverage: (show: boolean) => ReadonlyMap<CompanyId, Coverage> | undefined;
   useCompanyCoverage: (id: CompanyId) => CompanyCoverage | undefined;
   // Its open roles, ROLES_PAGE at a time; with `search`, those whose title matches.
   useCompanyRoles: (id: CompanyId, search: string) => CompanyRoles;
@@ -126,7 +127,7 @@ function useConvexFindSetup(): FindSetup | undefined {
             braveKey: finding.braveKey,
             relevantUsd: costs.findRelevant,
             hiringNowUsd: costs.findHiringNow,
-            aiLeft: budgets.aiMonthlyUsd > 0 ? { left: budgets.aiMonthlyUsd - budgets.aiSpentUsd, monthly: budgets.aiMonthlyUsd } : null,
+            aiLeft: budgets.aiMonthlyUsd > 0 ? { left: budgets.aiAvailableUsd, monthly: budgets.aiMonthlyUsd } : null,
           }
         : undefined,
     [finding, costs, budgets],
@@ -150,10 +151,9 @@ function useConvexLookup(): Lookup {
 
 const convexEnv: CompaniesEnv = {
   useData: () => useQuery(api.discovery.list),
-  useCoverage: (id, watched) => {
-    const overview = useQuery(api.roles.overview, watched ? {} : "skip");
-    if (!watched) return null;
-    return overview && (overview.coverage.find((c) => c.id === id) ?? null);
+  useCoverage: (show) => {
+    const rows = useQuery(api.roles.overview, show ? {} : "skip")?.coverage;
+    return useMemo(() => rows && new Map(rows.map((c) => [c.id, c])), [rows]);
   },
   useCompanyCoverage: (id) => useQuery(api.roles.companyCoverage, { companyId: id }),
   useCompanyRoles: (id, search) => {

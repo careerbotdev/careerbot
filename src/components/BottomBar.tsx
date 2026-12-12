@@ -8,7 +8,7 @@ import { ReasonField, type ReasonResult } from "./ReasonField";
 
 export type BottomBarItem = { label: string; icon: IconName; href?: string; onSelect?: () => void; count?: number };
 
-// What the bar holds. "nav": the areas (Today, Review, Pursuits, More), `current` naming the one shown by its label or
+// What the bar holds. "nav": the areas (Today, Review, Pursuits, Search, More), `current` naming the one shown by its label or
 // href. "actions": an open item's actions, its one primary action filling the rest. "bulk": while a list is selecting,
 // what the checked rows can do (off while none are), with the count and Done to leave. "confirm": the question before
 // something is deleted, the safe choice focused. "reason": the Why? after a negative decision, above the keyboard,

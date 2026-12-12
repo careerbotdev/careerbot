@@ -1,6 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../../../convex/_generated/api";
 import type { IconName } from "@/components/icons";
+import { factsOn } from "../../../../convex/factsSwitch";
 
 // Words and shapes shared by the Skills, Tools and Certifications screens.
 
@@ -36,7 +37,9 @@ export const LEAVES_OUT = (n = 1) => `Keeps ${them(n)} in your record but off yo
 export const SHOWS = (n = 1) => `Lists ${them(n)} on your resumes again.`;
 export const KEEPS_BOTH = "They’re different; the pair isn’t offered again.";
 export const EDITS = "Changes its name, group or kind.";
-export const GATHERS_AGAIN = "Reads your approved roles, projects and facts again for skills, tools and certifications.";
+// What gathering reads: the approved record, with its facts while they're on (convex/factsSwitch), else their stories.
+export const GATHER_FROM = factsOn() ? "approved roles, projects and facts" : "approved roles and projects and your stories";
+export const GATHERS_AGAIN = `Reads your ${GATHER_FROM} again for skills, tools and certifications.`;
 
 // The group a row sits under; items without one sit under "No group".
 export const NO_GROUP = "No group";

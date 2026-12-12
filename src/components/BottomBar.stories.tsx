@@ -18,7 +18,7 @@ const nav: BottomBarItem[] = [
   { label: "Today", icon: "today", href: "/" },
   { label: "Review", icon: "review", href: "/review", count: 14 },
   { label: "Pursuits", icon: "pursuits", href: "/pursuits" },
-  { label: "More", icon: "more", onSelect: () => {} },
+  { label: "Search", icon: "search" }, { label: "More", icon: "more", onSelect: () => {} },
 ];
 
 function Phone({ caption, children, bar }: { caption: string; children: ReactNode; bar: BottomBarMode }) {

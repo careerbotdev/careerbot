@@ -4,23 +4,23 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, internalAction, internalQuery, type QueryCtx } from "./_generated/server";
 import { modelFor } from "./aiSettings";
-import { type AiTask, type ModelChoice, reasoningLevel } from "./aiTasks";
+import { type ModelChoice, reasoningLevel } from "./aiTasks";
 import { withoutBoilerplate } from "./boilerplate";
-import { directionIndustries, industryGoals } from "./goalIndustries";
 import { itemsOf } from "./itemShapes";
 import { chatJson, decide, type DecisionQuestion, withBackoff } from "./metering";
+import { priceOf } from "./modelPrices";
 import { type ReplySchema, strictObject, strings } from "./replyJson";
 
 // Sorting roles: before a role is judged in full, it's sorted to the directions it could plausibly be, or to none. Only
 // those directions are judged; a role sorted to none isn't judged at all. The sort leans toward including: a role wrongly
-// left out is never read again, while an extra one only costs a judgment. Two ways to sort, chosen per workspace: an AI
-// model naming the directions for each posting, or Jev answering yes or no per direction with a probability.
+// left out is never read again, while an extra one only costs a judgment. The Sorting roles model decides how: a chat model
+// names the directions for each posting; a decision model (Jev, Liquid's d1 and others) answers per direction with a
+// probability, and a rule turns those into directions.
 
-export type SortMethod = "model" | "jev";
+// What sorted a role: a chat model, or a decision model.
+export type SortMethod = "model" | "decision";
 export type SortPosting = { id: string; title: string; company: string; text: string };
 export type SortDirection = { id: string; name: string; positioning?: string; titles: string[] };
-// The AI task whose model each method uses: "Sorting roles" or "Sorting roles with Jev".
-export const SORT_TASK: Record<SortMethod, AiTask> = { model: "roleSort", jev: "roleSortJev" };
 
 // Postings per AI model call: few enough that each call comes back quickly, and all of a sort's calls run at once.
 export const MODEL_BATCH = 10;
@@ -29,7 +29,8 @@ const JEV_GROUP = 50;
 // Model calls, and Jev groups, running at once within one sort; the rest start as those finish.
 const MODEL_AT_ONCE = 64;
 const JEV_AT_ONCE = 4;
-// How Jev's answers decide, chosen on the backtest of 1,086 roles (see roleSort:backtest). A role is sorted out only when
+// How a decision model's answers decide, chosen on Jev 1.13's answers in the backtest of 1,086 roles (see roleSort:backtest),
+// and used for every decision model (Compare is where another is checked against them). A role is sorted out only when
 // Jev is nearly sure its work is none of the directions (`pick` says none with at least JEV_NONE). Otherwise it goes on to
 // each direction Jev gave any real chance as the one it is most (JEV_PICK), or said yes to at JEV_WORK. Low on purpose:
 // a missed role costs more than an extra judgment.
@@ -39,7 +40,6 @@ export const JEV_WORK = 0.2;
 
 // Approved directions as ranking sees them: only approved detail and approved criteria.
 export async function directionsFor(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
-  const goals = await industryGoals(ctx, workspaceId);
   return (await itemsOf(ctx, workspaceId, "direction", "approved")).map((d) => {
     const detail = d.data.detailStatus === "approved" ? d.data.detail : undefined;
     const criteria = d.data.criteriaStatus === "approved" ? d.data.criteria : undefined;
@@ -49,7 +49,7 @@ export async function directionsFor(ctx: QueryCtx, workspaceId: Id<"workspaces">
       ...(d.data.summary ? { summary: d.data.summary } : {}),
       ...(detail ? { positioning: detail.positioning, vocabulary: detail.vocabulary } : {}),
       titles: [...new Set([...(detail?.targetTitles ?? []), ...(criteria?.titles ?? [])])],
-      ...(criteria ? { criteria: { industries: directionIndustries(goals, d.data.name, criteria.industries), sizes: criteria.sizes, stages: criteria.stages, keywords: criteria.keywords } } : {}),
+      ...(criteria ? { criteria: { industries: criteria.industries, sizes: criteria.sizes, stages: criteria.stages, keywords: criteria.keywords } } : {}),
     };
   });
 }
@@ -85,6 +85,7 @@ const dirKey = (i: number) => `d${i + 1}`;
 const brief = (d: SortDirection) => ({ name: d.name, ...(d.positioning ? { positioning: d.positioning } : {}), titles: d.titles });
 
 const SORT = `You sort job postings for a job seeker before each one is read closely. For each posting, name every direction it could plausibly be: the work the direction is about, or near it, at any level and under any title. The directions often overlap, and a posting often fits several: name each one whose work overlaps the posting's work even partly. When unsure, include the direction: a posting left out is never looked at again for it, while an extra one only costs a closer read. Name no direction only when the work is clearly something else (another field or function, such as engineering, design, finance or legal). Judge the work the description describes, not the title's words; use the title only when there is no description.
+Never discard work over location, setup, pay, eligibility or other practical limits. Those are checked separately and can change.
 Reply with JSON only: one key per posting, each with the keys of its directions, for example {"r1": ["d2"], "r2": [], "r3": ["d1", "d3"]}.`;
 
 // A batch that fails starts no more of them, and comes back as `failure` beside the results of the batches that did
@@ -105,6 +106,8 @@ async function modelSort(ctx: ActionCtx, ws: Id<"workspaces">, choice: ModelChoi
         workspaceId: ws,
         purpose: "role sort",
         model: choice.model,
+        // Ten short lists, reasoning included. A cut-off retries with its own reservation at twice this limit.
+        maxTokens: 16_000,
         reasoning: choice.reasoning,
         schema: sortSchema(batch.length),
         messages: [
@@ -139,7 +142,7 @@ async function modelSort(ctx: ActionCtx, ws: Id<"workspaces">, choice: ModelChoi
   return { results: new Map(results), costUsd, unanswered, errors, failure };
 }
 
-// Jev's questions for one posting (in the state as `posting`). Question ids never reach the model, so each question
+// A decision model's questions for one posting (in the state as `posting`), as written for Jev. Question ids never reach the model, so each question
 // carries what it's about. Per direction: `work_dN`, whether the job's main work is that direction's work. Across
 // directions: `pick`, which one direction it is most, or none of them, with a probability for each.
 const NONE = "none";
@@ -167,7 +170,7 @@ function jevQuestions(directions: SortDirection[]): Record<string, DecisionQuest
 // Jev's signals per posting: the probability its main work is each direction's work (`work`, in the directions' order),
 // the probability each direction is the one it is most (`pick`), and the probability it's none of them (`none`).
 export type JevSignals = { work: number[]; pick: number[]; none: number };
-// Asks Jev for each posting's signals, a group at a time. A group that fails starts no more of them, and comes back as
+// Asks a decision model (Jev or another) for each posting's signals, a group at a time. A group that fails starts no more of them, and comes back as
 // `failure` beside the signals of the groups that came back.
 export async function jevSignals(ctx: ActionCtx, ws: Id<"workspaces">, model: string, postings: SortPosting[], directions: SortDirection[]) {
   const questions = jevQuestions(directions);
@@ -250,19 +253,34 @@ export const jevPass = (signals: Map<string, JevSignals>, directions: SortDirect
 const gated = (none: number, pick: number, work: number): JevRule => (s) => s.work.map((w, k) => s.none < none && (s.pick[k] >= pick || w >= work));
 export const JEV_RULE = gated(JEV_NONE, JEV_PICK, JEV_WORK);
 
-// Sorts each posting to the ids of the directions it could plausibly be ([] for none), with the workspace's model for the
-// method: "Sorting roles" for an AI model, "Sorting roles with Jev" for Jev. A call that fails (the budget refusing it,
+// Sorts each posting to the ids of the directions it could plausibly be ([] for none), with the Sorting roles model, as a
+// chat model or a decision model as it is (OpenRouter says which; modelPrices). A call that fails (the budget refusing it,
 // say) starts no more; the results are then those of the calls that came back, each paid for, and `failure` is why the
 // rest weren't sorted, for the caller to deal with once it has saved them.
-export async function sortRoles(ctx: ActionCtx, ws: Id<"workspaces">, method: SortMethod, postings: SortPosting[], directions: SortDirection[]): Promise<{ results: Map<string, string[]>; costUsd: number; failure?: { e: unknown } }> {
-  if (!postings.length || !directions.length) return { results: new Map<string, string[]>(postings.map((p) => [p.id, []])), costUsd: 0 };
-  const choice = await modelFor(ctx, ws, SORT_TASK[method]);
-  if (method === "model") {
+export async function sortRoles(
+  ctx: ActionCtx,
+  ws: Id<"workspaces">,
+  postings: SortPosting[],
+  directions: SortDirection[],
+): Promise<{ results: Map<string, string[]>; method: SortMethod; costUsd: number; failure?: { e: unknown } }> {
+  if (!postings.length || !directions.length) return { results: new Map<string, string[]>(postings.map((p) => [p.id, []])), method: "model", costUsd: 0 };
+  return sortWith(ctx, ws, await modelFor(ctx, ws, "roleSort"), postings, directions);
+}
+
+// Sorts with the model given, as a chat model or a decision model as it is (also Compare models' sorting).
+export async function sortWith(
+  ctx: ActionCtx,
+  ws: Id<"workspaces">,
+  choice: ModelChoice,
+  postings: SortPosting[],
+  directions: SortDirection[],
+): Promise<{ results: Map<string, string[]>; method: SortMethod; costUsd: number; failure?: { e: unknown } }> {
+  if (!(await priceOf(ctx, choice.model)).decisions) {
     const { results, costUsd, failure } = await modelSort(ctx, ws, choice, postings, directions);
-    return { results, costUsd, failure };
+    return { results, method: "model", costUsd, failure };
   }
   const { signals, costUsd, failure } = await jevSignals(ctx, ws, choice.model, postings, directions);
-  return { results: jevPass(signals, directions, JEV_RULE), costUsd, failure };
+  return { results: jevPass(signals, directions, JEV_RULE), method: "decision", costUsd, failure };
 }
 
 // ---- Backtest ----
@@ -345,14 +363,15 @@ export async function readPostings(ctx: ActionCtx, ws: Id<"workspaces">, roles: 
 
 // Operator only: sorts the labelled roles with one method and reports how the sort did against the first ranking's
 // verdicts. Reads and pays for AI calls (recorded as usage like any other), and writes nothing else.
-// `npx convex run roleSort:backtest '{"workspaceId": "...", "method": "jev"}'`. Optional: `limit` sorts only the first
-// roles; `model` and `reasoning` try something other than the workspace's choice; `raw` also returns every role's result
-// (the directions it was sorted to, Jev's probabilities) so other rules can be tried without asking again. `d1` asks
-// Liquid AI's d1 the same questions as Jev (spike; LIQUIDAI_API_KEY on the deployment).
+// `npx convex run roleSort:backtest '{"workspaceId": "...", "method": "decision", "model": "typesafe/jev-1.14"}'`.
+// method: "model" sorts with a chat model, "decision" with a decision model (default for both: the Sorting roles model).
+// Optional: `limit` sorts only the first roles; `model` and `reasoning` try something other than the workspace's choice;
+// `raw` also returns every role's result (the directions it was sorted to, a decision model's probabilities) so other
+// rules can be tried without asking again. `d1` asks Liquid AI's d1 directly (spike; LIQUIDAI_API_KEY on the deployment).
 export const backtest = internalAction({
   args: {
     workspaceId: v.id("workspaces"),
-    method: v.union(v.literal("model"), v.literal("jev"), v.literal("d1")),
+    method: v.union(v.literal("model"), v.literal("decision"), v.literal("d1")),
     limit: v.optional(v.number()),
     model: v.optional(v.string()),
     reasoning: v.optional(reasoningLevel),
@@ -376,7 +395,7 @@ export const backtest = internalAction({
     const postings = await readPostings(ctx, ws, roles);
     const byId = new Map(postings.map((p) => [p.id, p]));
 
-    const own = method === "d1" ? { model: "d1:free", reasoning: undefined } : await modelFor(ctx, ws, SORT_TASK[method]).catch(() => null);
+    const own = method === "d1" ? { model: "d1:free", reasoning: undefined } : await modelFor(ctx, ws, "roleSort").catch(() => null);
     const choice: ModelChoice = { model: model ?? own?.model ?? "", reasoning: reasoning ?? (model ? undefined : own?.reasoning) };
     if (!choice.model) throw new Error("Choose a model for this sort in settings, or pass one.");
     const sortStarted = Date.now();

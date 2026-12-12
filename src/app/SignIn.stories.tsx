@@ -29,11 +29,11 @@ const phone = { viewport: { value: "mobile2" } };
 const joins = answer(api.waitlist.join, () => ({ ok: true as const }));
 const refused: NotAllowed = { kind: "notAllowed", reason: "notInvited", message: "This account isn't invited.", email: "sam.rivera@example.com", provider: "google" };
 
-function Screen({ notAllowed = null, failed = false }: { notAllowed?: NotAllowed | null; failed?: boolean }) {
+function Screen({ notAllowed = null, failed = false, open = false, plan }: { notAllowed?: NotAllowed | null; failed?: boolean; open?: boolean; plan?: { name: string; price: { cents: number; interval: "month" | "year" } | null } }) {
   const [shown, setShown] = useState(notAllowed);
   return (
     <StoryConvex answers={joins}>
-      <SignInScreen notAllowed={shown} methods={["google", "github"]} failed={failed} onSignIn={() => {}} onTryAnother={() => setShown(null)} />
+      <SignInScreen notAllowed={shown} methods={["google", "github"]} failed={failed} open={open} plan={plan} onSignIn={() => {}} onTryAnother={() => setShown(null)} />
     </StoryConvex>
   );
 }
@@ -55,4 +55,8 @@ export const NotInvitedJoined: Story = {
   },
 };
 
+// Sign-ups open, from the pricing page's Choose AI included.
+const AI_INCLUDED = { name: "AI included", price: { cents: 1900, interval: "month" as const } };
+export const SignUp: Story = { name: "Sign up, plan chosen", render: () => <Screen open plan={AI_INCLUDED} /> };
+export const SignUpPhone: Story = { name: "Sign up, plan chosen, phone", globals: phone, render: () => <Screen open plan={AI_INCLUDED} /> };
 export const Failed: Story = { name: "Sign-in didn’t work", render: () => <Screen failed /> };

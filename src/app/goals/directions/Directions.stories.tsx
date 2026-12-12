@@ -3,6 +3,7 @@ import { useState } from "react";
 import { fireEvent, userEvent, within } from "storybook/test";
 import { BottomBar } from "@/components/BottomBar";
 import { useScreenSize } from "@/components/Panes";
+import { inPane } from "../../../../.storybook/storyPane";
 import { ShellProvider, useShellState } from "../../shell/ShellContext";
 import { StoryConvex, StoryRouter } from "../../storyConvex";
 import { Directions } from "./Directions";
@@ -49,8 +50,8 @@ export const Direction: Story = { render: () => <Fixture query="direction=dir-pr
 export const DirectionMenu: Story = {
   name: "Direction ⋯",
   render: () => <Fixture query="direction=dir-product" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "More for Supply Chain Product" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Supply Chain Product" }));
   },
 };
 
@@ -59,8 +60,8 @@ export const Resume: Story = { name: "Resume beside", render: () => <Fixture que
 export const Tailor: Story = {
   name: "Tailor a resume",
   render: () => <Fixture query="direction=dir-product&tab=titles&pane=tailor" />,
-  play: async () => {
-    const field = await page().findByRole("textbox", { name: "Posting" });
+  play: async ({ canvasElement }) => {
+    const field = await inPane(canvasElement).findByRole("textbox", { name: "Posting" });
     await userEvent.click(field);
     await userEvent.paste("Senior Product Manager, Planning at Meridian Coldchain · Chicago\n\nABOUT THE TEAM\n\nMeridian Coldchain’s planning team builds the tools that keep temperature-controlled freight on schedule.");
   },
@@ -71,9 +72,9 @@ export const Proposed: Story = { name: "Proposed direction", render: () => <Fixt
 export const CriteriaEditing: Story = {
   name: "Criteria, editing",
   render: () => <Fixture query="direction=dir-planning&tab=criteria" />,
-  play: async () => {
+  play: async ({ canvasElement }) => {
     // The criteria's own Edit (on a phone the bar has one too, for the part under review).
-    const criteria = await page().findByRole("region", { name: "Criteria" });
+    const criteria = await inPane(canvasElement).findByRole("region", { name: "Criteria" });
     await userEvent.click(within(criteria).getByRole("button", { name: "Edit" }));
   },
 };
@@ -84,7 +85,7 @@ export const CriteriaFindMoreLike: Story = {
   name: "Criteria, find more like a company",
   render: () => <Fixture query="direction=dir-product&tab=criteria" />,
   play: async ({ canvasElement }) => {
-    const pane = firstPane(canvasElement);
+    const pane = inPane(canvasElement);
     await userEvent.type(await pane.findByRole("combobox", { name: "Find more like a company, for Supply Chain Product" }), "Tidew");
     await pane.findByRole("option", { name: /Tidewell Systems/ });
   },
@@ -93,8 +94,8 @@ export const CriteriaFindMoreLike: Story = {
 export const PhoneListReject: Story = {
   name: "Phone list, reject with a note",
   render: () => <Fixture query="list=proposed" />,
-  play: async () => {
-    fireEvent.contextMenu(await page().findByRole("button", { name: /Demand Planning/ }));
+  play: async ({ canvasElement }) => {
+    fireEvent.contextMenu(await inPane(canvasElement).findByRole("button", { name: /Demand Planning/ }));
     // A sheet of buttons on the phone, a menu beside the pointer on wider screens.
     const reject = await page().findAllByText("Reject with a note");
     await userEvent.click(reject.at(-1)!);
@@ -103,12 +104,9 @@ export const PhoneListReject: Story = {
 
 export const PhoneDirection: Story = { name: "Phone direction, positioning to review", render: () => <Fixture query="direction=dir-planning" /> };
 
-// In Storybook's view with both themes, the light pane comes first; the menu and sheet open over the whole page.
-const firstPane = (canvas: HTMLElement) => within(canvas.querySelector<HTMLElement>("[data-theme]") ?? canvas);
-
 // ⋯ > Merge into…: the other approved directions, each with what it would gain, and what moves with it (a sheet on the phone).
 const openMergeInto = async (canvas: HTMLElement) => {
-  await userEvent.click(await firstPane(canvas).findByRole("button", { name: "More for Logistics Operations" }));
+  await userEvent.click(await inPane(canvas).findByRole("button", { name: "More for Logistics Operations" }));
   await userEvent.click((await page().findAllByText("Merge into…")).at(-1)!);
   await page().findByText("Merge Logistics Operations into");
 };
@@ -146,6 +144,6 @@ export const UndoingMerge: Story = {
     // The toast's own Undo, once the merge is done (on a phone the closing sheet still has Undo approval).
     const toast = (await page().findByText("Merged Logistics Operations into Supply Chain Product")).parentElement!;
     await userEvent.click(within(toast).getByRole("button", { name: /^Undo/ }));
-    await firstPane(canvasElement).findAllByText("Undoing the merge…");
+    await inPane(canvasElement).findAllByText("Undoing the merge…");
   },
 };

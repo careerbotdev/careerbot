@@ -8,9 +8,9 @@ type Story = StoryObj<typeof meta>;
 
 type Rating = "target" | "maybe" | "no";
 const options = [
-  { value: "target", label: "Target", keys: "T", good: true, detail: "Its roles are read and ranked first." },
-  { value: "maybe", label: "Maybe", keys: "M", detail: "Its roles are read too." },
-  { value: "no", label: "Not for me", keys: "R", detail: "Moves it to Set aside, with your reason." },
+  { value: "target", label: "Target", keys: "T", good: true, detail: "Watches its roles, with earlier polling and lookalike discovery; final job ranking follows job fit." },
+  { value: "maybe", label: "Maybe", keys: "M", detail: "Watches its roles too, without lowering their final job ranking." },
+  { value: "no", label: "Not for me", keys: "R", detail: "Stops watching and sets it aside; learning, when enabled, steers away from similar companies." },
 ] as const;
 
 function Specimen({ initial }: { initial: Rating | null }) {

@@ -19,7 +19,7 @@ import { CARRIED, type Row } from "./workspaceCopy";
 export const FORMAT = 3;
 export const DATA_FILE = "careerbot-export.json";
 
-export type WorkspaceAbout = { _id: string; name: string; began: number; setupHidden?: boolean; setupSkipped?: ("drive" | "apollo" | "people")[]; toursOffered?: string[] };
+export type WorkspaceAbout = { _id: string; name: string; began: number; setupHidden?: boolean; setupSkipped?: ("drive" | "apollo" | "people" | "seeds")[]; toursOffered?: string[] };
 export type FileAbout = { path: string; contentType?: string; bytes: number };
 export type ExportFile = {
   format: number;
@@ -79,7 +79,37 @@ export function readExport(text: string, here = { format: FORMAT, version: VERSI
     if (!CARRIED.includes(table) || !Array.isArray(rows)) throw new Refusal(WRONG_FILE);
     for (const r of rows) if (!isObject(r) || typeof r._id !== "string" || typeof r._creationTime !== "number") throw new Refusal(WRONG_FILE);
   }
+  checkHistory(tables as Record<string, Row[]>);
   return { file: f as ExportFile, from: file.format };
+}
+
+// Export reads different tables in different transactions. Never publish (or accept) only half a move to pages.
+export function checkHistory(tables: Record<string, Row[]>) {
+  const incomplete = "This copy is missing part of its history. Export it again when changes have finished saving.";
+  const counts = new Map<unknown, number>();
+  const add = (id: unknown, n: number) => counts.set(id, (counts.get(id) ?? 0) + n);
+  const check = (id: string, expected: unknown) => {
+    if ((counts.get(id) ?? 0) !== (expected ?? 0)) throw new Refusal(incomplete);
+    counts.delete(id);
+  };
+  const list = (x: unknown): unknown[] => {
+    if (!Array.isArray(x)) throw new Refusal(WRONG_FILE);
+    return x;
+  };
+  for (const row of tables.resumeEdits ?? []) add(row.resumeId, list(row.edits).length);
+  for (const row of tables.resumes ?? []) check(row._id, row.archivedEdits);
+  for (const row of tables.rubricPages ?? []) add(row.runId, list(row.rows).length);
+  for (const row of tables.rubricRuns ?? []) check(row._id, row.archivedRows);
+  for (const row of tables.comparisonOutputs ?? []) add(row.comparisonId, 1);
+  for (const row of tables.comparisons ?? []) check(row._id, (list(row.contenders) as Loose[]).filter((x) => x?.storedOutput).length);
+  for (const row of tables.pursuitEvents ?? []) add(row.pursuitId, list(row.entries).length);
+  for (const row of tables.pursuits ?? []) check(row._id, row.eventCount);
+  for (const row of tables.pursuitMaterials ?? []) add(row.sent ? `sent:${row.pursuitId}` : row.pursuitId, row.sent ? 1 : list(row.answers).length);
+  for (const row of tables.pursuits ?? []) {
+    check(row._id, row.answerCount);
+    check(`sent:${row._id}`, (row.sent as Loose | undefined)?.separate);
+  }
+  if (counts.size) throw new Refusal(incomplete);
 }
 
 // How much of each kind a file holds, as the import's preview lists it.
@@ -101,13 +131,22 @@ export const countsOf = (tables: Record<string, Row[]>) =>
 // What an import would leave out because it points to something the file doesn't hold, by kind as the preview lists
 // it: whole rows (workspaceCopy.copyRows' left), and parts of rows that go in without them (its dropped, as
 // "table.field…"). Essential, so a file that would lose it is refused: a row of a kind a person sees (KINDS), text in
-// one of those (droppedText: a note naming a row), and a resume's Add what's new they were going through, whose
-// decisions and reasons they wrote. The rest (links CareerBot keeps, spending, counts, its own work) can be left out
+// one of those (droppedText: a note naming a row), and unfinished resume or fact rewrites with the person's
+// guidance and decisions. The rest (links CareerBot keeps, spending, counts, its own work) can be left out
 // once they say so.
 export type Omission = { kind: string; n: number; essential: boolean };
 export const OTHER_HISTORY = "Other history";
-const kindOf = (table: string) => KINDS.find(([, of]) => of.includes(table))?.[0];
-const AUTHORED_PARTS: [string, string][] = [["resumes.additions", "Resume lines you were going through (Add what’s new)"]];
+const HISTORY: Record<string, string> = {
+  pursuitPostings: "Saved pursuit postings",
+  pursuitEvents: "Pursuit timelines", pursuitMaterials: "Application materials", resumeEdits: "Wording history",
+  comparisonOutputs: "Model comparisons", rubricPages: "Rubric comparisons",
+};
+const kindOf = (table: string) => HISTORY[table] ?? KINDS.find(([, of]) => of.includes(table))?.[0];
+const AUTHORED_PARTS: [string, string][] = [
+  ["resumes.additions", "Resume lines you were going through (Add what’s new)"],
+  ["resumes.partDraft", "Summary or bullet wording you were reviewing"],
+  ["items.data.suggestion", "Fact wording you were reviewing"],
+];
 export function omissionsOf(left: { table: string }[], dropped: string[] = [], droppedText: string[] = []): Omission[] {
   const out = new Map<string, Omission>();
   const add = (kind: string, essential: boolean) => {
@@ -151,14 +190,17 @@ export const STEPS: Record<string, string> = {
   companies: "Companies",
   postings: "Roles",
   postingTexts: "Roles",
+  postingCrawls: "Roles",
   roleRanks: "Roles",
   pursuits: "Pursuits",
   contacts: "People",
   pursuitMessages: "Pursuits",
+  pursuitPostings: "Pursuits",
   letters: "Cover letters",
   followUps: "Follow-ups",
   lineUpdates: "Resumes",
   resumes: "Resumes",
+  resumeMessages: "Resumes",
   notes: "Notes",
   jobs: "History",
   usage: "Spending",
@@ -167,6 +209,7 @@ export const STEPS: Record<string, string> = {
   tallies: "Reports",
   comparisons: "Model comparisons",
   rubricRuns: "Model comparisons",
+  ...HISTORY,
 };
 
 // The export's file name: careerbot-export-2026-10-06.zip.

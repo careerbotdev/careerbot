@@ -328,7 +328,7 @@ function Phone() {
       <BottomBar
         mode={
           done
-            ? { kind: "nav", current: "Review", items: [{ label: "Today", icon: "today" }, { label: "Review", icon: "review", count: 14 }, { label: "Pursuits", icon: "pursuits" }, { label: "More", icon: "more" }] }
+            ? { kind: "nav", current: "Review", items: [{ label: "Today", icon: "today" }, { label: "Review", icon: "review", count: 14 }, { label: "Pursuits", icon: "pursuits" }, { label: "Search", icon: "search" }, { label: "More", icon: "more" }] }
             : {
                 kind: "reason",
                 decision: "Not for me",

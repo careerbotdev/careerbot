@@ -12,7 +12,7 @@ import { openrouterHeaders } from "./openrouterApp";
 // An alias ("~anthropic/claude-haiku-latest") has no providers of its own: it's priced as the model it points at when
 // read (target), and calls go to that model, so what a call reserves is always the price of the model it reaches.
 
-export type Price = Pick<Doc<"modelPrices">, "prompt" | "completion" | "request" | "fixed" | "maxTokens" | "context" | "structured" | "noJsonMode" | "target">;
+export type Price = Pick<Doc<"modelPrices">, "prompt" | "completion" | "request" | "fixed" | "maxTokens" | "context" | "structured" | "noJsonMode" | "decisions" | "target">;
 
 // A price this old is read again before a call uses it, and one that can't be read again isn't used: the call is
 // refused. Reserving at an hour-old price with a margin (MARGIN) covers a provider raising its price since; an older
@@ -23,7 +23,7 @@ const FRESH_MS = 60 * 60 * 1000;
 const MARGIN = 1.25;
 
 type Pricing = Record<string, unknown> & { overrides?: Record<string, unknown>[] };
-type EndpointsResponse = { data?: { endpoints?: { pricing?: Pricing; max_completion_tokens?: number | null; context_length?: number | null; supported_parameters?: string[] }[] } };
+type EndpointsResponse = { data?: { architecture?: { output_modalities?: string[] }; endpoints?: { pricing?: Pricing; max_completion_tokens?: number | null; context_length?: number | null; supported_parameters?: string[] }[] } };
 type ModelsResponse = { data?: { id?: string; alias_target?: { slug?: string } | null }[] };
 
 const PROMPT = ["prompt", "input_cache_write", "input_cache_write_1h"];
@@ -33,7 +33,7 @@ const COMPLETION = ["completion", "internal_reasoning"];
 // model, "none" when it lists no providers for it (an alias or a router), null when the list can't be read. A negative
 // price is OpenRouter's mark for a router whose price depends on the model it picks. structured: some provider of it
 // keeps a reply to a JSON schema (OpenRouter's structured_outputs). noJsonMode: none of its providers takes JSON mode
-// (response_format).
+// (response_format). decisions: a decision model (its outputs are "decisions"), answered through the Decisions API.
 async function readEndpoints(model: string): Promise<Price | "unlisted" | "none" | null> {
   const path = model.split("/").map(encodeURIComponent).join("/");
   const res = await fetch(`https://openrouter.ai/api/v1/models/${path}/endpoints`, { headers: openrouterHeaders() }).catch(() => null);
@@ -62,13 +62,15 @@ async function readEndpoints(model: string): Promise<Price | "unlisted" | "none"
     ...(contexts.length ? { context: Math.max(...contexts) } : {}),
     ...(endpoints.some((e) => e.supported_parameters?.includes("structured_outputs")) ? { structured: true } : {}),
     ...(endpoints.every((e) => Array.isArray(e.supported_parameters) && !e.supported_parameters.includes("response_format")) ? { noJsonMode: true } : {}),
+    decisions: !!body?.data?.architecture?.output_modalities?.includes("decisions"),
   };
 }
 
 // The model an alias points at now, from OpenRouter's model list (alias_target): null when the list can't be read or
-// doesn't say.
+// doesn't say. Every kind of model is asked for: the list holds only chat models unless asked (output_modalities), and a
+// decision model's alias ("~typesafe/jev-latest") is only in the full one.
 async function aliasTarget(model: string): Promise<string | null> {
-  const res = await fetch("https://openrouter.ai/api/v1/models", { headers: openrouterHeaders() }).catch(() => null);
+  const res = await fetch("https://openrouter.ai/api/v1/models?output_modalities=all", { headers: openrouterHeaders() }).catch(() => null);
   if (!res?.ok) return null;
   const body = (await res.json().catch(() => null)) as ModelsResponse | null;
   const slug = body?.data?.find((m) => m.id === model)?.alias_target?.slug;
@@ -111,6 +113,7 @@ export const save = internalMutation({
         context: v.optional(v.number()),
         structured: v.optional(v.boolean()),
         noJsonMode: v.optional(v.boolean()),
+        decisions: v.optional(v.boolean()),
         target: v.optional(v.string()),
       }),
     ),
@@ -126,12 +129,12 @@ export const save = internalMutation({
   },
 });
 
-// A model's price for a call about to be made: the kept one while it's under an hour old and says the model's context,
-// else read again (a row kept before context was, too). Without a price read in the last hour (OpenRouter can't be
+// A model's price for a call about to be made: the kept one while it's under an hour old and says the model's context
+// and whether it's a decision model, else read again (a row kept before those were, too). Without a price read in the last hour (OpenRouter can't be
 // read now), or for a model OpenRouter no longer lists, the call isn't made (FRESH_MS says why).
 export async function priceOf(ctx: ActionCtx, model: string): Promise<Price> {
   const row = await ctx.runQuery(internal.modelPrices.get, { model });
-  if (row?.context !== undefined && Date.now() - row.at < FRESH_MS) return row;
+  if (row?.context !== undefined && row.decisions !== undefined && Date.now() - row.at < FRESH_MS) return row;
   const price = await readPrice(model);
   if (price === "unlisted") {
     if (row) await ctx.runMutation(internal.modelPrices.save, { model, price: null });

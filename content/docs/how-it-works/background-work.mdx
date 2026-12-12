@@ -44,7 +44,9 @@ You set a monthly AI budget and the Apollo credits you set aside in <Screen id="
 
 Before each paid call, CareerBot reserves what the call could cost. If that would go past what's left, the call doesn't
 run and the work pauses. Paused work isn't a failure: it picks up where it left off when you raise the budget, and on
-the 1st of each month (UTC), when budgets start again. Nothing that already finished is paid for twice.
+the 1st of each month (UTC), when budgets start again. Asking for the same work while it's paused doesn't start a second copy.
+
+Lowering your budget affects new calls, including retries. A request already sent may still cost money even if the connection drops. CareerBot keeps an allowance for an uncertain charge until it can check what happened.
 
 Apollo has three modes, under **Automated Apollo work**:
 
@@ -54,13 +56,13 @@ Apollo has three modes, under **Automated Apollo work**:
 | **Only when I ask** | Apollo is used only for what you start yourself. |
 | **Paused** | No Apollo work runs. |
 
-An Apollo call is never made past your Apollo account's balance, and nothing is spent when the balance can't be read.
+If Apollo refuses a key or asks CareerBot to wait, **Activity** shows the problem. CareerBot stops asking Apollo for more job listings in that pass but can still read companies' public job boards. When CareerBot can't read your Apollo balance, it won't start a paid Apollo call.
 
 ## What runs on a schedule
 
 <Terms>
   <Term title="Every morning, 9:00 UTC">The job boards of every workspace with Targets or Maybe companies are read again for new and closed roles, and new roles are sorted and ranked. A company whose roles matching your titles opened or closed has its fit judged again, at about a cent for every 40 companies from your AI budget, unless **Update fit as roles change** is off.</Term>
-  <Term title="Every ten minutes">With Google Drive connected, your CareerBot folder is compared with what it should hold, and synced only when something differs. Each change also syncs soon after it's made.</Term>
+  <Term title="Every day">With Google Drive connected, your CareerBot folder is compared with what it should hold, and synced only when something differs. Changes to documents, contact details, layout and sources also sync soon after they're made.</Term>
   <Term title="Every five minutes">Work cut off by an update or a crash is picked up again quietly, up to three tries. After that it fails with "This kept getting interrupted. Try again."</Term>
   <Term title="Every hour">Model prices are read again from OpenRouter, so what a call reserves follows the providers' prices.</Term>
   <Term title="Every night">Paid calls whose final cost wasn't known at the time are settled from OpenRouter's and Apollo's own figures, so your spending adds up.</Term>
@@ -76,9 +78,8 @@ On its own:
 - After a company search, new companies are screened and then filled in.
 - When you approve a direction that has nothing filled in, its positioning, titles and criteria are filled in (Approve
   shows about what that costs).
-- When a story or project has nothing left to review, your skills, tools and certifications are gathered and insights
-  are looked for again. Approving one of the story's roles after that gathers again. The decision that starts it shows
-  about what it costs. Changing a fact you already approved (an edit, a rewrite, rejecting it) starts neither.
+- When a story has been read, or you approve a role or project, your skills, tools and certifications are gathered and
+  insights are looked for again. The decision that starts it shows about what it costs.
 - When you rate a company or approve, change or switch a limit, the list of roles is brought in step at once (no new AI
   calls).
 - The daily roles pass, with updating company fit as roles change, and Google Drive syncing.
@@ -89,8 +90,8 @@ Only when you ask, each with its estimate shown first:
 - **Read my goals**, **Fill in** (again) on a direction, **Fill in all**, and **Suggest more**.
 - **Find companies**, **Check again** on a company, and **Check all again**.
 - **Check roles again** and **Rank again**.
-- Writing resumes, letters, answers, messages and follow-ups; **Check against facts** and **Update lines**.
-- **Gather** on Skills, finding duplicates and finding the same work.
+- Writing resumes, letters, answers, messages and follow-ups; **Check against your stories** and **Update lines**.
+- **Gather** on Skills.
 
 Only one company search, one fill-in pass and one roles pass run at a time in a workspace. A company you ask to check
 again while a roles pass is running is read before that pass ends.

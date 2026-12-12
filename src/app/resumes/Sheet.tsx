@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, type HTMLAttributes, type ReactNode, type Ref } from "react";
-import { type Bullet, type Contact, type Entry, type ProjectEntry, type ResumeDoc, breakLine, dates, shortUrl } from "../../../convex/resumeDoc";
+import { type Bullet, type Contact, type EducationEntry, type Entry, type ProjectEntry, type ResumeDoc, breakLine, dates, educationDates, educationDegree, shortUrl } from "../../../convex/resumeDoc";
 
 // A resume as a page: the contact block, summary, experience (a project linked to a role inside it), projects and
 // skills, in the order and wording every export uses. `Page` takes what the screen adds around the words (a line's
@@ -64,14 +64,18 @@ export function Line({ text, look = {}, ref, ...row }: { text: string; look?: Li
   );
 }
 
-// Where a line sits: its employer or project name, and the role or project it belongs to.
-export type At = { where: string; roleKey?: string; projectKey?: string };
+// Where a line sits: its employer, project name or Highlights, and the role, project or Highlights it belongs to.
+export type At = { where: string; roleKey?: string; projectKey?: string; highlights?: true };
 
 export type PageParts = {
   // The contact block at the top: read only, or the fields to edit it in place.
   contact?: ReactNode;
   // One line of an entry or project as shown. Defaults to its words.
   line?: (b: Bullet, at: At) => ReactNode;
+  // The lines of an entry in the order to show them (a drag shows where its line would land).
+  order?: (list: Bullet[], at: At) => Bullet[];
+  // A skill as shown (its name, or what it's built on to open).
+  skill?: (name: string, key: string | undefined) => ReactNode;
   // Lines after an entry's own: the ones left out here, lines proposed for it.
   after?: (at: At) => ReactNode;
   // Beside an entry's title (a New title tag).
@@ -90,8 +94,8 @@ export function Page({ doc, parts = {}, small = false }: { doc: ResumeDoc; parts
     if (!list.length && !after) return null;
     return (
       <ul className="-mx-1.5 flex flex-col gap-1">
-        {list.map((b, i) => (
-          <Fragment key={`${at.where}.${i}`}>{parts.line ? parts.line(b, at) : <Line text={b.text} />}</Fragment>
+        {(parts.order ? parts.order(list, at) : list).map((b, i) => (
+          <Fragment key={parts.order ? `${at.where}.${b.original ?? b.text}` : `${at.where}.${i}`}>{parts.line ? parts.line(b, at) : <Line text={b.text} />}</Fragment>
         ))}
         {after}
       </ul>
@@ -116,10 +120,30 @@ export function Page({ doc, parts = {}, small = false }: { doc: ResumeDoc; parts
       {bullets(p.bullets, { where: p.name, projectKey: p.projectKey })}
     </div>
   );
+  const educationRow = (ed: EducationEntry) => {
+    const deg = educationDegree(ed);
+    const when = educationDates(ed);
+    return (
+      <div key={ed.educationKey} className="flex flex-col gap-0.5">
+        <div className={`flex gap-x-2 ${small ? "flex-col" : "items-baseline"}`}>
+          <span className="min-w-0 text-body-sm leading-body-sm font-medium text-text">{ed.school}</span>
+          <span className="flex-1" />
+          {when && <span className="shrink-0 text-body-sm leading-body-sm text-muted tabular-nums">{when.replace("Present", "now")}</span>}
+        </div>
+        {(deg || ed.location) && <span className="text-body-sm leading-body-sm text-muted">{[deg, ed.location].filter(Boolean).join(" · ")}</span>}
+      </div>
+    );
+  };
   return (
     <article className={`flex flex-col gap-3.5 rounded-sm border bg-surface ${small ? "px-4 py-5" : "px-9 py-8"}`}>
       {parts.contact}
       {doc.summary && (parts.summary ? parts.summary(doc.summary) : <p className="text-body-sm leading-body-sm text-text">{doc.summary}</p>)}
+      {(doc.highlights ?? []).length > 0 && (
+        <Section title="Highlights">
+          {parts.entryNote?.({ where: "Highlights", highlights: true })}
+          {bullets(doc.highlights!, { where: "Highlights", highlights: true })}
+        </Section>
+      )}
       {doc.experience.length > 0 && (
         <Section title="Experience">
           {doc.experience.map((e, i) =>
@@ -147,12 +171,21 @@ export function Page({ doc, parts = {}, small = false }: { doc: ResumeDoc; parts
         </Section>
       )}
       {(doc.projects ?? []).length > 0 && <Section title="Projects">{doc.projects!.map((p) => project(p, false))}</Section>}
+      {(doc.education ?? []).length > 0 && <Section title="Education">{doc.education!.map(educationRow)}</Section>}
       {doc.skills.length > 0 && (
         <Section title="Skills">
           <div className="flex flex-col gap-1">
             {doc.skills.map((g) => (
               <p key={g.group} className="text-body-sm leading-body-sm text-text">
-                <span className="font-medium">{g.group}:</span> {g.items.join(", ")}
+                <span className="font-medium">{g.group}:</span>{" "}
+                {parts.skill
+                  ? g.items.map((item, i) => (
+                      <Fragment key={g.keys?.[i] ?? item}>
+                        {i > 0 && ", "}
+                        {parts.skill!(item, g.keys?.[i])}
+                      </Fragment>
+                    ))
+                  : g.items.join(", ")}
               </p>
             ))}
           </div>

@@ -324,6 +324,7 @@ export function ReviewUpdate({ now, proposed }: { now: string; proposed: string 
 export type ReviewKeyHandlers = {
   approve?: () => void;
   edit?: () => void;
+  up?: () => void;
   reject?: () => void;
   rejectWithNote?: () => void;
   skip?: () => void;
@@ -358,10 +359,11 @@ export function useReviewKeys(handlers: ReviewKeyHandlers, enabled = true, arrow
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if (e.target instanceof Element && e.target.closest(busy)) return;
+      if (document.querySelector("[role=menu], [role=dialog], [role=alertdialog]")) return;
       const { handlers: h, arrows: a } = latest.current;
       const arrow = ARROWS[e.key];
       if (arrow) {
-        const run = h[arrow] as (() => void) | undefined;
+        const run = (e.key === "ArrowUp" ? h.up ?? h.edit : h[arrow]) as (() => void) | undefined;
         if (!a || !run || !arrowFree(e.target, a.current)) return;
         e.preventDefault();
         return run();

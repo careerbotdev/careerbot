@@ -26,7 +26,8 @@ import { useBar, useConfirm } from "../../shell/ShellContext";
 import { failed, inlineLink, ItemBody, ItemHead, ItemTop, Notice, onItemKey, type Position, Section, ValueRows } from "../ui";
 import { AddLimit, LimitForm } from "./LimitForm";
 import { ClashNotice } from "./Clash";
-import { allWords, catches, conditionsOf, effectLong, type Effects, headScope, kindName, type Limit, roles, ruleFieldRows, scopeWords, versionOf, whenWords } from "./words";
+import { LimitEffect } from "./LimitEffect";
+import { conditionsOf, type Effects, headScope, kindName, type Limit, ruleFieldRows, scopeWords, versionOf, whenWords } from "./words";
 
 // One limit open: its sentence and what it filters by (the rule), what that does to your roles, where it came from and
 // your notes, with Details beside. Approved, it has How firm and On beside the title; proposed, it's a review card;
@@ -72,7 +73,7 @@ export function LimitItem({
   const ask = useConfirm();
   const [why, setWhy] = useState(false);
   const d = l.data;
-  const firm = d.firm !== false;
+  const firm = d.firm === true;
   const on = d.off !== true;
   const handAdded = l.sources.length === 0;
   // The limit it can't hold beside (kept current on the server), shown on its card or above it once approved.
@@ -268,7 +269,7 @@ export function LimitItem({
       <ItemHead icon="limits" title={kindName(d.kind)} line={line} size={size}>
         {approved && !editing && (
           <>
-            <Tooltip content="How firm" detail="Firm hides roles that fail it. A preference keeps them, ranked lower." note="Free · Undo with U">
+            <Tooltip content="How firm" detail="Firm rules out a role for the directions it conflicts with. A preference lowers its priority. Neither changes the work fit score." note="Free · Undo with U">
               <span className="inline-flex">
                 <SegmentedControl label="How firm" hideLabel value={firm ? "firm" : "preference"} onChange={(v) => setFirm(v === "firm")} options={FIRMNESS} />
               </span>
@@ -405,41 +406,24 @@ function RuleSection({ limit: l, onEdit }: { limit: Limit; onEdit?: (field?: str
 // What it does to your roles, and what all your limits do together.
 function FiltersSection({ limit: l, effects }: { limit: Limit; effects: Effects | undefined }) {
   const d = l.data;
-  const firm = d.firm !== false;
-  const fails = effects?.limits.find((x) => x.id === l.id)?.fails;
-  const what = catches(d.kind, d.rule);
-  const row = "flex flex-wrap items-baseline gap-x-2 gap-y-1 border-t py-2.5 text-body-sm leading-body-sm";
+  const firm = d.firm === true;
+  const effect = effects?.limits.find((x) => x.id === l.id);
   return (
     <Section label="What it filters">
-      <div className="flex flex-col">
-        <div className={row}>
-          {fails === undefined ? (
-            <span className="text-muted">Counting…</span>
-          ) : (
-            <>
-              <span className="font-medium text-text tabular-nums">{d.off ? `Off. When on, ${effectLong(firm, fails).toLowerCase()}` : effectLong(firm, fails)}</span>
-              {what && <span className="min-w-0 text-muted">{what}</span>}
-              <span className="flex-1" />
-              {fails > 0 && <SeeThem limit={l} firm={firm} />}
-            </>
-          )}
-        </div>
-        {effects && (
-          <div className={`${row} border-b`}>
-            <span className="font-medium text-text">All your limits</span>
-            <span className="text-muted tabular-nums">{allWords(effects)}</span>
-          </div>
-        )}
-      </div>
+      {effects && effect ? (
+        <LimitEffect effects={effects} effect={effect} firm={firm} off={d.off}>
+          {effect.fails > 0 && <SeeThem limit={l} firm={firm} count={effect.fails} />}
+        </LimitEffect>
+      ) : <span className="text-muted">Counting…</span>}
     </Section>
   );
 }
 
 // The roles a limit fails, each opening in Pursuits.
-function SeeThem({ limit: l, firm }: { limit: Limit; firm: boolean }) {
+function SeeThem({ limit: l, firm, count }: { limit: Limit; firm: boolean; count: number }) {
   const [open, setOpen] = useState(false);
   const list = useQuery(api.goals.hiddenBy, open ? { id: l.id } : "skip");
-  const title = firm ? "Roles it hides" : "Roles it ranks lower";
+  const title = firm ? "Against this firm limit" : "Outside this preference";
   return (
     <Popover
       title={title}
@@ -466,10 +450,11 @@ function SeeThem({ limit: l, firm }: { limit: Limit; firm: boolean }) {
               >
                 <span className="truncate text-body-sm leading-body-sm font-medium text-text">{r.title}</span>
                 <span className="truncate text-body-sm leading-body-sm text-muted">{r.company}</span>
+                <span className="text-body-sm leading-body-sm wrap-anywhere text-caution-text">{r.reason}</span>
               </Link>
             </li>
           ))}
-          {list.length === 50 && <li className="px-1 pt-1.5 text-body-sm leading-body-sm text-muted">The first 50. All of them are in Pursuits.</li>}
+          {list.length < count && <li className="px-1 pt-1.5 text-body-sm leading-body-sm text-muted">Showing the first {list.length} of {count}. Open All roles in Pursuits for the rest.</li>}
         </ul>
       )}
     </Popover>
@@ -479,15 +464,14 @@ function SeeThem({ limit: l, firm }: { limit: Limit; firm: boolean }) {
 // What a proposed limit would do once approved.
 function ProposedEffect({ limit: l }: { limit: Limit }) {
   const d = l.data;
-  const firm = d.firm !== false;
+  const firm = d.firm === true;
   const probe = useQuery(api.goals.effects, { draft: { kind: d.kind, firm, rule: d.rule ?? null, appliesTo: d.appliesTo ?? [], when: conditionsOf(d) } });
   if (!probe?.draft) return null;
-  const what = catches(d.kind, d.rule);
   return (
-    <p className="text-body-sm leading-body-sm text-muted">
-      Approved, it would {firm ? `hide ${roles(probe.draft.fails)}` : `rank ${roles(probe.draft.fails)} lower`}
-      {what ? ` ${what}` : ""}.
-    </p>
+    <div className="flex flex-col gap-1">
+      <p className="text-body-sm leading-body-sm font-medium">If approved</p>
+      <LimitEffect effects={probe} effect={probe.draft} firm={firm} />
+    </div>
   );
 }
 

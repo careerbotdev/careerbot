@@ -1,8 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent } from "storybook/test";
 import { CompanyLine, CompanyPicker, type FoundCompany, PasteButton, type Picked } from "./CompanyPicker";
 import { PasteList } from "./PasteList";
+import { inPane } from "../../.storybook/storyPane";
 
 // Choosing a company as its name is typed (Companies you like, a direction's Criteria), and Paste a list. Every lookup
 // is free. Fictional companies throughout.
@@ -31,9 +32,6 @@ const resolve = async (lines: string[]) =>
       return exact ? { line, match: exact, check: false } : found[0] ? { line, match: found[0], check: true } : { line, match: null, check: false };
     }),
   );
-
-// The first [data-theme] pane: plays act on one copy of the story.
-const pane = (canvas: HTMLElement) => within(canvas.querySelector<HTMLElement>("[data-theme]") ?? canvas);
 
 function Picker({ small = false, pasted }: { small?: boolean; pasted?: string }) {
   const [added, setAdded] = useState<(Picked & { like: boolean })[]>([{ domain: "lumenplan.example.com", name: "Lumen Planning", like: true }, { domain: "parcelpoint.example.com", name: "Parcelpoint", like: false }]);
@@ -88,7 +86,7 @@ function Picker({ small = false, pasted }: { small?: boolean; pasted?: string })
   );
 }
 
-const box = (canvas: HTMLElement) => pane(canvas).getByRole("combobox", { name: "Add a company you like" });
+const box = (canvas: HTMLElement) => inPane(canvas).getByRole("combobox", { name: "Add a company you like" });
 
 export const Empty: Story = { render: () => <Picker /> };
 // Typing: the companies it may mean, their own first.
@@ -97,7 +95,7 @@ export const Typing: Story = {
   play: async ({ canvasElement }) => {
     await userEvent.type(box(canvasElement), "Northw");
     // "In your companies" beside its name; on a phone, after its website.
-    await pane(canvasElement).findByText(/in your companies/i);
+    await inPane(canvasElement).findByText(/in your companies/i);
   },
 };
 // Enter adds the highlighted one.
@@ -106,7 +104,7 @@ export const Added: Story = {
   play: async (ctx) => {
     await Typing.play!(ctx);
     await userEvent.keyboard("{ArrowDown}{Enter}");
-    await expect(await pane(ctx.canvasElement).findByText("Northwind Health")).toBeVisible();
+    await expect(await inPane(ctx.canvasElement).findByText("Northwind Health")).toBeVisible();
   },
 };
 // Nothing by that name: type its website instead.
@@ -115,7 +113,7 @@ export const NoneFound: Story = {
   render: () => <Picker />,
   play: async ({ canvasElement }) => {
     await userEvent.type(box(canvasElement), "Quillfeather");
-    await pane(canvasElement).findByText("No company named Quillfeather found.");
+    await inPane(canvasElement).findByText("No company named Quillfeather found.");
   },
 };
 // A typed website: added as it is.
@@ -123,7 +121,7 @@ export const Website: Story = {
   render: () => <Picker />,
   play: async ({ canvasElement }) => {
     await userEvent.type(box(canvasElement), "harborline.example.com");
-    await pane(canvasElement).findByRole("option", { name: "Add harborline.example.com" });
+    await inPane(canvasElement).findByRole("option", { name: "Add harborline.example.com" });
   },
 };
 // Paste a list, before looking them up.
@@ -133,7 +131,7 @@ export const PastePreview: Story = {
   name: "Paste a list, looked up",
   render: () => <Picker pasted={"Kestrel Freight\ntidewell\nharborline.example.com, Quillfeather Co\nlumenplan.example.com\nmeridian.example.com"} />,
   play: async ({ canvasElement }) => {
-    await pane(canvasElement).findByRole("button", { name: "Add 4 companies" });
+    await inPane(canvasElement).findByRole("button", { name: "Add 4 companies" });
   },
 };
 // Fixing a line: the same search, from its words.
@@ -141,7 +139,7 @@ export const PasteFix: Story = {
   name: "Paste a list, fixing a line",
   render: () => <Picker pasted={"tidewell\nQuillfeather Co"} />,
   play: async ({ canvasElement }) => {
-    const c = pane(canvasElement);
+    const c = inPane(canvasElement);
     const fixes = await c.findAllByRole("button", { name: "Fix" });
     await userEvent.click(fixes[1]);
     const fix = await c.findByRole("combobox", { name: "Fix “Quillfeather Co”" });

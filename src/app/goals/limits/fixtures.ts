@@ -11,7 +11,6 @@ import type { Item, Limit } from "./words";
 // return for them. Mutations change the fixtures as the real ones change the data.
 
 type Costs = FunctionReturnType<typeof api.estimates.costs>;
-type Draft = { id?: Id<"items">; kind: string; firm: boolean; rule?: unknown; appliesTo: string[]; when: string[] };
 
 const GOALS = "narr-goals" as Id<"narratives">;
 const id = (key: string) => `lim-${key}` as Id<"items">;
@@ -108,7 +107,6 @@ function items(): Item[] {
       {
         kind: "location",
         value: "You want hybrid work around Pittsburgh, Pennsylvania, or remote work anywhere in the US.",
-        firm: false,
         rule: { countries: ["US"], modes: ["hybrid", "remote"], places: [{ lat: 40.4406, lng: -79.9959, place: "Pittsburgh, PA" }] },
         note: "Hybrid in Pittsburgh and fully remote work equally well for you.",
       },
@@ -146,19 +144,32 @@ const HIDDEN = [
   { postingId: "post-planning-mgr" as Id<"postings">, directionId: "dir-6" as Id<"items">, title: "Supply Planning Manager", company: "Ashgrove Manufacturing" },
 ];
 
-export function limitsFixtures(): Answers {
+const reasons: Record<string, string> = {
+  pay: "The listed maximum is below your pay floor",
+  location: "On-site work outside Pittsburgh",
+  eligibility: "Security clearance required",
+  companies: "Employer on your excluded list",
+  seniority: "Lead role below your chosen level",
+  work: "Overnight on-call required",
+  travel: "Travel above your preferred maximum",
+  schedule: "Part-time position",
+};
+
+export function limitsFixtures(capped = false): Answers {
   let state = items();
   const notes: Record<string, { id: Id<"notes">; text: string; at: number; editedAt: number | null }[]> = {};
   const limits = () => state.filter((i): i is Limit => i.kind === "limit");
   const patch = (key: Id<"items">, change: (l: Limit) => Limit) => {
     state = state.map((i) => (i.id === key && i.kind === "limit" ? change(i) : i));
   };
-  // A draft's count: the saved limit's, three more for each direction added (the board's 6 → 9), else its kind's.
-  const draftFails = (d: Draft) => {
-    const saved = d.id ? limits().find((l) => l.id === d.id) : undefined;
-    if (!saved) return KIND_FAILS[d.kind] ?? 4;
-    const base = FAILS[saved.id.replace("lim-", "")] ?? 4;
-    return base + 3 * Math.max(0, d.appliesTo.length - (saved.data.appliesTo?.length ?? 0));
+  // The same example population before and after saving. Three more roles conflict when
+  // the planning limit also applies to Procurement; one pay conflict overlaps another limit.
+  const effect = (key: string | undefined, kind: string, scope: readonly string[] = []) => {
+    const base = (key ? FAILS[key.replace("lim-", "")] : undefined) ?? KIND_FAILS[kind] ?? 4;
+    const fails = base + (key === id("seniority-planning") && scope.includes("Procurement") ? 3 : 0);
+    const unknown = kind === "pay" ? 8 : 0;
+    const examples = [reasons[kind], ...(unknown ? ["Base pay not listed"] : [])].filter(Boolean);
+    return { fails, unknown, examples };
   };
   const costs: Costs = {
     followUp: null,
@@ -170,6 +181,7 @@ export function limitsFixtures(): Answers {
     scoreRole: null,
     read: null,
     readRevision: null,
+    storyUpdate: null,
     rewrite: null,
     disagreements: null,
     duplicates: null,
@@ -179,9 +191,12 @@ export function limitsFixtures(): Answers {
     repository: null,
     resume: null,
     directionResume: null,
+    resumeRevise: null,
     resumeLines: null,
     voiceExample: null,
     resumeLine: null,
+    resumeSummaryRewrite: null,
+    resumeBulletRewrite: null,
     goals: 0.03,
     limitRule: 0.004,
     directionDetail: null,
@@ -193,16 +208,26 @@ export function limitsFixtures(): Answers {
   };
   return {
     ...answer(api.goals.items, () => state),
-    ...answer(api.goals.effects, ({ draft }) => ({
-      total: 50,
-      hidden: 38,
-      limits: limits()
-        .filter((l) => l.status === "approved")
-        .map((l) => ({ id: l.id, fails: FAILS[l.id.replace("lim-", "")] ?? KIND_FAILS[l.data.kind] ?? 4 })),
-      draft: draft ? { fails: draftFails(draft), hidden: 38 + (draft.firm ? 3 : 0) } : null,
-      capped: false,
-    })),
-    ...answer(api.goals.hiddenBy, () => HIDDEN),
+    ...answer(api.goals.effects, ({ draft }) => {
+      const saved = limits().filter((l) => l.status === "approved");
+      const counted = saved.map((l) => ({ id: l.id, ...effect(l.id, l.data.kind, l.data.appliesTo) }));
+      const excluded = saved.map((l, i) => l.data.firm && !l.data.off ? counted[i].fails - Number(l.data.kind === "pay") : 0);
+      const hidden = excluded.reduce((sum, n) => sum + n, 0);
+      const index = saved.findIndex((l) => l.id === draft?.id);
+      const preview = draft && effect(draft.id, draft.kind, draft.appliesTo);
+      const added = draft?.firm && preview && !saved[index]?.data.off ? preview.fails - Number(draft.kind === "pay") : 0;
+      return {
+        total: capped ? 500 : 50,
+        hidden,
+        limits: counted,
+        draft: preview ? { ...preview, hidden: hidden - (excluded[index] ?? 0) + added } : null,
+        capped,
+      };
+    }),
+    ...answer(api.goals.hiddenBy, ({ id: key }) => {
+      const data = limits().find((l) => l.id === key)!.data;
+      return HIDDEN.slice(0, effect(key, data.kind, data.appliesTo).fails).map((r) => ({ ...r, reason: reasons[data.kind] }));
+    }),
     ...answer(api.estimates.costs, () => costs),
     ...answer(api.notes.list, ({ subject }) => notes[subject.id] ?? []),
     ...answer(api.notes.add, ({ subject, text }) => {

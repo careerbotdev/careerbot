@@ -14,7 +14,10 @@ export const API = "https://api.github.com";
 const HEADERS = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "CareerBot" };
 
 export function githubFetch(path: string, init: { token?: string; method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
-  return fetch(path.startsWith("http") ? path : `${API}${path}`, {
+  const url = new URL(path, API);
+  if (url.protocol !== "https:" || url.origin !== API || url.username || url.password) throw new Error("Invalid GitHub API address.");
+  return fetch(url.href, {
+    redirect: "error",
     method: init.method ?? "GET",
     headers: { ...HEADERS, ...(init.token ? { Authorization: `Bearer ${init.token}` } : {}), ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}), ...init.headers },
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
@@ -71,11 +74,14 @@ export const link = internalQuery({
   },
 });
 
-export const dropLink = internalMutation({
-  args: { token: v.string() },
-  handler: async (ctx, { token }) => {
+// Check and consume together: two callbacks must not both exchange a code on the same link.
+export const takeLink = internalMutation({
+  args: { token: v.string(), purpose: v.union(v.literal("app"), v.literal("connect")) },
+  handler: async (ctx, { token, purpose }) => {
     const row = await ctx.db.query("githubLinks").withIndex("by_token", (q) => q.eq("token", token)).unique();
-    if (row) await ctx.db.delete(row._id);
+    if (row?.purpose !== purpose || row.expiresAt <= Date.now() || (purpose === "connect" && !row.installationId)) return null;
+    await ctx.db.delete(row._id);
+    return row;
   },
 });
 
@@ -183,9 +189,8 @@ export const appCreated = httpAction(async (ctx, req) => {
   const url = new URL(req.url);
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
-  const row = await ctx.runQuery(internal.githubApp.link, { token: state });
-  if (row?.purpose !== "app" || !/^[\w-]+$/.test(code)) return page("This link has expired", "<p>Make a new one with <code>npx convex run githubApp:setupLink</code>.</p>", 404);
-  await ctx.runMutation(internal.githubApp.dropLink, { token: state });
+  if (!state || !/^[\w-]+$/.test(code) || !(await ctx.runMutation(internal.githubApp.takeLink, { token: state, purpose: "app" })))
+    return page("This link has expired", "<p>Make a new one with <code>npx convex run githubApp:setupLink</code>.</p>", 404);
   const res = await githubFetch(`/app-manifests/${code}/conversions`, { method: "POST" });
   if (!res.ok) return page("GitHub didn't finish creating the app", `<p>GitHub answered ${res.status}. Start again with a new link.</p>`, 502);
   const app = (await res.json()) as { id: number; slug: string; client_id: string; client_secret: string; webhook_secret: string; pem: string; owner?: { login?: string } };

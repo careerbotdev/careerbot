@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import { seedModelPrices } from "./modelPrices.testing";
 import { grouped, groupOf, hiringOrder, teamTitle } from "./contactGroups";
+import { TELL_FIRST } from "./resume";
 import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
@@ -43,6 +44,7 @@ async function setup({ mode = "onRequest" as "on" | "onRequest" | "paused", cap 
     await ctx.db.insert("items", { workspaceId: w, kind: "role", status: "approved", roleKey: "acme", sources: [], at: 0, data: { employer: "Acme", title: "Head of CS" } });
     await ctx.db.insert("items", { workspaceId: w, kind: "fact", status: "approved", roleKey: "acme", data: { text: "Cut churn by 20%." }, sources: [], at: 0 });
     await ctx.db.insert("items", { workspaceId: w, kind: "fact", status: "proposed", roleKey: "acme", data: { text: "Doubled revenue." }, sources: [], at: 0 });
+    await ctx.db.insert("narratives", { workspaceId: w, kind: "career", title: "My career", body: "At Acme I cut churn by a fifth in one year.", version: 1, updatedAt: 0 });
     const c = await ctx.db.insert("companies", { workspaceId: w, name: "Beta", apolloId: "org-1", found: [], at: 0 });
     return ctx.db.insert("postings", { workspaceId: w, companyId: c, provider: "lever", externalId: "1", url: "u", title: "Head of Customer Success", remote: false, firstSeen: 0, lastSeen: 0 });
   });
@@ -56,8 +58,9 @@ function stubApollo(left: number | null) {
     const url = new URL(input);
     if (url.hostname === "openrouter.ai") {
       const body = JSON.parse(init!.body!) as { messages: { content: string }[] };
-      const factId = /"id":"([^"]+)","roleKey":"acme","text":"Cut churn/.exec(body.messages[1].content)?.[1];
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ subject: "Customer success at Beta", text: "Hi Dana, I cut churn by 20% at Acme.", factIds: [factId, "made-up"], parts: { who: "A CS lead", why: "Beta's onboarding", fit: "Cut churn by 20%", ask: "20 minutes" } }) } }], usage: { cost: 0.001 } });
+      const story = /"id":"([^"]+)"[^{}]*"title":"My career"/.exec(body.messages[1].content)?.[1];
+      const quotes = [{ story, quote: "cut churn by a fifth" }];
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ subject: "Customer success at Beta", text: "Hi Dana, I cut churn by 20% at Acme.", quotes, parts: { who: "A CS lead", why: "Beta's onboarding", fit: "Cut churn by 20%", ask: "20 minutes" } }) } }], usage: { cost: 0.001 } });
     }
     if (url.pathname.endsWith("credit_usage_stats"))
       return left === null ? new Response("", { status: 403 }) : Response.json({ credit_usage_stats: { lead_credit: { limit: 100, consumed: 100 - left, left_over: left } }, current_credit_cycle: { start_date: "2026-09-05" } });
@@ -179,7 +182,7 @@ test("an email is revealed only for the person chosen, for 1 credit, never past 
   expect(apollo.calls("people/match")).toBe(1);
 });
 
-test("an outreach message rests on the approved record, cites only approved facts, knows the contact's group, and says what each part says", async () => {
+test("an outreach message rests on their stories, cites only what a story says, needs a story first, knows the contact's group, and says what each part says", async () => {
   const { t, asA, asB, pursuitId } = await setup();
   const apollo = stubApollo(10);
   await asA.action(api.people.find, { pursuitId });
@@ -188,12 +191,14 @@ test("an outreach message rests on the approved record, cites only approved fact
   await asA.mutation(api.people.draft, { contactId: dana.id });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   const prompt = (apollo.f.mock.calls.find(([u]) => String(u).includes("openrouter")) as unknown as [string, { body: string }])[1].body;
-  expect(prompt).toContain("Cut churn by 20%.");
+  expect(prompt).toContain("At Acme I cut churn by a fifth in one year.");
+  expect(prompt).not.toContain("Cut churn by 20%.");
   expect(prompt).not.toContain("Doubled revenue.");
   expect(prompt).toContain("likely the hiring manager");
   expect(prompt).toContain("haven't applied");
   const shown = (await asA.query(api.people.list, { pursuitId })).people[0];
-  expect([shown.draft?.subject, shown.draft?.factIds.length, shown.sent, shown.draftSent]).toEqual(["Customer success at Beta", 1, [], false]);
+  expect([shown.draft?.subject, shown.draft?.factIds, shown.sent, shown.draftSent]).toEqual(["Customer success at Beta", [], [], false]);
+  expect(shown.draft?.sources).toEqual([{ narrativeId: expect.any(String), version: 1, quotes: ["cut churn by a fifth"] }]);
   expect(shown.draft?.parts).toEqual({ who: "A CS lead", why: "Beta's onboarding", fit: "Cut churn by 20%", ask: "20 minutes" });
 
   // A second contact, once the first was written to and the pursuit applied: a new message that knows both.
@@ -207,6 +212,14 @@ test("an outreach message rests on the approved record, cites only approved fact
   expect(second).toContain("in recruiting");
   expect(second).toContain("They already wrote to: Dana Le***e, VP, Customer Success");
   expect(second).toContain("They applied through the posting on 2026-09-20");
+
+  // With no story to write from, it refuses.
+  await t.run(async (ctx) => {
+    for (const n of await ctx.db.query("narratives").collect()) await ctx.db.delete(n._id);
+  });
+  await asA.mutation(api.people.draft, { contactId: ana.id });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await asA.query(api.people.list, { pursuitId })).people.find((p) => p.id === ana.id)!.failed).toContain(TELL_FIRST);
 });
 
 test("a message marked sent is kept exactly as sent, to whom and when; a later draft never changes it; each send is on the timeline; the first moves the pursuit to Contacted", async () => {
@@ -228,8 +241,9 @@ test("a message marked sent is kept exactly as sent, to whom and when; a later d
 
   // A new draft replaces the draft only; what was sent stays, and the new one can be sent too.
   vi.setSystemTime(new Date("2026-09-25T12:00:00Z"));
+  const story = await t.run(async (ctx) => (await ctx.db.query("narratives").first())!._id);
   stubApollo(10).f.mockImplementation(async () =>
-    Response.json({ choices: [{ message: { content: JSON.stringify({ subject: "Following up", text: "Hi Dana, following up.", factIds: [] }) } }], usage: { cost: 0.001 } }),
+    Response.json({ choices: [{ message: { content: JSON.stringify({ subject: "Following up", text: "Hi Dana, I cut churn by a fifth.", quotes: [{ story, quote: "cut churn by a fifth" }] }) } }], usage: { cost: 0.001 } }),
   );
   await asA.mutation(api.people.draft, { contactId: dana.id });
   await t.finishAllScheduledFunctions(vi.runAllTimers);

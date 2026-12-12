@@ -1,6 +1,10 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { type Deciding, freshLook } from "../../convex/freshLook";
 import { approveNote, rejectNote, thenNote } from "./costs";
+
+// A fresh look after the last fact of a story is a fact feature: pinned on, the contract for the dormant facts-on code
+// (convex/factsSwitch).
+vi.mock("../../convex/factsSwitch", () => ({ factsOn: () => true }));
 
 test("approving a direction with nothing filled in says it's filled in and about what that costs; several add up; the rest is free", () => {
   expect(approveNote(0.032, 1)).toBe("Fills it in: about $0.03 · Undo with U");

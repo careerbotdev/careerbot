@@ -1,10 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
 import { getFunctionName } from "convex/server";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { api } from "../../../convex/_generated/api";
 import { BottomBar } from "@/components/BottomBar";
 import { useScreenSize } from "@/components/Panes";
+import { inPane } from "../../../.storybook/storyPane";
 import { pursuitsFixtures } from "../pursuits/fixtures";
 import { settingsFixtures } from "../settings/fixtures";
 import { updateFixtures } from "../settings/updateFixtures";
@@ -13,7 +14,7 @@ import { ShellProvider, useShellState } from "../shell/ShellContext";
 import { WhatsNew } from "../shell/WhatsNew";
 import { DEMO_REFUSAL } from "../site/words";
 import { type Answers, answer, StoryConvex, StoryRouter } from "../storyConvex";
-import type { Setup } from "./GettingStarted";
+import type { Setup } from "./steps";
 import { Today } from "./Today";
 import type { TodayRole } from "./data";
 
@@ -30,17 +31,21 @@ const SETUP: Setup = {
   hidden: true,
   storyUsdPerWord: 0.00002,
   platformAi: null,
+  plan: null,
   firstStory: null,
   skipped: ["drive"],
   steps: {
     signIn: done("wren@example.com"),
+    plan: done(),
     key: done("Key added · $20 a month"),
     story: done("Career story"),
-    review: done("42 facts approved"),
+    review: done("6 roles approved"),
     goals: done("3 directions · 4 limits"),
     resume: done("Written"),
     apollo: done("Key added · 400 credits a month"),
-    companies: done("Roles ranked"),
+    seeds: done("Stripe, Samsara and project44"),
+    companies: done("6 targets · 3 maybe"),
+    roles: done("Roles ranked"),
     drive: done("Skipped"),
   },
   firstPursuit: null,
@@ -52,7 +57,7 @@ function todayFixtures({ empty, allowance }: { empty: boolean; allowance?: { spe
   const settings = settingsFixtures({ allowance });
   // New strong roles: the ranked roles that are strong fits and not started, best first.
   const ranked = pursuits[getFunctionName(api.roles.list)] as (args: object) => { page: TodayRole[] };
-  const roles = () => ranked({ filters: {} }).page.filter((r) => r.level === "strong" && !r.pursuit);
+  const roles = () => ranked({ filters: {} }).page.filter((r) => r.level === "strong" && !r.pursuit && !r.rating);
   return {
     ...settings,
     ...pursuits,
@@ -65,7 +70,7 @@ function todayFixtures({ empty, allowance }: { empty: boolean; allowance?: { spe
         : {
             total: 5,
             groups: [
-              { kind: "facts" as const, label: "Facts", count: 3, preview: "From your career story", unlocks: true },
+              { kind: "facts" as const, label: "From your stories", count: 3, preview: "From your career story", unlocks: true },
               { kind: "questions" as const, label: "Questions", count: 2, preview: "About your last role", unlocks: false },
             ],
           },
@@ -115,6 +120,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Lines: Story = { render: () => <Fixture /> };
+export const StrongWithGaps: Story = { render: () => <Fixture query="item=role-post-pm-robotics" /> };
 export const NothingNeedsYou: Story = { name: "Nothing needs you", render: () => <Fixture empty /> };
 export const NewVersion: Story = { name: "A new version, for a self-hosted copy's owner", render: () => <Fixture newVersion /> };
 export const WhatsNewAfterAnUpdate: Story = { name: "What's new, after an update", render: () => <Fixture updated /> };
@@ -127,12 +133,13 @@ export const InTheDemoPhone: Story = { name: "In the demo, phone", globals: { vi
 export const InTheDemoRefused: Story = {
   name: "In the demo, an action refused",
   render: () => <Fixture demo />,
-  play: async () => {
+  play: async ({ canvasElement }) => {
     const page = within(document.body);
-    const [interested] = await page.findAllByRole("button", { name: /^Interested/ });
+    const [interested] = await inPane(canvasElement).findAllByRole("button", { name: /^Interested/ });
     await userEvent.click(interested);
     const status = page.getByRole("status");
-    await expect(await within(status).findByText(DEMO_REFUSAL.message)).toBeVisible();
+    // The toast fades in.
+    await waitFor(() => expect(within(status).getByText(DEMO_REFUSAL.message)).toBeVisible());
     // The screen's own failure, a moment later, doesn't replace it.
     const { promise, resolve } = Promise.withResolvers<void>();
     setTimeout(resolve, 300);

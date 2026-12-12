@@ -1,8 +1,15 @@
 ---
 title: Settings
-description: Your account, the AI model, budgets, connections (keys, company search, Google Drive and GitHub), updates and your data. Every change saves as you make it.
+description: Your account, the AI model, budgets, connections (keys, company search, Google Drive, GitHub, and Claude or ChatGPT), updates and your data. Every change saves as you make it.
 sources:
   - src/app/settings
+  - src/app/connect/page.tsx
+  - convex/mcpAuth.ts
+  - convex/mcp.ts
+  - convex/mcpCatalog.ts
+  - convex/mcpContext.ts
+  - convex/mcpExtras.ts
+  - src/app/chatProxy.ts
   - src/app/tours/drive.ts
   - convex/pursuitSteps.ts
 screen: settings
@@ -11,6 +18,8 @@ screen: settings
 <ScreenFacts screen="settings" />
 
 Settings is a list of sections, each with its current state under its name. The chosen section opens beside the list; on a phone the list comes first and a section opens full screen with a way back. Changes save as you make them, and most can be undone with <Kbd>U</Kbd>. Every section is also in <Kbd>⌘K</Kbd>.
+
+On careerbot.dev only, operators also have **People**, **Plans**, **Sign-ups**, **Platform**, **Spending** and **Log**. In People, the amounts above the list are for the accounts shown. Use **Show more** for older entries. In Spending, **Refresh** checks the whole month's figures again. In Sign-ups it updates the sign-up counts or the people still waiting for the opening email.
 
 ## Account
 
@@ -32,22 +41,22 @@ People also says whether Google and GitHub sign-in are on, and that they let in 
 
 - **Model**: every task uses this model, from reading your stories to writing letters. Choose from a few recommended ones, each with its estimated monthly cost.
 - **Try it**: ask the model one question to check your key and see how it answers, with what it cost.
-- **Advanced**: **Tasks with their own model** (**Choose a model for a task**, **Use the main model** to go back), **Sorting roles** (the model that sorts new roles into your directions), and **A model that isn’t listed** (**Choose from all models**).
-- **Compare models**: run one task (**Read a story**, **Base resume** or **Insights**) with up to four models side by side, each with its estimate before running, then **Use this model**. Your record and resumes don't change.
+- **Advanced**: **Tasks with their own model** (**Choose a model for a task**, **Use the main model** to go back; **Sorting roles** can take a chat model or a decision model), and **A model that isn’t listed** (**Choose from all models**). Choosing the main model says how many tasks keep their own.
+- **Compare models**: run one task (**Read a story**, **Base resume** or **Insights**) with up to four models side by side, each with its estimate before running, then **Use this model**. Your record and resumes don't change. In **Past comparisons**, choose **Earlier comparisons** to see older runs.
 
 See [Models and AI tasks](/docs/ai/models).
 
 ## Budgets and spending
 
-- **AI budget**: what's spent this month of your **Monthly budget**. AI work pauses when it's reached and picks up again when you raise it. No AI work runs until you set one.
+- **AI budget**: what's spent this month of your **Monthly budget**. While work holds part of the budget, the meter shows how much is held and what's still available. AI work pauses when the budget is reached and picks up again when you raise it. On your own key, no AI work runs until you set a budget.
 - On careerbot.dev without your own OpenRouter key: **AI allowance**, the most CareerBot's AI spends for you each month. Your **Monthly budget** can only lower it. When it's used up, a note offers **Ask for more** and **Add your own key** ([more](/docs/ai/budgets#careerbots-ai-on-careerbotdev)).
-- **Apollo credits**: credits used this cycle, and what's left in your Apollo plan. **Credits set aside each month**: 0 lets CareerBot use whatever is left in your plan, never more.
+- **Apollo credits**: credits used this cycle, any credits held for calls still being checked, and what's left in your Apollo plan. **Credits set aside each month**: 0 lets CareerBot use whatever is left in your plan, never more.
 - **Automated Apollo work**: **On**, **Only when I ask** or **Paused**. On lets CareerBot find companies, their details and job postings on its own, within the credits above.
 - **Open Reports** for spending by month, task and pursuit.
 
 ## Connections
 
-Three groups.
+Four groups.
 
 ### AI
 
@@ -77,6 +86,28 @@ Which companies searches look for (companies you like, industries, checking agai
 ⋯ > **Disconnect** asks first, stops syncing and ends access; your folder and its Docs stay in Drive.
 
 **GitHub** shows whether it's connected; **Open Projects** to connect it and choose repositories. On a copy where GitHub isn't set up yet it says **Not set up on this copy yet.**, and the copy's owner gets **How to set it up** ([GitHub repositories](/docs/self-hosting/keys#github-repositories-careerbots-github-app)).
+
+### Chats
+
+**Claude and ChatGPT** lets your own chats read your career record (including your contact details), stories, goals, direction summaries and active limits. A chat can ask for a briefing, look for related experience and show you the exact passages behind its suggestions. Reading is free in CareerBot. The chat can't change anything. Not in the demo.
+
+<Steps>
+<Step title="Copy the address">**Copy address** copies CareerBot's address for chats.</Step>
+<Step title="Add it in your chat app">In Claude: Settings, Connectors, Add custom connector, and paste the address. In ChatGPT: add it as a connector the same way.</Step>
+<Step title="Choose what to share">Check the chat name and where you'll return. You can also share approved positioning for your directions, companies, job postings and rankings, pursuit status and notes, or current resumes and cover letters. Choose each separately. All four start off. **Allow** sends you back connected; **Cancel** connects nothing.</Step>
+</Steps>
+
+The address is your CareerBot's own (careerbot.dev/mcp). On a copy you run yourself with its own Convex, it's your Convex site address, and the chat app has to be able to reach it from the internet.
+
+Try “Where am I underselling my work? Show me the passages that support a stronger claim.” Or paste a posting and ask “Which requirements can I back up in an interview? What do you still need to ask me?” Some chat apps also offer ready-made prompts and let you open stories directly.
+
+For interview prep, try “Use my pursuit and its saved job description to pick two examples I can talk about. Show the exact passages and separate my actions from the team’s results.” Check the answer against the stories yourself. CareerBot supplies context, not a review of what the chat writes. Share both **Pursuit status and notes** and **Companies, job postings and rankings**. The chat can then read the version saved with the pursuit, including a description you pasted, even after an opening closes. A current ranking may be for a newer listing. Sharing current documents doesn't give the chat earlier versions you sent.
+
+If there's no saved version, open the pursuit in CareerBot, go to **Role** and choose the posting or paste its description. Confirm the link there. The chat can't link a posting, guess one from the company or visit a link to get the description.
+
+A chat needs to reconnect after 90 days without renewing its access. Reusing an old sign-in token after the chat replaced it also disconnects that chat. If a chat asks for too much at once, try a single item or a narrower question.
+
+Each connected chat shows what it can read and when it connected and last read. Existing connections don't gain extra access. To change access, **Disconnect** and connect again. Disconnect asks first and stops new reads at once. It doesn't erase what the chat already received.
 
 Reminders are in Pursuits, ⋯ > **Reminders**. See [Pursuits](/docs/using/pursuits).
 

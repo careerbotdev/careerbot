@@ -7,8 +7,9 @@ import { STARTED_ELSEWHERE, TOO_LATE } from "./connections";
 import { isFrozen, pathOf, planNodes, stepFor, type DocFile } from "./drivePaths";
 import type { ResumeDoc } from "./resumeDoc";
 import schema from "./schema";
-import { open } from "./secretBox";
+import { open, seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
+import { planFor } from "./drive";
 
 const modules = import.meta.glob("./**/*.ts");
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
@@ -25,6 +26,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   for (const k of ["MASTER_KEY_V1", "CONVEX_SITE_URL", "SITE_URL", "AUTH_GOOGLE_ID", "AUTH_GOOGLE_SECRET"]) delete process.env[k];
 });
 
@@ -213,6 +215,44 @@ test("the freeze rule: a tailored file is written as sent once its pursuit reach
   // Back in Preparing, it's kept in step again.
   expect(stepFor(node(false, "Changed later"), row(node(true), true))).toBe("update");
   expect(stepFor(node(false), row(node(false), true))).toBe("mark");
+});
+
+test("Drive links expire at 30 minutes; cleanup drains abandoned links but leaves new links and active Drive alone", async () => {
+  const { t, a, asA } = await setup();
+  const google = fakeGoogle();
+  const old = new URL(await asA.mutation(api.drive.connect, {}));
+  const cookie = (await t.fetch(old.pathname + old.search)).headers.get("set-cookie")!.split(";")[0];
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 100; i++) await ctx.db.insert("driveLinks", { workspaceId: a.w, token: `old${i}`, expiresAt: Date.now() });
+  });
+  vi.setSystemTime(Date.now() + 30 * 60_000);
+  const callback = `/google/drive/callback?code=good&state=${old.searchParams.get("state")}`;
+  expect((await t.fetch(callback, { headers: { cookie } })).headers.get("location")).toContain("drive=failed");
+  expect(google.calls).toEqual([]);
+  await connect(t, asA);
+  const fresh = new URL(await asA.mutation(api.drive.connect, { from: "today" }));
+  await t.mutation(internal.connections.expireLinks, {});
+  await settle(t);
+  expect((await t.run((ctx) => ctx.db.query("driveLinks").unique()))?.token).toBe(fresh.searchParams.get("state"));
+  expect((await asA.query(api.drive.status, {})).connected?.account).toBe("a@example.com");
+  expect(google.calls.some((c) => c.url.endsWith("/revoke"))).toBe(false);
+});
+
+test("a self-hosted Drive return to Today works once in the original browser", async () => {
+  vi.stubEnv("CAREERBOT_MODE", "self-hosted");
+  const { t, asA } = await setup();
+  process.env.SITE_URL = "http://localhost:3000/";
+  process.env.CONVEX_SITE_URL = "http://localhost:3211/";
+  const google = fakeGoogle();
+  const link = new URL(await asA.mutation(api.drive.connect, { from: "today" }));
+  const start = await t.fetch(link.pathname + link.search);
+  const cookie = start.headers.get("set-cookie")!.split(";")[0];
+  expect(new URL(start.headers.get("location")!).searchParams.get("redirect_uri")).toBe("http://localhost:3211/google/drive/callback");
+  const callback = `/google/drive/callback?code=good&state=${link.searchParams.get("state")}`;
+  const done = await t.fetch(callback, { headers: { cookie } });
+  expect(done.headers.get("location")).toMatch(/^http:\/\/localhost:3000\/\?step=drive&drive=connected&connection=/);
+  expect((await t.fetch(callback, { headers: { cookie } })).headers.get("location")).toContain("drive=failed");
+  expect(google.calls.filter((c) => c.url.endsWith("/token"))).toHaveLength(1);
 });
 
 test("connecting keeps the tokens sealed, for the workspace and browser that started it, and only with Drive access", async () => {
@@ -434,4 +474,105 @@ test("each workspace syncs only its own; disconnecting revokes, stops syncing an
   expect(g.files.size).toBe(count);
   await expect(s.asA.mutation(api.drive.syncNow, {})).rejects.toThrow("Connect Google Drive first");
   expect((await s.asB.query(api.drive.status, {})).connected).not.toBeNull();
+});
+
+test("the daily safety net reaches every connected workspace however many there are, a page at a time, not a broken one", async () => {
+  const t = convexTest(schema, modules);
+  const g = fakeGoogle();
+  const sealedRefresh = await seal("rt-secret");
+  await t.run(async (ctx) => {
+    // More connections than a page holds, and one Google stopped accepting.
+    for (let i = 0; i <= 250; i++) {
+      const workspaceId = await ctx.db.insert("workspaces", { name: `W${i}` });
+      await ctx.db.insert("driveConnections", { workspaceId, account: "a@example.com", sealedRefresh, at: 0, ...(i === 0 ? { broken: "Connect again." } : {}) });
+    }
+  });
+  await t.mutation(internal.drive.checkAll, {});
+  const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  expect(scheduled.filter((f) => f.scheduledTime <= Date.now()).length).toBeLessThanOrEqual(20);
+  expect(scheduled.some((f) => f.scheduledTime >= Date.now() + 1000)).toBe(true);
+  await settle(t);
+  expect([...g.files.values()].filter((f) => f.name === "CareerBot")).toHaveLength(250);
+}, 30_000);
+
+test("contact and layout edits coalesce into one check, update live Docs, and leave the sent package frozen", async () => {
+  const s = await setup();
+  const g = fakeGoogle();
+  await connect(s.t, s.asA);
+  await settle(s.t);
+  await s.asA.mutation(api.pursuits.setStatus, { id: s.pursuitId, status: "applied" });
+  await settle(s.t);
+  const base = g.byPath("CareerBot/Base resume")!;
+  const sent = g.byPath("CareerBot/Tailored/Beta/Onboarding Manager/Resume")!;
+  const frozenText = sent.text;
+  const before = g.calls.length;
+  await s.asA.mutation(api.profile.save, { name: "Ada Byron", email: "ada@new.example", phone: "", location: "London", links: [] });
+  await s.asA.mutation(api.resume.setRole, { id: s.base, role: { roleKey: "acme", title: "translated", translated: "Customer Success Lead" } });
+  await s.asA.mutation(api.resume.setBullet, { id: s.base, text: "Cut churn by 20%.", roleKey: "acme", state: "hidden" });
+  const scheduled = await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  const pending = scheduled.filter((f) => f.state.kind === "pending");
+  expect(pending).toHaveLength(1);
+  await s.t.mutation(internal.drive.checkAll, {});
+  const afterSweep = await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  expect(afterSweep.filter((f) => f.state.kind === "pending")).toEqual(pending);
+  expect(g.calls.length).toBe(before);
+  await settle(s.t);
+  expect(base.text).toContain("Ada Byron");
+  expect(base.text).toContain("ada@new.example");
+  expect(base.text).toContain("Customer Success Lead");
+  expect(base.text).not.toContain("Cut churn");
+  expect(sent.text).toBe(frozenText);
+  expect(g.calls.slice(before).filter((c) => c.method === "PATCH" && c.url.endsWith(`/upload/drive/v3/files/${base.id}`))).toHaveLength(1);
+  const after = g.calls.length;
+  await s.t.mutation(internal.drive.checkAll, {});
+  await settle(s.t);
+  expect(g.calls.length).toBe(after);
+});
+
+test("source rejection and restoration change the live plan without touching a sent package", async () => {
+  const s = await setup();
+  const g = fakeGoogle();
+  const { narrativeId, factId } = await s.t.run(async (ctx) => {
+    const narrativeId = await ctx.db.insert("narratives", { workspaceId: s.a.w, kind: "career", title: "Acme", body: "Cut churn.", version: 1, updatedAt: 0 });
+    const factId = await ctx.db.insert("items", { workspaceId: s.a.w, kind: "fact", status: "approved", roleKey: "acme", data: { text: "Cut churn by 20%." }, sources: [{ narrativeId, version: 1, quotes: ["Cut churn."] }], at: 0 });
+    for (const id of [s.base, s.tailored]) await ctx.db.patch(id, { doc: { ...resume("S"), experience: [{ ...resume("S").experience[0], bullets: [{ text: "Cut churn by 20%.", factIds: [factId] }] }] } });
+    return { narrativeId, factId };
+  });
+  await s.asA.mutation(api.pursuits.setStatus, { id: s.pursuitId, status: "applied" });
+  await connect(s.t, s.asA);
+  await settle(s.t);
+  const plan = () => s.t.query(internal.drive.syncInputs, { workspaceId: s.a.w });
+  const cites = async (key: string) => {
+    const node = (await plan())!.nodes.find((n) => n.key === key) as DocFile;
+    return node.content.kind === "resume" ? node.content.doc.experience[0].bullets[0].factIds : [];
+  };
+  expect(await cites("base")).toEqual([factId]);
+  await s.asA.mutation(api.sources.reject, { source: { narrativeId } });
+  await settle(s.t);
+  expect(await cites("base")).toEqual([]);
+  expect(await cites(`resume:${s.postingId}`)).toEqual([factId]);
+  await s.asA.mutation(api.sources.restore, { source: { narrativeId } });
+  await settle(s.t);
+  expect(await cites("base")).toEqual([factId]);
+  expect(g.byPath("CareerBot/Base resume")).toBeDefined();
+});
+
+test("tailored plans seek current versions across repeated text, role identities and pasted histories", async () => {
+  const s = await setup();
+  const { secondPosting, latest, pasted } = await s.t.run(async (ctx) => {
+    const secondPosting = await ctx.db.insert("postings", { workspaceId: s.a.w, companyId: s.companyId, provider: "lever", externalId: "2", url: "u2", title: "Second role", remote: false, firstSeen: 0, lastSeen: 0 });
+    const posting = "Identical imported posting text";
+    for (let at = 10; at < 210; at++) await ctx.db.insert("resumes", { workspaceId: s.a.w, directionId: s.directionId, postingId: s.postingId, posting, doc: resume(`Old ${at}`), model: "m", at });
+    const latest = await ctx.db.insert("resumes", { workspaceId: s.a.w, directionId: s.directionId, postingId: s.postingId, posting, doc: resume("Newest for first role"), model: "m", at: 300 });
+    await ctx.db.insert("resumes", { workspaceId: s.a.w, directionId: s.directionId, postingId: secondPosting, posting, doc: resume("Separate role, same text"), model: "m", at: 400 });
+    await ctx.db.insert("resumes", { workspaceId: s.a.w, directionId: s.directionId, posting, doc: resume("Older pasted"), model: "m", at: 450 });
+    const pasted = await ctx.db.insert("resumes", { workspaceId: s.a.w, directionId: s.directionId, posting, doc: resume("Newest pasted"), model: "m", at: 500 });
+    return { secondPosting, latest, pasted };
+  });
+  const nodes = await s.t.run((ctx) => planFor(ctx, s.a.w, undefined));
+  const docs = nodes.filter((n): n is DocFile => !n.folder && n.content.kind === "resume");
+  expect(docs.find((n) => n.key === `resume:${s.postingId}`)?.sourceId).toBe(latest);
+  expect(docs.find((n) => n.key === `resume:${secondPosting}`)?.content).toMatchObject({ doc: { summary: "Separate role, same text" } });
+  expect(docs.find((n) => n.sourceId === pasted)?.content).toMatchObject({ doc: { summary: "Newest pasted" } });
+  expect(docs).toHaveLength(5); // Base, direction, two open roles, and one pasted role.
 });

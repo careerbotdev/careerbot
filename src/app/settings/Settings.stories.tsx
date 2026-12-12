@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
 import { userEvent, within } from "storybook/test";
+import { inPane } from "../../../.storybook/storyPane";
 import { BottomBar } from "@/components/BottomBar";
 import { ConfirmDialog } from "@/components/Dialog";
 import { useScreenSize } from "@/components/Panes";
@@ -29,9 +30,27 @@ import { type YourDataState, yourDataFixtures } from "./yourDataFixtures";
 type SelfHosted = { oauth?: boolean; owner?: boolean; updates?: UpdateState };
 
 // githubNotSetUp: the copy has no GitHub App yet.
-function Fixture({ query = "", drive = true, fresh = false, selfHosted, yourData, allowance, githubNotSetUp }: { query?: string; drive?: boolean; fresh?: boolean; selfHosted?: SelfHosted; yourData?: YourDataState; allowance?: { spentUsd: number }; githubNotSetUp?: boolean }) {
+function Fixture({
+  query = "",
+  drive = true,
+  fresh = false,
+  selfHosted,
+  yourData,
+  allowance,
+  githubNotSetUp,
+  failDisconnect,
+}: {
+  query?: string;
+  drive?: boolean;
+  fresh?: boolean;
+  selfHosted?: SelfHosted;
+  yourData?: YourDataState;
+  allowance?: { spentUsd: number; heldUsd?: number; creditUsd?: number; unverified?: boolean; paid?: boolean };
+  githubNotSetUp?: boolean;
+  failDisconnect?: boolean;
+}) {
   const [answers] = useState(() => ({
-    ...settingsFixtures({ fresh, drive, allowance }),
+    ...settingsFixtures({ fresh, drive, allowance, failDisconnect }),
     ...compareFixtures(),
     ...(selfHosted ? accountFixtures(selfHosted) : {}),
     ...(selfHosted?.updates ? updateFixtures(selfHosted.updates) : {}),
@@ -94,8 +113,8 @@ export const AccountSelfHostedNotOwner: Story = { name: "Account, self-hosted, n
 export const AccountAddPerson: Story = {
   name: "Account, self-hosted, add a person",
   render: () => own(),
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Add a person" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Add a person" }));
     await userEvent.type(await page().findByRole("textbox", { name: "Username" }), "maya");
     await userEvent.click((await page().findAllByRole("button", { name: "Add a person" })).at(-1)!);
     await page().findByText("Temporary password for maya");
@@ -105,11 +124,11 @@ export const AccountAddPerson: Story = {
 export const AccountResetPassword: Story = {
   name: "Account, self-hosted, reset password",
   render: () => own(),
-  play: async () => {
-    const reset = page().queryByRole("button", { name: "Reset password" });
+  play: async ({ canvasElement }) => {
+    const reset = inPane(canvasElement).queryByRole("button", { name: "Reset password" });
     if (reset) await userEvent.click(reset);
     else {
-      await userEvent.click(await page().findByRole("button", { name: "More for alex" }));
+      await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for alex" }));
       await userEvent.click(await page().findByText("Reset password"));
     }
     await page().findByText("Temporary password for alex");
@@ -119,8 +138,8 @@ export const AccountResetPassword: Story = {
 export const AccountRemovePerson: Story = {
   name: "Account, self-hosted, remove someone",
   render: () => own(),
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "More for alex" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for alex" }));
     await userEvent.click(await page().findByText("Remove"));
   },
 };
@@ -128,8 +147,8 @@ export const AccountRemovePerson: Story = {
 export const AccountChangePassword: Story = {
   name: "Account, self-hosted, change password",
   render: () => own(),
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Change password" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Change password" }));
   },
 };
 export const Ai: Story = { name: "AI", render: () => <Fixture query="section=ai" /> };
@@ -137,17 +156,17 @@ export const Ai: Story = { name: "AI", render: () => <Fixture query="section=ai"
 export const AiAdvanced: Story = {
   name: "AI, Advanced",
   render: () => <Fixture query="section=ai" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: /Advanced/ }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Advanced/ }));
   },
 };
 
 export const AiChooseForTask: Story = {
   name: "AI, choose for a task",
   render: () => <Fixture query="section=ai" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: /Advanced/ }));
-    await userEvent.click(await page().findByRole("button", { name: "Choose for a task" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Advanced/ }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Choose for a task" }));
   },
 };
 
@@ -156,17 +175,17 @@ export const Compare: Story = { name: "AI, Compare models", render: () => <Fixtu
 export const CompareRead: Story = {
   name: "AI, Compare models, a read",
   render: () => <Fixture query="section=ai&compare=1" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: /Reading “Kettle & Crane Brewing”/ }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Reading “Kettle & Crane Brewing”/ }));
   },
 };
 
 export const CompareInsights: Story = {
   name: "AI, Compare models, insights with three models",
   render: () => <Fixture query="section=ai&compare=1" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("radio", { name: "Insights" }));
-    await userEvent.click(await page().findByRole("button", { name: /^Insights/ }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("radio", { name: "Insights" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /^Insights/ }));
   },
 };
 
@@ -174,18 +193,33 @@ export const Budgets: Story = { name: "Budgets and spending", render: () => <Fix
 // On careerbot.dev without an OpenRouter key of their own: CareerBot's AI within its allowance, and the allowance used
 // up (Settings — large, Budgets, CareerBot's AI and allowance used up).
 export const BudgetsAllowance: Story = { name: "Budgets, CareerBot's AI", render: () => <Fixture query="section=budgets" allowance={{ spentUsd: 3.12 }} /> };
+export const BudgetsTopUpLeft: Story = { name: "Budgets, top-up left", render: () => <Fixture query="section=budgets" allowance={{ spentUsd: 6.2, heldUsd: 1, creditUsd: 8.8 }} /> };
+export const AccountPlans: Story = { name: "Account, plan and plans to choose", render: () => <Fixture query="section=account" allowance={{ spentUsd: 6.2, creditUsd: 8.8 }} /> };
 export const BudgetsAllowanceUsedUp: Story = { name: "Budgets, allowance used up", render: () => <Fixture query="section=budgets" allowance={{ spentUsd: 5 }} /> };
 export const BudgetsAllowanceUsedUpPhone: Story = { name: "Budgets, allowance used up, phone", globals: { viewport: { value: "mobile2" } }, render: () => <Fixture query="section=budgets" allowance={{ spentUsd: 5 }} /> };
+// Used up, with a larger plan on offer: Larger plan lists the public plans with more AI each month and their prices.
+export const BudgetsLargerPlan: Story = {
+  name: "Budgets, allowance used up, a larger plan",
+  render: () => <Fixture query="section=budgets" allowance={{ spentUsd: 5 }} />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Larger plan" }));
+  },
+};
+// No card on file and an email that isn't verified: CareerBot's AI doesn't start, and the notice says what to do.
+export const BudgetsEmailNotVerified: Story = { name: "Budgets, email not verified", render: () => <Fixture query="section=budgets" allowance={{ spentUsd: 0, unverified: true }} /> };
+// Paying for a plan: Manage payment, and the larger plans to move up to.
+export const AccountPaying: Story = { name: "Account, paying, with a larger plan", render: () => <Fixture query="section=account" allowance={{ spentUsd: 3.12, paid: true }} /> };
 export const ConnectionsAllowance: Story = { name: "Connections, CareerBot's AI", render: () => <Fixture query="section=connections" allowance={{ spentUsd: 3.12 }} /> };
 export const Connections: Story = { render: () => <Fixture query="section=connections" /> };
+export const DisconnectFailure: Story = { name: "Connections, first disconnect fails", render: () => <Fixture query="section=connections" failDisconnect /> };
 export const ConnectionsPhone: Story = { name: "Connections, phone", globals: { viewport: { value: "mobile2" } }, render: () => <Fixture query="section=connections" /> };
 export const ConnectionsNoKeys: Story = { name: "Connections, no keys yet", render: () => <Fixture query="section=connections" fresh drive={false} /> };
 
 export const ConnectionsReplacing: Story = {
   name: "Connections, replacing a key",
   render: () => <Fixture query="section=connections" />,
-  play: async () => {
-    const openRouter = within(await page().findByRole("region", { name: "OpenRouter" }));
+  play: async ({ canvasElement }) => {
+    const openRouter = within(await inPane(canvasElement).findByRole("region", { name: "OpenRouter" }));
     await userEvent.click(openRouter.getByRole("button", { name: "Replace" }));
     await userEvent.keyboard("sk-or-v1-8d2c61b0e7f4");
   },
@@ -194,8 +228,8 @@ export const ConnectionsReplacing: Story = {
 export const ConnectionsRemove: Story = {
   name: "Connections, remove a key",
   render: () => <Fixture query="section=connections" />,
-  play: async () => {
-    const apollo = within(await page().findByRole("region", { name: "Apollo" }));
+  play: async ({ canvasElement }) => {
+    const apollo = within(await inPane(canvasElement).findByRole("region", { name: "Apollo" }));
     await userEvent.click(apollo.getByRole("button", { name: "Remove" }));
   },
 };
@@ -211,8 +245,8 @@ export const ConnectionsGitHubNotSetUpOwner: Story = {
 export const ConnectionsDriveMenu: Story = {
   name: "Connections, Google Drive ⋯",
   render: () => <Fixture query="section=connections" />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "More for Google Drive" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Google Drive" }));
   },
 };
 
@@ -241,8 +275,8 @@ export const YourDataPreviewPhone: Story = { name: "Your data, import preview, p
 export const YourDataImportingPhone: Story = { name: "Your data, importing, phone", globals: phone, render: () => yourData("importing") };
 
 // Reset account (the Reset account boards): the dialog with the name typed, the reset running, and just done.
-const askToReset = async () => {
-  await userEvent.click(await page().findByRole("button", { name: "Reset my account" }));
+const askToReset = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+  await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Reset my account" }));
   await userEvent.type(await page().findByLabelText("Type wren@example.com to confirm"), "wren@example.com");
 };
 export const YourDataReset: Story = { name: "Your data, reset account", render: () => yourData("ready"), play: askToReset };
@@ -252,8 +286,8 @@ export const YourDataResetPhone: Story = { name: "Your data, reset account, phon
 
 // Delete account (the Delete account boards): the dialog with the name typed, the deletion running and stopped partway,
 // and a self-hosted copy's owner held back while others use it.
-const askToDelete = async () => {
-  await userEvent.click(await page().findByRole("button", { name: "Delete my account" }));
+const askToDelete = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+  await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Delete my account" }));
   await userEvent.type(await page().findByLabelText("Type wren@example.com to confirm"), "wren@example.com");
 };
 export const YourDataDelete: Story = { name: "Your data, delete account", render: () => yourData("ready"), play: askToDelete };

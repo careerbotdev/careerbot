@@ -8,15 +8,18 @@ const facts = (first: string) => [
   { _id: id("f1"), data: { text: first } },
   { _id: id("f2"), data: { text: "Shipped the S&OP deck." } },
 ];
-const labels: Labels = { fact: () => ({ role: "Brightwater" }), project: () => "", role: () => "Brightwater", skill: () => "", titled: (k) => (k === "a" ? "Charge Nurse" : "MICU Staff Nurse") };
+const labels: Labels = { story: (s) => (s === "n1" ? "Brightwater Provisions" : ""), project: () => "", role: () => "Brightwater", skill: () => "", titled: (k) => (k === "a" ? "Charge Nurse" : "MICU Staff Nurse") };
+const story = (version: number) => [{ id: "n1" as Id<"narratives">, version }];
 
-test("a fact reworded in place is a change even when every count stays the same", () => {
-  const before = basisOf({ roles: [role], facts: facts("Shipped the forecast."), projects: [], insights: [] });
-  const now = basisOf({ roles: [role], facts: facts("Shipped search for 40 teams."), projects: [], insights: [] });
-  const changes = changesSince(before, now);
-  expect(changes.facts).toEqual({ added: [], removed: [], reworded: [id("f1")] });
-  expect(describeChanges(changes, labels)).toBe("1 reworded fact at Brightwater");
-  expect(hasChanges(changesSince(now, now))).toBe(false);
+test("a fact reworded in place is no change; a story at a new version is", () => {
+  const read = (first: string, version: number) => basisOf({ roles: [role], facts: facts(first), projects: [], insights: [] }, null, undefined, undefined, undefined, story(version));
+  const before = read("Shipped the forecast.", 1);
+  expect(hasChanges(changesSince(before, read("Shipped search for 40 teams.", 1)))).toBe(false);
+  const changes = changesSince(before, read("Shipped the forecast.", 2));
+  expect(changes.stories).toEqual({ added: [], removed: [], edited: ["n1"] });
+  expect(describeChanges(changes, labels)).toBe("1 changed story (Brightwater Provisions)");
+  const { stories: _, ...old } = before;
+  expect(hasChanges(changesSince(old, read("Shipped the forecast.", 2)))).toBe(false);
 });
 
 test("a project's commit count moving is no change; its summary and a direction's positioning are", () => {

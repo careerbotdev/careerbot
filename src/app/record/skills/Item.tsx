@@ -168,7 +168,8 @@ export function Item({ s, items, groups, nav, position, small, large, leftOut, m
       : null,
   );
 
-  const builtOn: BuiltOnSource[] = s.facts.map((f) => ({ kind: "fact", text: f.text, source: f.source, approved: true }));
+  // The facts that show it (while facts are on), then the words of their stories it was found in.
+  const builtOn: BuiltOnSource[] = [...s.facts.map((f) => ({ kind: "fact" as const, text: f.text, source: f.source, approved: true })), ...s.quotes.map((q) => ({ kind: "quote" as const, text: q.text, source: q.from }))];
   const line = [s.kind === "certification" ? (s.issuer ?? s.group) : s.group, s.status].filter(Boolean).join(" · ");
 
   let top: ReactNode = null;

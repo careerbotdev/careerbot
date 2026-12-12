@@ -48,12 +48,13 @@ export function ResumeStateTag({ directionId }: { directionId: Id<"items"> }) {
 const busyOf = (last: { status: string } | null | undefined) => last?.status === "queued" || last?.status === "running";
 
 // Write (or rewrite) the direction's resume, or tailor one to a posting.
-function useStart(directionId: Id<"items">) {
+function useStart(directionId: Id<"items">, current = false) {
   const start = useMutation(api.resume.start);
+  const rewrite = useMutation(api.resume.rewrite);
   return (posting?: string) =>
-    start({ directionId, ...(posting ? { posting } : {}) }).then(
+    (current && !posting ? rewrite({ directionId }) : start({ directionId, ...(posting ? { posting } : {}) })).then(
       (jobId) => {
-        toast(jobId ? { message: posting ? "Tailoring a resume" : "Writing the resume", icon: "running" } : { message: "A resume is being written. Try again when it’s done.", icon: "failed" });
+        toast(jobId ? { message: posting ? "Tailoring a resume" : current ? "Writing a draft to Keep or Discard in Resumes. This version stays usable." : "Writing the resume", icon: "running" } : { message: "That resume is already being written. Try again when it’s done.", icon: "failed" });
         return !!jobId;
       },
       (e: unknown) => {
@@ -68,14 +69,15 @@ export function ResumePane({ d, version, onVersion }: { d: Direction; version: s
   const data = useQuery(api.resume.list, { directionId: d.id });
   const contact = useQuery(api.profile.get) ?? null;
   const costs = useQuery(api.estimates.costs, {});
-  const start = useStart(d.id);
+  const start = useStart(d.id, !!data?.versions.length);
   const v = data?.versions.find((x) => x.id === version) ?? data?.versions[0];
   const doc = v?.doc && data ? present(v.doc, data.settings, v.layout) : null;
   const name = `${d.data.name} resume`;
   // Its Google Doc holds the current version only.
   const exports = useExport({ doc, contact, name, resumeId: v && v === data?.versions[0] ? v.id : undefined });
   if (!data) return null;
-  const busy = busyOf(data.last);
+  // Writing it, or a tailoring run writing it first while there's no version yet.
+  const busy = busyOf(data.last) || (!v && busyOf(data.tailor));
   const amount = aboutUsd(costs?.directionResume);
   const blocked = d.data.detailStatus !== "approved" ? "Approve the positioning first" : undefined;
   const write = (
@@ -87,7 +89,7 @@ export function ResumePane({ d, version, onVersion }: { d: Direction; version: s
       loading={busy}
       loadingLabel="Writing"
       reason={blocked}
-      detail={v ? "Writes a new version from your approved record and this direction’s positioning. Earlier versions stay." : "Writes this direction’s resume from your approved record and its positioning."}
+      detail={v ? "Writes a new version to Keep or Discard in Resumes. This version, its manual wording and earlier history stay unchanged until you Keep." : "Writes this direction’s resume from your approved record and its positioning."}
       onClick={() => void start()}
     >
       {v ? "Rewrite" : "Write the resume"}
@@ -107,6 +109,7 @@ export function ResumePane({ d, version, onVersion }: { d: Direction; version: s
       <Select label="Version" value={v.id as string} onChange={onVersion} className="w-full" options={data.versions.map((x) => ({ value: x.id as string, label: versionName(d.data.name, x.at) }))} />
       <div className="-ml-2.5 flex flex-wrap items-center gap-x-1 gap-y-1">
         {write}
+        <Link href={`/resumes?resume=${d.id}`} className={buttonLook("ghost", "", "sm")}>Open in Resumes</Link>
         <Menu label="Copy" items={exports.filter((e) => typeof e === "object" && "icon" in e && e.icon === "copy")} align="start" trigger={<Button variant="ghost" size="sm" icon="copy" disabled={!doc}>Copy</Button>} />
         <Menu label="Export" items={exports} align="start" trigger={<Button variant="ghost" size="sm" icon="export" disabled={!doc}>Export</Button>} />
       </div>
@@ -123,10 +126,10 @@ export function TailorPane({ d }: { d: Direction }) {
   const start = useStart(d.id);
   const [posting, setPosting] = useState("");
   if (!data) return null;
-  const busy = busyOf(data.last);
+  // Several postings can be tailored at once: the button only waits for its own start.
   const amount = aboutUsd(costs?.tailor) ?? "Uses your AI budget";
   const tailor = () => {
-    if (!posting.trim() || busy) return;
+    if (!posting.trim()) return;
     void start(posting).then((ok) => ok && setPosting(""));
   };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -144,15 +147,14 @@ export function TailorPane({ d }: { d: Direction }) {
           variant="primary"
           icon="resumes"
           keys="⌘↵"
-          loading={busy}
-          loadingLabel="Tailoring"
           reason={d.data.detailStatus !== "approved" ? "Approve the positioning first" : !posting.trim() ? "Paste a posting first" : undefined}
           detail={`Writes a resume for this posting from your ${d.data.name} resume. It’s kept as written.`}
           onClick={tailor}
         >
           Tailor a resume
         </CostAction>
-        {!busy && data.last?.status === "failed" && <Text size="sm">The last try failed: {data.last.error}</Text>}
+        {data.tailoring > 0 && <Text size="sm" muted>{data.tailoring === 1 ? "Tailoring a resume…" : `Tailoring ${data.tailoring} resumes…`}</Text>}
+        {!data.tailoring && data.tailor?.status === "failed" && <Text size="sm">The last try failed: {data.tailor.error}</Text>}
       </div>
       {data.tailored.length > 0 && (
         <Section label="Earlier" count={data.tailored.length}>

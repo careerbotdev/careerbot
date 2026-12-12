@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
-import { userEvent, within } from "storybook/test";
+import { userEvent } from "storybook/test";
+import { inPane } from "../../../.storybook/storyPane";
 import { api } from "../../../convex/_generated/api";
 import type { Finding } from "../../../convex/findCompanies";
 import { useScreenSize } from "@/components/Panes";
@@ -53,14 +54,14 @@ export const ApolloKeyExplained: Story = {
   name: "Apollo key, Apollo + AI explained",
   render: () => <Fixture apolloKey finding="apolloWeb" />,
   play: async ({ canvasElement }) => {
-    await userEvent.hover(await within(canvasElement).findByRole("radio", { name: "Apollo + AI" }));
+    await userEvent.hover(await inPane(canvasElement).findByRole("radio", { name: "Apollo + AI" }));
   },
 };
 export const NoApolloKey: Story = {
   name: "No Apollo key",
   render: () => <Fixture apolloKey={false} finding="apollo" />,
   play: async ({ canvasElement }) => {
-    await userEvent.hover(await within(canvasElement).findByRole("radio", { name: "Apollo" }));
+    await userEvent.hover(await inPane(canvasElement).findByRole("radio", { name: "Apollo" }));
   },
 };
 export const NoKeysFirstSearch: Story = { name: "No Apollo or Brave key, before the first search", render: () => <Fixture apolloKey={false} braveKey={false} finding="web" firstSearch /> };

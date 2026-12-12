@@ -24,11 +24,12 @@ export const openRoles = internalQuery({
 // Operator only (spike): Jev against Liquid AI's d1 on the same roles, scored against an answer key neither of them
 // chose. `sample` open roles are drawn at random (whatever the last sort did with them), judged against every approved
 // direction by Rank roles (the workspace's model; its cost is recorded as usage), then sorted by both with Jev's rule.
-// A role "fits" a direction when judging says strong or some. Writes nothing but usage.
-// `npx convex run sortFaceoff:faceoff '{"workspaceId": "...", "sample": 200}'`
+// A role "fits" a direction when judging says strong or some. Writes nothing but usage. `model`: the decision model
+// standing in for Jev (default: the Sorting roles model, which must then be a decision model).
+// `npx convex run sortFaceoff:faceoff '{"workspaceId": "...", "sample": 200, "model": "typesafe/jev-1.14"}'`
 export const faceoff = internalAction({
-  args: { workspaceId: v.id("workspaces"), sample: v.optional(v.number()) },
-  handler: async (ctx, { workspaceId: ws, sample = 200 }) => {
+  args: { workspaceId: v.id("workspaces"), sample: v.optional(v.number()), model: v.optional(v.string()) },
+  handler: async (ctx, { workspaceId: ws, sample = 200, model }) => {
     const started = Date.now();
     type Open = { id: Id<"postings">; companyId: Id<"companies">; title: string };
     let open: Open[] = [];
@@ -64,7 +65,7 @@ export const faceoff = internalAction({
       });
       return (Date.now() - t) / 1000;
     })();
-    const jevChoice = await modelFor(ctx, ws, "roleSortJev");
+    const jevChoice = model ? { model } : await modelFor(ctx, ws, "roleSort");
     const jev = (async () => {
       const t = Date.now();
       const { signals, costUsd, failure } = await jevSignals(ctx, ws, jevChoice.model, postings, directions);

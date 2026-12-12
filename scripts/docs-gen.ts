@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { LikeC4 } from "likec4";
 import ts from "typescript";
 import { AI_TASKS } from "../convex/aiTasks";
-import { AI_STEPS, PUBLIC_SOURCES, SCREENS, STAGES, WEBSITE_SCREENS } from "./docs-words";
+import { AI_STEPS, PUBLIC_SOURCES, SCREENS, STAGES, STEPS_OFF, WEBSITE_SCREENS } from "./docs-words";
 
 export type Filter = "approved" | "yours" | "unreviewed" | "rejected" | "public";
 export type Reference = {
@@ -88,8 +88,9 @@ async function fromModel(problems: string[]) {
     if (!mapScreens.includes(el)) problems.push(`${at(WORDS, `"${el}"`)}  WEBSITE_SCREENS names screen ${el}, which ${MODEL} no longer has`);
   }
 
-  // AI steps: every one a person meets (not tagged #operatorOnly) has words, and the words name only steps there are.
-  const steps = elements.filter((e) => e.kind === "aiStep" && !e.tags.includes("operatorOnly"));
+  // AI steps: every one a person meets (not tagged #operatorOnly, and not one that doesn't run: STEPS_OFF) has words, and
+  // the words name only steps there are.
+  const steps = elements.filter((e) => e.kind === "aiStep" && !e.tags.includes("operatorOnly") && !STEPS_OFF.includes(lastPart(e.id)));
   const byId = new Map(steps.map((e) => [lastPart(e.id), e]));
   for (const id of byId.keys()) if (!(id in AI_STEPS)) problems.push(`${at(MODEL, `${id} = aiStep`, id)}  AI step ${id} has no plain words in ${WORDS} (AI_STEPS)`);
   for (const id of Object.keys(AI_STEPS)) if (!byId.has(id)) problems.push(`${at(WORDS, `  ${id}: {`)}  AI_STEPS.${id}: ${MODEL} has no AI step ${id} (or it's #operatorOnly)`);

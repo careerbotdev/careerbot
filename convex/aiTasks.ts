@@ -22,15 +22,14 @@ export const AI_TASKS = {
   lineCheck: "Checking edited lines",
   firstCall: "Test calls",
   roleSort: "Sorting roles",
-  roleSortJev: "Sorting roles with Jev",
 } as const;
 export type AiTask = keyof typeof AI_TASKS;
 
-// Tasks answered by a decision model (Jev, through OpenRouter's Decisions API), not a chat model. A chat model can't
-// answer them, so they never use the workspace's default model; each needs its own choice.
-export const DECISION_TASKS: Partial<Record<AiTask, true>> = { roleSortJev: true };
+// Tasks a decision model can answer as well as a chat model (one that answers typed questions with a probability, through
+// OpenRouter's Decisions API: Jev, Liquid's d1, and others). Every other task needs a chat model.
+export const DECISIONS_OK: Partial<Record<AiTask, true>> = { roleSort: true };
 
-export const aiTask = v.union(
+const TASK_LITERALS = [
   v.literal("extract"),
   v.literal("projects"),
   v.literal("rework"),
@@ -48,8 +47,11 @@ export const aiTask = v.union(
   v.literal("lineCheck"),
   v.literal("firstCall"),
   v.literal("roleSort"),
-  v.literal("roleSortJev"),
-);
+] as const;
+export const aiTask = v.union(...TASK_LITERALS);
+// What aiSettings rows may hold: the tasks, and "roleSortJev", sorting's decision model from before Sorting roles took
+// any model (aiSettings.choiceFor still reads it; choosing a Sorting roles model removes it).
+export const storedTask = v.union(...TASK_LITERALS, v.literal("roleSortJev"));
 
 // OpenRouter's reasoning effort levels; "none" turns reasoning off. Unset means the model's own default, which for some
 // models is reasoning at length.

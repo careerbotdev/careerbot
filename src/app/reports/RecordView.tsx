@@ -32,7 +32,7 @@ function Body({ data }: { data: RecordReport }) {
 
   return (
     <>
-      <Numbers columns={4}>
+      <Numbers columns={data.facts ? 4 : 3}>
         <Cell>
           <ChartNumber
             label="Stories"
@@ -41,6 +41,7 @@ function Body({ data }: { data: RecordReport }) {
             explain={{ title: "Stories", detail: `${count(data.totals.stories, "story", "stories")} in your record; ${stories} written ${when}.`, note: "The narratives your record is read from." }}
           />
         </Cell>
+        {data.facts && (
         <Cell>
           <ChartNumber
             label="Facts approved"
@@ -49,6 +50,7 @@ function Body({ data }: { data: RecordReport }) {
             explain={{ title: "Facts approved", detail: `${facts} ${when}, ${dates}; ${data.totals.factsApproved} in all.`, note: "Facts you approved for your record." }}
           />
         </Cell>
+        )}
         <Cell>
           <ChartNumber
             label="Insights"
@@ -67,12 +69,14 @@ function Body({ data }: { data: RecordReport }) {
         </Cell>
       </Numbers>
       <Charts>
+        {data.facts && (
         <Chart title="Facts approved" meta="by week" empty={!facts && { title: "No facts approved", line: `Facts you approve ${when} show here.` }}>
           <Bars
             label="Facts approved by week"
             points={data.weeks.map((w) => ({ key: String(w.week), label: weekLabel(w.week), value: w.factsApproved, display: num(w.factsApproved), tone: "good", explain: { title: weekTitle(w.week), detail: `${count(w.factsApproved, "fact")} approved.` } }))}
           />
         </Chart>
+        )}
         <Chart title="Insights approved" meta="by week" empty={!insights && { title: "No insights approved", line: `Insights you approve ${when} show here.` }}>
           <Bars
             label="Insights approved by week"

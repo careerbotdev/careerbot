@@ -78,7 +78,7 @@ const GROUPS: { label: string; keys: [string, string][] }[] = [
     label: "Review",
     keys: [
       ["A or →", "Approve"],
-      ["E or ↑", "Edit"],
+      ["E or ↑", "Edit (↑ is Maybe on companies)"],
       ["R or ←", "Reject"],
       ["↓", "Reject with a note"],
       ["S", "Skip"],

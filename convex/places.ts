@@ -1,4 +1,4 @@
-import { countryCode, countryName, countryNameList, type LimitLike, limitsFor, type Problem } from "./limitBuckets";
+import { countryCode, countryName, countryNameList, type Place } from "./limitBuckets";
 import { SETUP_LABELS, type Setup } from "./roleDetails";
 
 // The Roles page's location filter: what a place someone types or picks means, and whether a role is there. A place is
@@ -18,7 +18,7 @@ export const US_STATES: Record<string, string> = {
 const STATE_BY_NAME: Record<string, string> = Object.fromEntries(Object.entries(US_STATES).map(([code, name]) => [name.toLowerCase(), code]));
 // Well-known US cities often listed without their state.
 const CITY_STATES: Record<string, string> = {
-  "new york city": "NY", nyc: "NY", manhattan: "NY", brooklyn: "NY", "san francisco": "CA", "los angeles": "CA", "san diego": "CA", "san jose": "CA",
+  "new york city": "NY", nyc: "NY", manhattan: "NY", brooklyn: "NY", "san francisco": "CA", sf: "CA", "los angeles": "CA", "san diego": "CA", "san jose": "CA",
   "palo alto": "CA", "mountain view": "CA", "santa clara": "CA", sunnyvale: "CA", "menlo park": "CA", "el segundo": "CA", hawthorne: "CA", irvine: "CA",
   oakland: "CA", seattle: "WA", redmond: "WA", bellevue: "WA", austin: "TX", dallas: "TX", houston: "TX", "san antonio": "TX", boston: "MA", cambridge: "MA",
   chicago: "IL", denver: "CO", boulder: "CO", atlanta: "GA", miami: "FL", phoenix: "AZ", philadelphia: "PA", pittsburgh: "PA", raleigh: "NC",
@@ -45,6 +45,33 @@ function statesIn(place: string) {
   const states = new Set(parts.flatMap((p) => stateOf(p) ?? []));
   if (states.has("DC")) states.delete("WA");
   return states;
+}
+
+// Strong signs (a country or a well-known city) win over a region code, which may also name a country.
+const CITIES: Record<string, string> = {
+  bengaluru: "IN", bangalore: "IN", hyderabad: "IN", pune: "IN", mumbai: "IN", delhi: "IN", gurgaon: "IN", gurugram: "IN", noida: "IN", chennai: "IN",
+  london: "GB", manchester: "GB", edinburgh: "GB", cambridge: "GB", paris: "FR", berlin: "DE", munich: "DE", hamburg: "DE", jakarta: "ID", singapore: "SG",
+  toronto: "CA", vancouver: "CA", montreal: "CA", ottawa: "CA", dublin: "IE", tokyo: "JP", sydney: "AU", melbourne: "AU", "tel aviv": "IL", amsterdam: "NL",
+  zurich: "CH", "sao paulo": "BR", "são paulo": "BR", "mexico city": "MX", seoul: "KR", warsaw: "PL", krakow: "PL", bucharest: "RO", madrid: "ES", barcelona: "ES",
+  stockholm: "SE", copenhagen: "DK", oslo: "NO", helsinki: "FI", lisbon: "PT", prague: "CZ", "buenos aires": "AR", bogota: "CO", manila: "PH", "ho chi minh": "VN",
+  dubai: "AE", "abu dhabi": "AE", riyadh: "SA", shanghai: "CN", beijing: "CN", shenzhen: "CN", taipei: "TW", "hong kong": "HK", "kuala lumpur": "MY", bangkok: "TH",
+};
+const NOT_COUNTRIES: Record<string, true> = { georgia: true, jordan: true, chad: true, niger: true, america: true };
+const countryPatterns = countryNameList()
+  .filter(([name]) => name.length > 3 && !NOT_COUNTRIES[name])
+  .map(([name, code]) => [new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i"), code] as const);
+const cityPatterns = Object.entries(CITIES).map(([name, code]) => [new RegExp(`\\b${name}\\b`, "i"), code] as const);
+
+export function jobCountries(place: string) {
+  const found = new Set<string>();
+  for (const [re, code] of countryPatterns) if (re.test(place)) found.add(code);
+  if (/\b(uk|england|scotland|wales)\b/i.test(place)) found.add("GB");
+  if (/\b(usa|u\.s\.a?\.?|us)\b/i.test(place)) found.add("US");
+  if (!found.size) {
+    for (const [re, code] of cityPatterns) if (re.test(place)) found.add(code);
+    if (!found.size && (statesIn(place).size || /\b(portland|columbus|arlington|washington,? d\.?c)\b/i.test(place))) found.add("US");
+  }
+  return [...found];
 }
 
 // What a typed or picked place names: US states, countries, and other words (a city or region).
@@ -93,15 +120,22 @@ const disjoint = (a: Set<string>, b: Set<string>) => ![...a].some((x) => b.has(x
 // Whether a role's place is one they'll work in: "in" when it's there (a city named without its state counts when the
 // role's place names no state), "out" when it's in another state or country, else "unknown" (another city in the same
 // state: how far it is isn't known).
-function placeVerdict(allowed: string, job: { place: string; countries: string[] }): "in" | "out" | "unknown" {
+type JobPlace = Place & { countries: string[] };
+function placeVerdict(allowed: Place, job: JobPlace): "in" | "out" | "unknown" {
+  if (allowed.miles && allowed.lat !== undefined && allowed.lng !== undefined && job.lat !== undefined && job.lng !== undefined) {
+    const rad = Math.PI / 180;
+    const h = Math.sin(((job.lat - allowed.lat) * rad) / 2) ** 2 + Math.cos(allowed.lat * rad) * Math.cos(job.lat * rad) * Math.sin(((job.lng - allowed.lng) * rad) / 2) ** 2;
+    return 2 * 3958.8 * Math.asin(Math.sqrt(h)) <= allowed.miles ? "in" : "out";
+  }
   const role = { places: [job.place], countries: job.countries };
-  if (inPlace(allowed, role)) return "in";
-  const want = parsePlace(allowed);
-  const theirs = regionOf(allowed, want.countries);
+  const want = parsePlace(allowed.place);
+  const theirs = regionOf(allowed.place, want.countries);
   const its = regionOf(job.place, job.countries);
+  if (theirs.countries.size && its.countries.size && disjoint(theirs.countries, its.countries)) return "out";
+  if (inPlace(allowed.place, role)) return "in";
   if (want.words.length && !its.states.size && inPlace(want.words.join(", "), role)) return "in";
   if (theirs.states.size && its.states.size) return disjoint(theirs.states, its.states) ? "out" : "unknown";
-  return theirs.countries.size && its.countries.size && disjoint(theirs.countries, its.countries) ? "out" : "unknown";
+  return "unknown";
 }
 
 const COUNTRY_WORDS: Record<string, string> = { US: "the US", GB: "the UK" };
@@ -112,47 +146,43 @@ const short = (place: string) => {
   return first.length > 2 ? first : place.trim();
 };
 
-// A role as its location limits read it: how it's done (unset when it doesn't say), and its places, each with the
-// countries it names.
-export type RoleWhere = { direction?: string; setup?: Setup; places: { place: string; countries: string[] }[] };
-
-// Why a role is outside one location limit, in their words ("On-site in San Francisco; you work hybrid from Denver or
-// remote"), or null when it isn't. A remote role is outside only when remote doesn't work for them or it names only
-// other countries; a hybrid or on-site one when they don't work that way, or every place it names is outside every
-// place they gave (else, with no places given, their countries). A role that doesn't say is never outside.
-function outside(rule: Record<string, unknown>, job: RoleWhere): string | null {
-  if (!job.setup) return null;
-  const modes = Array.isArray(rule.modes) ? (rule.modes as Setup[]) : null;
-  const countries = Array.isArray(rule.countries) ? (rule.countries as string[]) : [];
-  const allowed = Array.isArray(rule.places) ? (rule.places as { place: string }[]).map((p) => p.place) : [];
-  const jobCountries = [...new Set(job.places.flatMap((p) => p.countries))];
-  const abroad = !!countries.length && !!jobCountries.length && disjoint(new Set(countries), new Set(jobCountries));
-  const where = job.places.length ? ` in ${short(job.places[0].place)}${job.places.length > 1 ? ` +${job.places.length - 1}` : ""}` : "";
-  let what: string | null = null;
-  if (job.setup === "remote") {
-    if (modes && !modes.includes("remote")) what = "Remote";
-    else if (abroad) what = `Remote in ${countryWords(jobCountries)}`;
-  } else if (modes && !modes.includes(job.setup)) what = SETUP_LABELS[job.setup] + where;
-  else if (allowed.length ? job.places.length && job.places.every((p) => allowed.every((a) => placeVerdict(a, p) === "out")) : abroad) what = SETUP_LABELS[job.setup] + where;
-  if (!what) return null;
-  // What works for them: in person (the one way, if only one), near their places or in their countries; or remote.
-  const local = (modes ?? ["hybrid", "onsite"]).filter((m) => m !== "remote");
-  const near = allowed.length ? `from ${allowed.map(short).join(" or ")}` : countries.length ? `in ${countryWords(countries)}` : "";
-  const how = modes && (local.length === 1 || !near) ? local.map((m) => SETUP_LABELS[m].toLowerCase()).join(" or ") : "";
-  const ways = [local.length ? [how, near].filter(Boolean).join(" ") : "", !modes || modes.includes("remote") ? `remote${job.setup === "remote" && abroad ? ` in ${countryWords(countries)}` : ""}` : ""].filter(Boolean);
-  return ways.length ? `${what}; you work ${ways.join(" or ")}` : what;
-}
-
-// What a role states that their firm location limits rule out, for its direction, as a problem with why. Preferences
-// rule nothing out here (judging weighs them), and a conditional limit doesn't hold, since a role doesn't say whether
-// it's a change of industry or kind of work.
-export function locationProblems<L extends LimitLike>(limits: L[], job: RoleWhere): Problem[] {
-  const held = limitsFor(limits.filter((l) => l.kind === "location"), { direction: job.direction }).filter((l) => l.firm === true && !l.when);
-  for (const l of held) {
-    const text = outside(l.rule ?? {}, job);
-    if (text) return [{ what: "location", firm: true, text }];
+// A single viable place suffices. An ambiguous alternative is not evidence every location fails.
+// A remote option bypasses distance, never a country restriction.
+export function checkLocation(rule: Record<string, unknown>, setups: Setup[], places: JobPlace[]) {
+  const modes = rule.modes as Setup[] | undefined;
+  const countries = (rule.countries as string[] | undefined) ?? [];
+  const near = (rule.places as Place[] | undefined) ?? [];
+  const options = setups.filter((s) => !modes || modes.includes(s));
+  const remote = options.includes("remote");
+  const remoteAllowed = !modes || modes.includes("remote");
+  const modeConflict = !!setups.length && !options.length;
+  const needsSetup = !setups.length && (modes || near.length);
+  const locations = places.map((p) => {
+    if (countries.length && p.countries.length && !p.countries.some((c) => countries.includes(c))) return "out";
+    if (near.length && !remote && !remoteAllowed) {
+      const matches = near.map((a) => placeVerdict(a, p));
+      if (!matches.includes("in") && !matches.includes("unknown")) return "out";
+    }
+    if (needsSetup || (countries.length && !p.countries.length)) return "unknown";
+    if (remote || !near.length) return "in";
+    const matches = near.map((a) => placeVerdict(a, p));
+    return matches.includes("in") ? "in" : matches.includes("unknown") ? "unknown" : "out";
+  });
+  if (!modeConflict && !(locations.length && locations.every((x) => x === "out"))) {
+    if (needsSetup) return { verdict: "unknown", reason: "Work setup isn’t stated" } as const;
+    if ((countries.length || (near.length && !remote)) && !locations.includes("in"))
+      return { verdict: "unknown", reason: `Check whether you can work ${near.length && !remote ? `near ${near.map((p) => short(p.place)).join(" or ")}` : `in ${countryWords(countries)}`}` } as const;
+    return { verdict: "pass", reason: "Location fits" } as const;
   }
-  return [];
+  const actual = [...new Set(places.flatMap((p) => p.countries))];
+  const abroad = countries.length && actual.length && !actual.some((c) => countries.includes(c));
+  const where = places.length ? ` in ${short(places[0].place)}${places.length > 1 ? ` +${places.length - 1}` : ""}` : "";
+  const what = abroad ? `${remote ? "Remote in" : "In"} ${countryWords(actual)}` : setups.length ? setups.map((s) => SETUP_LABELS[s]).join(" or ") + where : `In ${short(places[0].place)}${places.length > 1 ? ` +${places.length - 1}` : ""}`;
+  const local = (modes ?? ["hybrid", "onsite"]).filter((m) => m !== "remote");
+  const from = near.length ? `from ${near.map((p) => short(p.place)).join(" or ")}` : countries.length ? `in ${countryWords(countries)}` : "";
+  const how = modes && (local.length === 1 || !from) ? local.map((m) => SETUP_LABELS[m].toLowerCase()).join(" or ") : "";
+  const ways = [local.length && [how, from].filter(Boolean).join(" "), (!modes || modes.includes("remote")) && `remote${abroad ? ` in ${countryWords(countries)}` : ""}`].filter(Boolean);
+  return { verdict: "fail", reason: `${what}; you work ${ways.join(" or ")}` } as const;
 }
 
 export type PlaceOption = { value: string; label: string; keywords?: string[] };

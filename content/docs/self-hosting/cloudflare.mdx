@@ -19,7 +19,7 @@ and Convex runs in Convex's cloud. There's no server to look after, but more ste
 own computer.
 
 <Callout title="Not yet tested for anyone but the maintainer" type="caution">
-The maintainer's own deploys run these commands from CI with the keys in Infisical. A stranger's copy (their own
+The maintainer's own deploys run these commands from CI with the keys in Sigillo. A stranger's copy (their own
 Cloudflare account, Worker and domain, with the keys set by hand and `CAREERBOT_MODE=self-hosted` in the Worker build)
 has not been tested end to end. Docker is the tested way.
 </Callout>
@@ -66,7 +66,7 @@ npx convex deploy -y
 <Step title="Set the deployment's settings">
 
 The backend reads its settings from the Convex deployment's environment variables. `scripts/sync-convex-env.sh` copies
-them there, but its `dev` and `prod` targets read the maintainer's Infisical project. Set them directly instead.
+them there, but its `dev` and `prod` targets read the maintainer's Sigillo project. Set them directly instead.
 
 First the keys CareerBot makes for itself, the sign-in keys and the key that encrypts saved API keys:
 
@@ -100,7 +100,7 @@ The full list `sync-convex-env.sh` sets is `SITE_URL`, `CAREERBOT_MODE`, `JWT_PR
 `AUTH_GITHUB_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `SIGNUP_ALLOWLIST`, `MASTER_KEY_V1`, `GOOGLE_PICKER_KEY`,
 `LIQUIDAI_API_KEY` and `AUTH_REDIRECT_ORIGINS`. What each does: [Configuration](/docs/self-hosting/configuration).
 
-If you'd rather keep them in a file: the script's `env` target uses no Infisical. With the keys in `.env`:
+If you'd rather keep them in a file: the script's `env` target uses no Sigillo. With the keys in `.env`:
 `SECRETS_FILE=.env scripts/with-secrets.sh scripts/sync-convex-env.sh env`.
 
 </Step>

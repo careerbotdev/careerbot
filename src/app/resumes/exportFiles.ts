@@ -10,7 +10,7 @@
 import { Packer } from "docx";
 import { PDFArray, type PDFFont, PDFDocument, PDFName, PDFString, rgb } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { type Contact, contactLine, dateLabel, type Entry, projectLine, type ResumeDoc, shortUrl } from "../../../convex/resumeDoc";
+import { type Contact, contactLine, dateLabel, educationDates, educationDegree, type Entry, projectLine, type ResumeDoc, shortUrl } from "../../../convex/resumeDoc";
 import { resumeDocx } from "../../../convex/docxFiles";
 
 export type { Contact };
@@ -42,8 +42,10 @@ export async function toPdf(doc: ResumeDoc, contact: Contact): Promise<Uint8Arra
     contact.name,
     contactLine(contact),
     doc.summary,
+    ...(doc.highlights ?? []).map((b) => b.text),
     ...doc.experience.flatMap((e) => [e.employer, e.title, e.location ?? "", e.reason ?? "", ...e.bullets.map((b) => b.text), ...(e.projects ?? []).flatMap((p) => [projectLine(p), ...p.bullets.map((b) => b.text)])]),
     ...(doc.projects ?? []).flatMap((p) => [p.name, shortUrl(p.url), ...p.bullets.map((b) => b.text)]),
+    ...(doc.education ?? []).flatMap((ed) => [ed.school, educationDegree(ed), ed.location ?? "", educationDates(ed)]),
     ...doc.skills.flatMap((g) => [g.group, ...g.items]),
   ].join("");
   const missing = [...new Set([...plain(all)].filter((ch) => ch.trim() && !face.hasGlyphForCodePoint(ch.codePointAt(0)!)))];
@@ -114,6 +116,10 @@ export async function toPdf(doc: ResumeDoc, contact: Contact): Promise<Uint8Arra
     heading("Summary");
     text(doc.summary, { size: 13 * PT, lead: 19 * PT });
   }
+  if (doc.highlights?.length) {
+    heading("Highlights");
+    for (const b of doc.highlights) text(b.text, { size: 13 * PT, lead: 19 * PT, x: M + 14 * PT, max: width - 14 * PT, gapAfter: 3 * PT, keep: true, marker: "•" });
+  }
   heading("Experience");
   let prev = "";
   doc.experience.forEach((e, i) => {
@@ -163,6 +169,20 @@ export async function toPdf(doc: ResumeDoc, contact: Contact): Promise<Uint8Arra
         link(p.url, M, top - 17 * PT, regular.widthOfTextAtSize(shortUrl(p.url), 12 * PT), 17 * PT);
       }
       for (const b of p.bullets) text(b.text, { size: 13 * PT, lead: 19 * PT, x: M + 14 * PT, max: width - 14 * PT, gapAfter: 3 * PT, keep: true, marker: "•" });
+    });
+  }
+  if (doc.education?.length) {
+    heading("Education");
+    doc.education.forEach((ed, i) => {
+      if (i > 0) y -= 12 * PT;
+      const dates = plain(educationDates(ed));
+      const dw = regular.widthOfTextAtSize(dates, 13 * PT);
+      const sub = [educationDegree(ed), ed.location].filter(Boolean).join(" · ");
+      const schoolLines = wrap(ed.school, bold, 13 * PT, width - dw - 16 * PT).length;
+      room(schoolLines * 19 * PT + (sub ? 19 * PT : 0) + 6 * PT);
+      if (dates) page.drawText(dates, { x: W - M - dw, y: y - 19 * PT + (19 * PT - 13 * PT) / 2, size: 13 * PT, font: regular, color: INK });
+      text(ed.school, { font: bold, size: 13 * PT, lead: 19 * PT, max: width - dw - 16 * PT, keep: true, gapAfter: sub ? 2 * PT : 6 * PT });
+      if (sub) text(sub, { size: 13 * PT, lead: 19 * PT, keep: true, gapAfter: 6 * PT });
     });
   }
   if (doc.skills.length) {

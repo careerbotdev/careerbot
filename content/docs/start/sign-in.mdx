@@ -1,6 +1,6 @@
 ---
 title: Signing in and your account
-description: How you sign in on careerbot.dev and on a copy you run yourself, and what Settings, Account shows.
+description: How you sign up and sign in on careerbot.dev and on a copy you run yourself, choosing your plan, and what Settings, Account shows.
 nav: Sign in
 sources:
   - src/app/SignIn.tsx
@@ -13,6 +13,10 @@ sources:
   - convex/allowlist.ts
   - convex/invites.ts
   - src/app/InviteSignIn.tsx
+  - src/app/sign-in/OnToPlan.tsx
+  - src/app/site/Pricing.tsx
+  - convex/stripe.ts
+  - convex/plan.ts
 ---
 
 Signing in gives you a workspace that's yours alone: your stories, your record and your search. This step is done as soon as you're in. It's free.
@@ -21,9 +25,9 @@ How you sign in depends on where CareerBot runs.
 
 ## On careerbot.dev
 
-The hosted version is invite-only while it's tested. You get an invite as a link, for one email address. It works once and lasts 14 days.
+The hosted version may be invite-only, let people in from a waitlist, or be open to anyone. Not invited yet? Sign-in offers the waitlist, with your email filled in. An invite comes as a link, for one email address, and may be emailed to you. It works once and lasts 14 days.
 
-Opening the link shows **You’re invited**: which Google or GitHub account to sign in with, and what comes with the beta: AI included up to a monthly allowance, no card and no charge, and your record, stories and resumes stay yours.
+Opening the link shows **You’re invited**: which Google or GitHub account to sign in with, and what comes with your plan: AI included up to a monthly allowance, its price or no charge, and your record, stories and resumes stay yours. A paid plan is paid in Settings, **Account**, through Stripe.
 
 1. Choose **Continue with Google** or **Continue with GitHub**, with the account for the invited email.
 2. Approve CareerBot on Google's or GitHub's screen. You come back signed in, on Today, with Getting started open.
@@ -34,7 +38,26 @@ If the link says the invite **has expired**, **was withdrawn** or **has been use
 
 If you sign in with a different account than the invited one, you see **That isn’t the invited account**; choose **Try another account**.
 
-Signing in without an invite, from the sign-in page, says so: "The hosted version of CareerBot is invite-only while we test it. Sign in with the account you were invited with."
+### Signing up when it's open
+
+When careerbot.dev is open to everyone, anyone can sign up from the pricing page:
+
+1. On **Pricing**, choose the plan you want, for example **Choose AI included**.
+2. The sign-up page shows your plan and its price. Choose **Continue with Google** or **Continue with GitHub**.
+3. You go straight on to Stripe's secure checkout for the plan. Once it's paid, you're back on Today with Getting started open, and CareerBot's AI is ready.
+
+If you leave the checkout, or sign up without choosing a plan, Getting started opens on **Choose your plan**: **Pay** for the plan you're on, or **Choose** another. CareerBot's AI starts once your plan is paid. You can also add your own OpenRouter key, if your plan allows one. Change your card, see receipts or cancel any time in Settings, **Account**, with **Manage payment**.
+
+careerbot.dev's plans have no free trial: during the limited beta, people come in by invitation, and their invitation
+says what AI it includes. If a plan ever offers a trial, it's one per person: an email that has had one, however it's
+written, or a Google or GitHub account that has, even on an account since deleted, starts paid.
+
+Without a card on file (a paid plan or a free trial), CareerBot's AI needs a verified email. An email you sign in with
+through Google is verified. With GitHub, CareerBot uses your public GitHub email, or your primary one if you have none,
+and it counts as verified when GitHub has verified it. If it isn't, verify it with GitHub and sign in again, choose a
+paid plan, or add your own OpenRouter key. See [Budgets and costs](/docs/ai/budgets).
+
+Signing in without an invite while careerbot.dev is invite-only says so: "The hosted version of CareerBot is invite-only while we test it. Sign in with the account you were invited with."
 
 <Shot id="sign-in" alt="The careerbot.dev sign-in page: an Invite only label, the Sign in heading, and the buttons Continue with Google and Continue with GitHub, with a link to get notified when it opens." />
 

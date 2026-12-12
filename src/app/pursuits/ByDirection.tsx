@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import Link from "next/link";
+import { useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { CLOSED_REASONS, outcomeSuggestions, REASON_LABELS } from "../../../convex/pursuitSteps";
 import { Button } from "@/components/Button";
@@ -15,6 +16,7 @@ import { Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
 import { useDemo } from "../demo/demo";
 import { day } from "./dates";
+import { PostingDialog } from "./PostingDialog";
 
 // With no role open: how the pursuits went, by the direction each was started for (contacted and applied apart, since a
 // pursuit can be both; how they closed in a line under the table), what stands out, and where roles come from (each
@@ -92,6 +94,8 @@ export function ByDirection({ menu }: { menu: MenuEntry[] }) {
 // no boards (its roles came with it), which is what it says there instead.
 function Sources() {
   const data = useQuery(api.roles.overview, {});
+  const [employer, setEmployer] = useState<Coverage>();
+  const small = useScreenSize() === "small";
   const demo = useDemo();
   if (!data) return null;
   const trouble = (c: Coverage) => !c.board || !!c.lastFailed || c.stale || c.board.provider === "apollo" || c.checking;
@@ -130,15 +134,16 @@ function Sources() {
             </li>
           )}
           {data.coverage.filter(trouble).map((c) => (
-            <Source key={c.id} c={c} />
+            <Source key={c.id} c={c} onPaste={() => setEmployer(c)} />
           ))}
         </ul>
       )}
+      {employer && <PostingDialog employer={{ id: employer.id, name: employer.name, domain: null }} small={small} close={() => setEmployer(undefined)} />}
     </section>
   );
 }
 
-function Source({ c }: { c: Coverage }) {
+function Source({ c, onPaste }: { c: Coverage; onPaste: () => void }) {
   const check = useMutation(api.roles.checkCompany);
   const apollo = c.board?.provider === "apollo";
   const what = !c.board
@@ -155,11 +160,14 @@ function Source({ c }: { c: Coverage }) {
             ? `Out of date · read ${day(c.lastRead)}`
             : "Not read yet";
   return (
-    <li className="flex min-h-11 flex-wrap items-center gap-x-6 gap-y-1 border-b py-2">
+    <li className="flex min-h-11 flex-wrap items-center gap-x-6 gap-y-2 border-b py-2">
       <Text className="w-40 shrink-0 truncate font-medium">{c.name}</Text>
-      <Text size="sm" className={`min-w-0 flex-1 ${!c.board || c.lastFailed ? "text-caution-text" : "text-muted"}`}>
+      <Text size="sm" className={`min-w-32 flex-1 ${!c.board || c.lastFailed ? "text-caution-text" : "text-muted"}`}>
         {what}
       </Text>
+      {(!c.board || c.lastFailed) && (
+        <Button size="sm" icon="add" detail={`Save a posting or link at ${c.name} and start a pursuit.`} note="Free · review before saving" onClick={onPaste}>Paste a posting</Button>
+      )}
       {!c.board ? (
         <Link href={`/companies?company=${c.id}`} className="rounded-sm px-2 py-1 text-label leading-label font-medium text-text hover:bg-subtle">
           Add a job board link

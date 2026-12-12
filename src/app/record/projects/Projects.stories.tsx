@@ -8,6 +8,7 @@ import { answer, type Answers } from "../../storyConvex";
 import { itemId, NOW, recordFixture, type RecordState } from "../fixtures";
 import { RecordStory } from "../RecordStory";
 import { updateFixtures } from "../../settings/updateFixtures";
+import { inPane } from "../../../../.storybook/storyPane";
 import { Projects } from "./Projects";
 
 // The Projects screen with the fixture record, one story per board of the Projects section: a project open (with its
@@ -138,16 +139,16 @@ export const Project: Story = { render: () => <Fixture query={palletwise} /> };
 export const ProjectMenu: Story = {
   name: "Project ⋯",
   render: () => <Fixture query={palletwise} />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "More for Palletwise" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Palletwise" }));
   },
 };
 
 export const Edit: Story = {
   name: "Edit",
   render: () => <Fixture query={`project=${itemId("p-brewlog")}`} />,
-  play: async () => {
-    await page().findByRole("heading", { name: "Brewlog" });
+  play: async ({ canvasElement }) => {
+    await inPane(canvasElement).findByRole("heading", { name: "Brewlog" });
     await userEvent.keyboard("e");
   },
 };
@@ -155,9 +156,9 @@ export const Edit: Story = {
 export const Reject: Story = {
   name: "Reject with a note",
   render: () => <Fixture query={`project=${itemId("p-shelfspan")}`} />,
-  play: async () => {
-    await page().findByRole("heading", { name: "Shelfspan" });
-    const more = await page().findAllByRole("button", { name: "More for Shelfspan" });
+  play: async ({ canvasElement }) => {
+    await inPane(canvasElement).findByRole("heading", { name: "Shelfspan" });
+    const more = await inPane(canvasElement).findAllByRole("button", { name: "More for Shelfspan" });
     await userEvent.click(more.at(-1)!);
     await userEvent.click(await page().findByRole("menuitem", { name: /^Reject with a note/ }));
   },
@@ -167,17 +168,17 @@ export const Rejected: Story = { render: () => <Fixture query={`tab=rejected&pro
 
 export const GitHub: Story = {
   render: () => <Fixture query="github=1" github />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("checkbox", { name: "wrencastellano/brewlog" }));
-    await userEvent.click(await page().findByRole("checkbox", { name: "wrencastellano/stoopsale" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("checkbox", { name: "wrencastellano/brewlog" }));
+    await userEvent.click(await inPane(canvasElement).findByRole("checkbox", { name: "wrencastellano/stoopsale" }));
   },
 };
 
 export const GitHubDisconnect: Story = {
   name: "GitHub, disconnect",
   render: () => <Fixture query="github=1" github />,
-  play: async () => {
-    await userEvent.click(await page().findByRole("button", { name: "Disconnect" }));
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Disconnect" }));
   },
 };
 

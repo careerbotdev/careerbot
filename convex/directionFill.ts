@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { type ItemOf, itemsOf } from "./itemShapes";
+import { jobsOfKind, newerJob } from "./jobQueries";
 
 // Filling in directions: one pass (a "directions" job in mode "detail") fills in the directions asked for, one call each
 // (directions.runDirections). Asking while a pass is underway adds the directions to it, so directions approved one
@@ -10,7 +11,11 @@ import { type ItemOf, itemsOf } from "./itemShapes";
 // starts. Each direction remembers its pass (fillJob), which is how its state is told: being filled in, filled in
 // (positioning and criteria to review), or a fill-in that failed (its pass ended without filling it).
 
-export const recentJobs = (ctx: QueryCtx, workspaceId: Id<"workspaces">) => ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
+export async function activeDirectionJobs(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
+  const ranges = await Promise.all((["directions", "merge", "unmerge"] as const).map((kind) =>
+    jobsOfKind(ctx, workspaceId, kind).filter((q) => q.or(q.eq(q.field("status"), "queued"), q.eq(q.field("status"), "running"), q.eq(q.field("status"), "paused"))).collect()));
+  return ranges.flat().sort((a, b) => newerJob(a, b) === a ? -1 : 1);
+}
 // Waiting to start, running, or paused for the budget.
 export const underway = (j: Doc<"jobs">) => j.status === "queued" || j.status === "running" || j.status === "paused";
 const isFillPass = (j: Doc<"jobs">) => j.kind === "directions" && j.args.mode === "detail";
@@ -21,7 +26,13 @@ export const passDone = (j: Doc<"jobs">) => new Set((j.done ?? []).map((s) => s.
 // A merge (goals.merge) or its Undo (goals.unmerge) still moving records, between the directions named (either one;
 // none named: any): its two directions' names and whether it's the Undo, else null.
 export async function mergeUnderway(ctx: QueryCtx, workspaceId: Id<"workspaces">, ids?: Id<"items">[]) {
-  const job = (await recentJobs(ctx, workspaceId)).find((j) => (j.kind === "merge" || j.kind === "unmerge") && underway(j) && (!ids || ids.includes(j.args.id) || ids.includes(j.args.into)));
+  const [merge, unmerge] = await Promise.all((["merge", "unmerge"] as const).map(async (kind) => {
+    for await (const j of jobsOfKind(ctx, workspaceId, kind).filter((q) => q.or(q.eq(q.field("status"), "queued"), q.eq(q.field("status"), "running"), q.eq(q.field("status"), "paused")))) {
+      if (!ids || ids.includes(j.args.id) || ids.includes(j.args.into)) return j;
+    }
+    return null;
+  }));
+  const job = newerJob(merge, unmerge);
   return job ? { from: job.args.from as string, to: job.args.to as string, undoing: job.kind === "unmerge" } : null;
 }
 
@@ -35,7 +46,7 @@ export async function refuseWhileMerging(ctx: QueryCtx, workspaceId: Id<"workspa
 // Ask for directions to be filled in, by them or on its own (origin). Returns the pass, or null with nothing to fill.
 export async function fillIn(ctx: MutationCtx, workspaceId: Id<"workspaces">, ids: Id<"items">[], origin: "you" | "automatic") {
   if (!ids.length) return null;
-  const pass = (await recentJobs(ctx, workspaceId)).find((j) => isFillPass(j) && underway(j) && !j.args.closed);
+  const pass = await jobsOfKind(ctx, workspaceId, "directions").filter((q) => q.and(q.eq(q.field("args.mode"), "detail"), q.neq(q.field("args.closed"), true), q.or(q.eq(q.field("status"), "queued"), q.eq(q.field("status"), "running"), q.eq(q.field("status"), "paused")))).first();
   // A direction this pass has filled already is filled again by a pass of its own.
   const joining = pass ? ids.filter((id) => !passDone(pass).has(id)) : [];
   if (pass && joining.length) await ctx.db.patch(pass._id, { args: { ...pass.args, ids: [...new Set([...passIds(pass), ...joining])] } });
@@ -75,7 +86,7 @@ export function fillProgress(jobs: Doc<"jobs">[]) {
 // criteria to review, never filled in, or its fill-in failed (its pass ended without filling it). Beside them, how far
 // the pass underway has got.
 export async function searchReadiness(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
-  const jobs = await recentJobs(ctx, workspaceId);
+  const jobs = await activeDirectionJobs(ctx, workspaceId);
   const rows = [];
   for (const d of await itemsOf(ctx, workspaceId, "direction", "approved")) {
     if (d.data.criteriaStatus === "approved") continue;

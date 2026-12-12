@@ -21,6 +21,8 @@ const RETRY: Record<RetryName, FunctionReference<"mutation">> = {
   "resume.start": api.resume.start,
   "resume.whatsNew": api.resume.whatsNew,
   "resume.voiceExample": api.resume.voiceExample,
+  "resume.writeLine": api.resume.writeLine,
+  "resume.rewritePart": api.resume.rewritePart,
   "directions.suggest": api.directions.suggest,
   "directions.detail": api.directions.detail,
   "letters.write": api.letters.write,

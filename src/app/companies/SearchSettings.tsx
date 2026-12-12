@@ -130,8 +130,8 @@ export function SearchSettingsBody({ data, small }: { data: CompaniesData; small
 // Companies you like: one list. Type a name (free suggestions as you type) or a website, or paste a list; each one is
 // added to your companies and every direction's search finds more like it, unless its ⋯ says Don't use to find more
 // like it (a muted tag on its row). The list's ⋯ pastes a list or copies the websites. Each change saves the whole list,
-// with Undo.
-function Likes({ data, small }: { data: CompaniesData; small: boolean }) {
+// with Undo. Getting started's Name companies you like step uses it too.
+export function Likes({ data, small }: { data: CompaniesData; small: boolean }) {
   const env = useCompaniesEnv();
   const act = env.useAct();
   const lookup = env.useLookup();

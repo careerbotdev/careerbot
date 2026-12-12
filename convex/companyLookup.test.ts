@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { forgetSuggestions, PAGE_BYTES } from "./companyLookup";
+import { forgetSuggestions, homepage, PAGE_BYTES } from "./companyLookup";
 import { seedModelPrices } from "./modelPrices.testing";
 import schema from "./schema";
 import { seal } from "./secretBox";
@@ -202,4 +202,22 @@ test("only the start of a homepage is read", async () => {
   stub({ pages: { "bigsite.com": big } });
   expect(await s.as.action(api.companyLookup.website, { website: "bigsite.com" })).toEqual({ domain: "bigsite.com", name: "Bigsite" });
   expect(pulled).toBeLessThanOrEqual(PAGE_BYTES + 2 * 64_000);
+});
+
+test("a single oversized homepage chunk is truncated before name parsing and its stream is cancelled", async () => {
+  const prefix = home("Bigsite", "Big.");
+  const cancel = vi.fn();
+  const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+    controller.enqueue(new TextEncoder().encode(prefix.padEnd(PAGE_BYTES, " ") + home("Wrong name", "Not read.")));
+  });
+  const response = new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 }));
+  const text = vi.spyOn(response, "text");
+  stub({ pages: { "bigsite.com": () => response } });
+  const html = await homepage("bigsite.com");
+  expect(html).toHaveLength(PAGE_BYTES);
+  expect(html.startsWith(prefix)).toBe(true);
+  expect(html).not.toContain("Wrong name");
+  expect(pull).toHaveBeenCalledTimes(1);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(text).not.toHaveBeenCalled();
 });

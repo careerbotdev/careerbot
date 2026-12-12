@@ -1,46 +1,53 @@
 ---
-title: Reviewing facts
-description: After a story is read, you approve, edit or reject what CareerBot understood. Only what you approve is used.
+title: Reviewing what was read
+description: After a story is read, you approve, edit or reject the roles CareerBot found in it. Your story itself is what resumes are written from.
 nav: Review
 sources:
   - src/app/today/steps.ts
   - src/app/review/decisions.ts
   - src/app/review/Review.tsx
-  - src/app/record/facts/actions.ts
+  - convex/review.ts
   - convex/today.ts
 ---
 
-When you choose **Done, read it** on your first story (or **Read** on any story), CareerBot reads it into roles, facts and context. Nothing it proposes is used until you say so. This step is where you do that, and it's what unlocks your record: resumes, letters and ranking are built only from what you approve.
+When you choose **Done, read it** on your first story (or **Read** on any story), CareerBot reads it for the roles it
+covers: employer, title, dates and place, with context around them. Your story itself is the record: resumes, letters
+and answers are written from it and quote your own words. What the read proposes is used only once you approve it. This
+step is where you do that, and it's what unlocks your record.
 
-The step is done once you've approved at least one fact. It's free.
+The step is done once you've approved a role or a story has been read. It's free.
 
 ## What you do
 
-The step's button, **Review**, opens <Screen id="review" /> with what CareerBot understood from your story, one item at a time. For each one:
+The step's button, **Review**, opens <Screen id="review" /> with what CareerBot understood from your story, under
+**From your stories**, one item at a time. For each one:
 
-<Shot id="review-fact" alt="A New fact card in Review for Wren’s Network Operations Manager role at Ironbridge Logistics, with the sentence from her story it was built on, and the buttons Approve, Edit and Reject with their keys." />
+<Shot id="review-fact" alt="A card in Review from Wren’s Ironbridge Logistics story, with the words of her story it was read from, and the buttons Approve, Edit and Reject with their keys." />
 
 | Choose | Key | What happens |
 | --- | --- | --- |
 | **Approve** | <Kbd>A</Kbd> or <Kbd>→</Kbd> | It goes into your record, where resumes, letters and ranking can use it. |
-| **Edit** | <Kbd>E</Kbd> or <Kbd>↑</Kbd> | Write it your way. **Save and approve** approves your wording as you write it. |
+| **Edit** | <Kbd>E</Kbd> or <Kbd>↑</Kbd> | Put it right. **Save and approve** approves it as you give it. |
 | **Reject** | <Kbd>R</Kbd> or <Kbd>←</Kbd> | It's left out of your record at once. To say why, use **Reject with a note** (<Kbd>↓</Kbd>); what you say steers later reads. |
 
 Every decision can be undone with <Kbd>U</Kbd> right after.
 
-Roles come first: approve a role (title, employer, dates) so the facts under it can count. If a role's details are wrong, **Edit** opens it in Record to fix them.
+A role's title, employer and dates are what resumes put at the head of each job, so check them. If a role's details are
+wrong, **Edit** opens it in Record to fix them.
 
-## When a fact is close but not right
+## When your story isn't quite right
 
-Open the card's ⋯ menu and choose **Ask for a rewrite**. Say what to change or add, for example "It was a team of three and I led it". The rewrite comes back under Rewrites, where you choose **Use this**, **Edit**, or **Keep current**. A rewrite costs about $0.01 of your AI budget.
-
-The same thing is on a fact in Record, as **Add context or rewrite**.
+Change the story itself, in Record. Each save keeps a version, and the new one is what everything reads from. Resume
+lines written from the earlier version are marked, with an update offered for you to apply or discard.
 
 ## Other things you'll see in Review
 
-- **Questions**: when CareerBot thinks an answer would sharpen a line, it asks. **Answer** or **Not now**. You can ask for some yourself with **Suggest questions** (about $0.02).
-- When your story and your record disagree (a start date, say), you choose **Story is right**, **Record is right** or **Neither**.
-- Insights across jobs, skills that look like the same skill, and facts that say the same thing twice come later, as you add more stories.
+- **Questions**: when CareerBot thinks an answer would let a resume say more, it asks, with the words of your story it
+  asks about. **Answer** or **Not now**; your answer is kept as a note, one of your stories. You can ask for some
+  yourself with **Suggest questions** (about $0.02).
+- When your story and your record disagree (a start date, say), you choose **Story is right**, **Record is right** or
+  **Neither**.
+- Insights across jobs, and skills that look like the same skill, come later, as you add more stories.
 
 See [The record and approval](/docs/how-it-works/record-and-approval) and [Review](/docs/using/review).
 

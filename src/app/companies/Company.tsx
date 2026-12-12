@@ -1,7 +1,6 @@
 "use client";
 
 import { ConvexError } from "convex/values";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -14,6 +13,7 @@ import { CostEstimate } from "@/components/CostEstimate";
 import { Field, Input } from "@/components/Field";
 import { Kbd } from "@/components/Kbd";
 import { ListFold } from "@/components/ListFold";
+import { ListRow } from "@/components/ListRow";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NoteBlock } from "@/components/NoteBlock";
 import { PaneHeader } from "@/components/Panes";
@@ -26,6 +26,7 @@ import { Heading, Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
 import { Tooltip } from "@/components/Tooltip";
 import { clockNow } from "../clock";
+import { DecisionLine } from "../pursuits/RoleDecision";
 import { type Company, type CompaniesData, type CompanyCoverage, type CompanyRole, type Coverage, useCompaniesEnv } from "./env";
 import { ASIDE, type AsideKind } from "./sets";
 
@@ -43,12 +44,12 @@ export const COMPANY_REASONS = ["Industry", "Size", "Reputation", "Place", "Not 
 // The words for an action offered in several places (the pane, its ⋯ menu, a row, the phone's bar), so each says the same.
 const FREE_UNDO = "Free · Undo with U";
 export const WORDS = {
-  excited: { detail: "Reads its roles and ranks them first.", note: FREE_UNDO },
-  maybe: { detail: "Reads its roles too.", note: FREE_UNDO },
-  no: { detail: "Sets it aside and stops reading its roles.", note: FREE_UNDO },
-  noNote: { detail: "Sets it aside and stops reading its roles. Asks why first.", note: "Free · Undo with U · Why steers what’s proposed next" },
+  excited: { detail: "Watches its roles, polls earlier and seeds lookalike discovery. Final job order follows job fit, preferences and newness, not this rating.", note: "Free to rate · Watching and scoring use existing budgets · Undo with U" },
+  maybe: { detail: "Watches its roles too, without lowering their final job ranking. It needn’t be a dream employer.", note: "Free to rate · Watching and scoring use existing budgets · Undo with U" },
+  no: { detail: "Stops watching its roles and sets it aside. With learning on, this steers discovery away from similar companies.", note: FREE_UNDO },
+  noNote: { detail: "Stops watching its roles and sets it aside. Asks why first; with learning on, this steers discovery.", note: "Free · Undo with U" },
   reason: { detail: "Changes why it’s not for you.", note: "Free · Undo with U · Why steers what’s proposed next" },
-  unrate: { detail: "Takes your rating off; it goes back to Found.", note: FREE_UNDO },
+  unrate: { detail: "Takes your rating off; it goes back to Found and is no longer watched.", note: FREE_UNDO },
   keep: { detail: "Moves it to Found, where you can rate it.", note: FREE_UNDO },
   restore: { detail: "Counts it as a place to work again; it goes back to Found.", note: FREE_UNDO },
   notEmployer: { detail: "Sets it aside as not a place to work and stops listing its roles.", note: FREE_UNDO },
@@ -477,7 +478,7 @@ function FitRow({ word, title, line }: { word: ReactNode; title: string; line?: 
 // limits, the rest (not the work of their directions), and those not scored yet: waiting for the next check, or never
 // scored at a company that isn't a Target or Maybe.
 const GROUPS: { group: CompanyRole["group"]; label: (watched: boolean) => string; note: (watched: boolean) => string | undefined }[] = [
-  { group: "fit", label: () => "Fit your directions", note: () => "Best first" },
+  { group: "fit", label: () => "Fit your directions", note: () => "No known firm conflict" },
   { group: "against", label: () => "Against your limits", note: () => "Against a firm limit you set" },
   { group: "other", label: () => "Other roles", note: () => "Not the work of your directions" },
   { group: "waiting", label: (watched) => (watched ? "Waiting to be scored" : "Not scored"), note: (watched) => (watched ? undefined : "Rate it Target or Maybe to score them") },
@@ -518,10 +519,10 @@ function OpenRoles({ company: c, coverage, demo, canCheck, apolloJobs }: { compa
   }
   const covered = coverageText(coverage);
   const partial = coverage.lastRead !== null && !coverage.complete;
-  // Best score first, then the newest (posted, else first seen); roles with no score after those with one.
+  // Keep preference gaps below the other roles, as in Pursuits.
   const groups = GROUPS.map((g) => ({
     ...g,
-    rows: roles.rows.filter((r) => r.group === g.group).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (b.postedAt ?? b.firstSeen) - (a.postedAt ?? a.firstSeen)),
+    rows: roles.rows.filter((r) => r.group === g.group).sort((a, b) => Number(!!a.decision.preferences.length) - Number(!!b.decision.preferences.length) || (b.score ?? -1) - (a.score ?? -1) || (b.postedAt ?? b.firstSeen) - (a.postedAt ?? a.firstSeen)),
   })).filter((g) => g.rows.length);
   const searchable = !!words || coverage.read > SEARCH_FROM || roles.status === "CanLoadMore";
   const empty = words ? `No roles match “${words}”.` : coverage.board || demo ? "No open roles on its board." : "No roles yet: CareerBot hasn’t found a job board it can read.";
@@ -570,31 +571,29 @@ function OpenRoles({ company: c, coverage, demo, canCheck, apolloJobs }: { compa
   );
 }
 
-// One open role: its score (– when it has none), title, what it is to them (its pursuit, their rating, or the limit
-// it's against), its place and when it was posted (first seen, when the board doesn't say); on a phone the place and
-// date go under the title. Opens the role in Pursuits.
+// Open this exact role and direction in Pursuits, without changing the company rating.
 function RoleLine({ role: r }: { role: CompanyRole }) {
   const posted = day.format(r.postedAt ?? r.firstSeen);
   const tag = r.pursuit ? (
     <StatusTag tone={r.pursuit.status === "offer" ? "good" : r.pursuit.status === "preparing" || r.pursuit.status === "closed" ? "neutral" : "info"}>{STATUS_LABELS[r.pursuit.status]}</StatusTag>
   ) : r.rating ? (
     <StatusTag tone="neutral">{r.rating === "interested" ? "Interested" : "Not for me"}</StatusTag>
-  ) : r.group === "against" && r.problems[0] ? (
-    <StatusTag tone="problem">{r.problems[0]}</StatusTag>
   ) : null;
   return (
-    <li>
-      <Link href={`/pursuits?role=${r.id}`} className="flex min-h-9 items-center gap-2.5 rounded-sm border-t px-3 py-1.5 text-body-sm leading-body-sm transition-colors duration-100 hover:bg-subtle max-md:min-h-11">
-        <ScoreBadge score={r.score} level={r.level} size="sm" />
-        <span className="flex min-w-0 flex-1 flex-col md:flex-row md:items-center">
-          <span className="min-w-0 truncate font-medium text-text md:flex-1">{r.title}</span>
-          <span className="truncate text-muted md:hidden">{[r.place, posted].filter(Boolean).join(" · ")}</span>
-        </span>
-        {tag && <span className="flex max-w-40 min-w-0 shrink-0">{tag}</span>}
-        <span className="hidden w-32 shrink-0 truncate text-right text-muted md:block">{r.place}</span>
-        <span className="hidden w-12 shrink-0 text-right text-muted tabular-nums md:block">{posted}</span>
-      </Link>
-    </li>
+    <ListRow
+      title={r.title}
+      href={`/pursuits?role=${r.id}${r.directionId ? `&direction=${r.directionId}` : ""}`}
+      lead={<ScoreBadge score={r.score} level={r.level} size="sm" />}
+      wrap
+      line={
+        <>
+          {r.place && <span className="block truncate">{r.place}</span>}
+          <DecisionLine level={r.level} decision={r.decision} />
+        </>
+      }
+      tag={tag}
+      meta={posted}
+    />
   );
 }
 

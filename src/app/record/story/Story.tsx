@@ -64,6 +64,9 @@ export function Story() {
   const arrived = (list ?? []).filter((n) => n.kind !== "goals" && !order.includes(n.id)).map((n) => n.id);
   if (arrived.length) setOrder([...arrived, ...order]);
   const rows = useMemo(() => (list ?? []).filter((n) => n.kind !== "goals").sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), [list, order]);
+  // A note about a job sits under that job's story (in All), not in the main list; in Notes every note is listed.
+  const ids = new Set(rows.map((n) => n.id));
+  const nestedIn = (n: Row) => (listTab !== "notes" && n.under && ids.has(n.under) ? n.under : null);
   const shown = rows.filter((n) => listTab === "all" || (listTab === "notes" ? n.kind === "note" : n.kind === "career"));
   const at = shown.findIndex((n) => n.id === open);
 
@@ -186,9 +189,22 @@ export function Story() {
           small && <FirstStory onWrite={() => write("career")} small />
         ) : (
           <List label="Stories and notes" tour="record.list" className="p-2">
-            {shown.map((n) => (
-              <StoryRow key={n.id} n={n} source={runs.get(n.id)} role={n.roleKey ? roles.get(n.roleKey)?.name : undefined} selected={n.id === open} onOpen={() => openStory(n.id)} />
-            ))}
+            {shown
+              .filter((n) => !nestedIn(n))
+              .map((n) => {
+                const row = (x: Row) => <StoryRow key={x.id} n={x} source={runs.get(x.id)} role={x.roleKey ? roles.get(x.roleKey)?.name : undefined} selected={x.id === open} onOpen={() => openStory(x.id)} />;
+                const kids = listTab === "all" ? rows.filter((x) => nestedIn(x) === n.id) : [];
+                return kids.length ? (
+                  <li key={n.id} className="flex flex-col gap-0.5">
+                    <ul role="list" className="flex flex-col gap-0.5">{row(n)}</ul>
+                    <ul role="list" aria-label={`Notes on ${n.title}`} className="ml-6 flex flex-col gap-0.5">
+                      {kids.map(row)}
+                    </ul>
+                  </li>
+                ) : (
+                  row(n)
+                );
+              })}
           </List>
         )}
       </div>

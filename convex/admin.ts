@@ -3,13 +3,21 @@ import { v } from "convex/values";
 import { aiTask, reasoningLevel } from "./aiTasks";
 import { saveDefault, saveTask } from "./aiSettings";
 import { isKind, itemStatus } from "./itemShapes";
-import { internalAction, internalMutation } from "./_generated/server";
-import { viaReader } from "./boards";
+import { internalAction, internalMutation, internalQuery } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { publicHost, publicRedirect, publicUrl, viaReader } from "./boards";
+import { addCoverage, type CoverageTotals, coverageOf, noCoverage } from "./boardFinder";
+import { braveKeyFor } from "./braveKey";
+import { directionTitles, readCompany, startPass, workAreaOf } from "./enrich";
+import { refreshesFit } from "./discovery";
 import { screenCompanies } from "./screening";
-import { rankAgainFor, ranker, saveSortMethod, saveStretch } from "./roles";
+import { rankAgainFor, ranker, saveStretch } from "./roles";
 import { rubric } from "./roleRubric";
+import { oneRolePerJob } from "./roleMerge";
 import { tallyApproval } from "./tallies";
 import { ensureWorkspace } from "./workspaces";
+import { rememberPosting } from "./postingCrawls";
+import { jobsOfKind } from "./jobQueries";
 
 // Operator-only fixes, run with `npx convex run admin:<name>`. Never callable from a client.
 
@@ -44,6 +52,13 @@ export const setFactText = internalMutation({
     await ctx.db.patch(id, { data: { ...item.data, text, edited: true }, status: "approved" });
     await tallyApproval(ctx, item, "approved");
   },
+});
+
+// Operator: a job with more than one role in a workspace's record keeps one (roleMerge.ts), as approving does now.
+// `proposed`: on the person's say-so, roles waiting for review for a job already in the record join it too.
+export const mergeRoles = internalMutation({
+  args: { workspaceId: v.id("workspaces"), proposed: v.optional(v.boolean()) },
+  handler: (ctx, { workspaceId, proposed }) => oneRolePerJob(ctx, workspaceId, { proposed }),
 });
 
 export const deleteItem = internalMutation({
@@ -124,8 +139,8 @@ export const readNarrative = internalMutation({
   args: { id: v.id("narratives") },
   handler: async (ctx, { id }) => {
     const n = (await ctx.db.get(id))!;
-    const done = (await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", n.workspaceId)).collect())
-      .filter((j) => j.kind === "extract" && j.args.narrativeId === id && j.status === "done")
+    const done = (await jobsOfKind(ctx, n.workspaceId, "extract")
+      .filter((q) => q.and(q.eq(q.field("args.narrativeId"), id), q.eq(q.field("status"), "done"))).collect())
       .map((j) => j.args.version as number);
     const fromVersion = done.length ? Math.max(...done) : undefined;
     const jobId = await ctx.db.insert("jobs", { workspaceId: n.workspaceId, kind: "extract", args: { narrativeId: id, version: n.version, again: false, fromVersion }, status: "queued", origin: "automatic" });
@@ -135,17 +150,44 @@ export const readNarrative = internalMutation({
 });
 
 // Operator: remove a trial narrative and everything read from it.
-export const purgeNarrative = internalMutation({
+export const purgeNarrative = internalAction({
   args: { id: v.id("narratives") },
-  handler: async (ctx, { id }) => {
-    const n = await ctx.db.get(id);
-    if (!n) return 0;
+  handler: async (ctx, { id }): Promise<number> => {
     let removed = 0;
-    for (const i of await ctx.db.query("items").collect())
-      if (i.workspaceId === n.workspaceId && i.sources.some((s) => s.narrativeId === id)) (await ctx.db.delete(i._id), removed++);
-    for (const x of await ctx.db.query("narrativeVersions").withIndex("by_narrative", (q) => q.eq("narrativeId", id)).collect()) await ctx.db.delete(x._id);
-    await ctx.db.delete(id);
-    return removed;
+    let cursor: string | null = null;
+    let versions = false;
+    while (true) {
+      const page: { removed: number; cursor: string | null } = await ctx.runMutation(internal.admin.purgePage, { id, cursor, versions });
+      removed += page.removed;
+      cursor = page.cursor;
+      if (cursor !== null) continue;
+      if (versions) return removed;
+      versions = true;
+    }
+  },
+});
+
+export const purgePage = internalMutation({
+  args: { id: v.id("narratives"), cursor: v.union(v.string(), v.null()), versions: v.boolean() },
+  handler: async (ctx, { id, cursor, versions }) => {
+    const n = await ctx.db.get(id);
+    if (!n) return { removed: 0, cursor: null };
+    const opts = { cursor, numItems: 100, maximumBytesRead: 2 * 1024 * 1024 };
+    if (versions) {
+      const page = await ctx.db.query("narrativeVersions").withIndex("by_narrative", (q) => q.eq("narrativeId", id)).paginate(opts);
+      for (const row of page.page) if (row.workspaceId === n.workspaceId) await ctx.db.delete(row._id);
+      if (page.isDone) await ctx.db.delete(id);
+      return { removed: 0, cursor: page.isDone ? null : page.continueCursor };
+    }
+    const page = await ctx.db.query("items").withIndex("by_workspace_kind_status", (q) => q.eq("workspaceId", n.workspaceId)).paginate(opts);
+    let removed = 0;
+    for (const item of page.page) {
+      if (!item.sources.some((s) => s.narrativeId === id)) continue;
+      await tallyApproval(ctx, item, null);
+      await ctx.db.delete(item._id);
+      removed++;
+    }
+    return { removed, cursor: page.isDone ? null : page.continueCursor };
   },
 });
 
@@ -176,14 +218,15 @@ export const addTrialPosting = internalMutation({
   },
   handler: async (ctx, { workspaceId, company, title, location, remote, url, text }) => {
     const at = Date.now();
-    const existing = (await ctx.db.query("companies").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect()).find((c) => c.domain === company.domain);
+    const existing = await ctx.db.query("companies").withIndex("by_workspace_domain", (q) => q.eq("workspaceId", workspaceId).eq("domain", company.domain)).first();
     const companyId =
       existing?._id ??
       (await ctx.db.insert("companies", { workspaceId, name: company.name, domain: company.domain, websiteUrl: `https://${company.domain}`, found: [{ via: "hand", at }], at }));
     const postingId = await ctx.db.insert("postings", {
       workspaceId, companyId, provider: "greenhouse", externalId: url, url, title, location, remote,
-      descriptionAt: at, hasDescription: true, firstSeen: at, lastSeen: at,
+      descriptionAt: at, hasDescription: true, firstSeen: at,
     });
+    await rememberPosting(ctx, (await ctx.db.get(postingId))!, at);
     await ctx.db.insert("postingTexts", { workspaceId, postingId, text: text.slice(0, 8000) });
     return { companyId, postingId };
   },
@@ -255,16 +298,24 @@ export const probe = internalAction({
   args: { url: v.string() },
   handler: async (_ctx, { url }) => {
     const hops: string[] = [];
-    let next = url;
+    const start = publicUrl(url);
+    if (!start) return [`blocked ${url}`];
+    let next: URL = start;
     for (let i = 0; i < 5; i++) {
       try {
-        const res = await fetch(next, { headers: { accept: "text/html", "user-agent": "CareerBot/1.0 (+https://careerbot.dev)" }, redirect: "manual", signal: AbortSignal.timeout(10000) });
-        hops.push(`${res.status} ${next} ${res.headers.get("server") ?? ""}`);
-        const loc = res.headers.get("location");
-        if (res.status >= 300 && res.status < 400 && loc) { next = new URL(loc, next).toString(); continue; }
+        const res: Response = await fetch(next.toString(), { headers: { accept: "text/html", "user-agent": "CareerBot/1.0 (+https://careerbot.dev)" }, redirect: "manual", signal: AbortSignal.timeout(10000) });
+        hops.push(`${res.status} ${next.toString()} ${res.headers.get("server") ?? ""}`);
+        const hasLocation = res.status >= 300 && res.status < 400 && !!res.headers.get("location");
+        const redirected: URL | null = hasLocation ? publicRedirect(res, next) : null;
+        await res.body?.cancel().catch(() => {});
+        if (hasLocation) {
+          if (!redirected) { hops.push(`blocked redirect from ${next.toString()}`); break; }
+          next = redirected;
+          continue;
+        }
         break;
       } catch (e) {
-        hops.push(`error ${next}: ${String(e)}`);
+        hops.push(`error ${next.toString()}: ${String(e)}`);
         break;
       }
     }
@@ -278,6 +329,108 @@ export const probeReader = internalAction({
   handler: async (_ctx, { url }) => {
     const md = await viaReader(url);
     return { length: md.length, start: md.slice(0, 200) };
+  },
+});
+
+// Operator: how far board finding gets with the deployment's companies, measured in place a page at a time
+// (scripts/board-coverage.ts --deployment). Counted: every company row (each workspace's own) with a public website
+// (not an .example one) that wasn't screened out as not a place to work. Only totals leave the deployment
+// (CoverageTotals: how many companies' sites could be read, boards found by kind and how, roles read, and the boards
+// fill-in last saved as the baseline); never a name, website, hash or role. brave: search with each workspace's own
+// Brave key (it costs searches).
+export const coverageCompanies = internalQuery({
+  args: { cursor: v.union(v.string(), v.null()), limit: v.number() },
+  handler: async (ctx, { cursor, limit }) => {
+    const page = await ctx.db.query("companies").paginate({ cursor, numItems: limit });
+    const counted = page.page.filter((c) => c.domain && publicHost(c.domain) && !c.domain.endsWith(".example") && c.screened?.employer !== false);
+    return {
+      companies: counted.map((c) => ({ workspaceId: c.workspaceId, name: c.name, domain: c.domain!, ...(c.boardUrl ? { boardUrl: c.boardUrl } : {}), saved: c.details?.board?.provider ?? null })),
+      cursor: page.continueCursor,
+      isDone: page.isDone,
+    };
+  },
+});
+export const boardCoverage = internalAction({
+  args: { cursor: v.union(v.string(), v.null()), limit: v.number(), titles: v.array(v.string()), brave: v.optional(v.boolean()) },
+  handler: async (ctx, { cursor, limit, titles, brave }): Promise<{ totals: CoverageTotals; cursor: string; isDone: boolean }> => {
+    const page: { companies: { workspaceId: Id<"workspaces">; name: string; domain: string; boardUrl?: string; saved: string | null }[]; cursor: string; isDone: boolean } = await ctx.runQuery(internal.admin.coverageCompanies, { cursor, limit });
+    const keys = new Map<Id<"workspaces">, string | null>();
+    const totals = noCoverage();
+    for (let i = 0; i < page.companies.length; i += 5)
+      await Promise.all(page.companies.slice(i, i + 5).map(async (c) => {
+        if (brave && !keys.has(c.workspaceId)) keys.set(c.workspaceId, await braveKeyFor(ctx, c.workspaceId));
+        addCoverage(totals, await coverageOf(c, keys.get(c.workspaceId) ?? null, titles), c.saved);
+      }));
+    return { totals, cursor: page.cursor, isDone: page.isDone };
+  },
+});
+
+// Operator: search again for the job board of Targets and Maybes that were filled in without one (free: their site,
+// careers pages, own career site, Brave with their own key, the usual board names; never Apollo). Fill-in searches a
+// company once and the roles pass reads only companies with a board, so without this a board-less company is never
+// searched again. A board found is saved into its details (board, roles count, sources); when it brings roles matching
+// their directions and they keep Update fit as roles change on, its fit is marked to judge again (fitStale), as a
+// roles read would. Summary, rating and screening stay. A page of `limit` at a time, ordered by when each company was
+// added and its id (`after`: the last one of the previous page).
+export const boardlessWatched = internalQuery({
+  args: { workspaceId: v.id("workspaces"), after: v.optional(v.object({ at: v.number(), id: v.string() })), limit: v.number() },
+  handler: async (ctx, { workspaceId, after, limit }) => {
+    const past = (c: Doc<"companies">) => !after || c._creationTime > after.at || (c._creationTime === after.at && c._id > after.id);
+    const left = (await ctx.db.query("companies").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect())
+      .filter((c) => past(c) && (c.rating?.value === "excited" || c.rating?.value === "maybe") && c.screened?.employer !== false && !c.archived && c.domain && c.details && !c.details.board)
+      .sort((a, b) => a._creationTime - b._creationTime || (a._id < b._id ? -1 : 1));
+    const page = left.slice(0, limit);
+    return {
+      companies: page.map((c) => ({ id: c._id, name: c.name, domain: c.domain!, details: c.details!, at: c._creationTime })),
+      titles: await directionTitles(ctx, workspaceId),
+      area: await workAreaOf(ctx, workspaceId),
+      remaining: left.length - page.length,
+    };
+  },
+});
+// Operator: give a company its job board's link, as they would in its Details (enrich.setBoard): its details are
+// filled in again from that board, then its fit judged and, for a Target or Maybe, its roles read.
+export const setBoard = internalMutation({
+  args: { workspaceId: v.id("workspaces"), id: v.id("companies"), url: v.string() },
+  handler: async (ctx, { workspaceId, id, url }) => {
+    const c = await ctx.db.get(id);
+    if (!c || c.workspaceId !== workspaceId) throw new Error("Not found.");
+    await ctx.db.patch(id, { boardUrl: url.trim() || undefined, details: undefined, fitAt: undefined, recheckAt: Date.now() });
+    return startPass(ctx, workspaceId);
+  },
+});
+
+export const saveFoundBoard = internalMutation({
+  args: { workspaceId: v.id("workspaces"), id: v.id("companies"), details: v.any(), expectedDetails: v.any() },
+  handler: async (ctx, { workspaceId, id, details, expectedDetails }) => {
+    const c = await ctx.db.get(id);
+    // Refuse a stale snapshot rather than overwrite changes made while the board was searched for.
+    if (!c || c.workspaceId !== workspaceId || JSON.stringify(c.details) !== JSON.stringify(expectedDetails)) return false;
+    const settings = await ctx.db.query("discovery").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
+    const stale = c.fitAt !== undefined && (details as Doc<"companies">["details"])?.jobs?.matching.length && refreshesFit(settings);
+    await ctx.db.patch(id, { details: details as Doc<"companies">["details"], ...(stale ? { fitStale: Date.now() } : {}) });
+    return true;
+  },
+});
+export const findBoards = internalAction({
+  args: { workspaceId: v.id("workspaces"), after: v.optional(v.object({ at: v.number(), id: v.string() })), limit: v.optional(v.number()) },
+  handler: async (ctx, { workspaceId, after, limit }): Promise<{ searched: number; found: number; kinds: Record<string, number>; after?: { at: number; id: string }; remaining: number }> => {
+    const page = await ctx.runQuery(internal.admin.boardlessWatched, { workspaceId, after, limit: limit ?? 4 });
+    const braveKey = await braveKeyFor(ctx, workspaceId);
+    const kinds: Record<string, number> = {};
+    let found = 0;
+    await Promise.all(page.companies.map(async (c) => {
+      const read = await readCompany(c, page.titles, braveKey, null, page.area);
+      const board = read.details.board;
+      if (!board) return;
+      const details = { ...c.details, board, jobs: read.details.jobs, sources: [...new Set([...c.details.sources, ...read.details.sources])] };
+      if (await ctx.runMutation(internal.admin.saveFoundBoard, { workspaceId, id: c.id, details, expectedDetails: c.details })) {
+        found++;
+        kinds[board.provider] = (kinds[board.provider] ?? 0) + 1;
+      }
+    }));
+    const last = page.companies.at(-1);
+    return { searched: page.companies.length, found, kinds, ...(last ? { after: { at: last.at, id: last.id } } : after ? { after } : {}), remaining: page.remaining };
   },
 });
 
@@ -327,12 +480,6 @@ export const stopRoles = internalMutation({
   },
 });
 
-// Operator: how a workspace's roles are sorted before judging (roles.setSortMethod, for the owner's workspace).
-export const setRoleSort = internalMutation({
-  args: { workspaceId: v.id("workspaces"), method: v.union(v.literal("model"), v.literal("jev")) },
-  handler: (ctx, { workspaceId, method }) => saveSortMethod(ctx, workspaceId, method),
-});
-
 // Operator: whether a workspace's roles are judged counting how big a stretch each is (roles.setStretch), from now on.
 export const setStretch = internalMutation({
   args: { workspaceId: v.id("workspaces"), on: v.boolean() },
@@ -358,6 +505,12 @@ export const clearRoleFailures = internalMutation({
     if (!cursor) {
       const row = await ctx.db.query("discovery").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
       if (row?.rolesProblems) await ctx.db.patch(row._id, { rolesProblems: undefined });
+      const events = await ctx.db.query("rolePassEvents").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).filter((q) => q.eq(q.field("kind"), "problem")).take(500);
+      for (const event of events) await ctx.db.delete(event._id);
+      if (events.length === 500) {
+        await ctx.scheduler.runAfter(0, internal.admin.clearRoleFailures, { workspaceId });
+        return 0;
+      }
     }
     const page = await ctx.db.query("postings").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).paginate({ cursor: cursor ?? null, numItems: 500 });
     let n = 0;

@@ -1,13 +1,22 @@
-import { ConvexError, v } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
+import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
+import { publicUrl } from "./boards";
 import { inOrder } from "./contactGroups";
 import { sameTitle } from "./directions";
+import { reach } from "./funnel";
+import { internalOf } from "./internalMove";
 import { itemsOf } from "./itemShapes";
+import { ranker, roleDecisions } from "./roles";
+import { roleKeyOf } from "./postingCrawls";
+import { markOf } from "./resumeBasis";
+import { jobsOfKind } from "./jobQueries";
+import { answersOf, appendEvent, sentOf, timelinePage, undoEvent, writeAnswers } from "./pursuitHistory";
 import { CLOSED_REASONS, type ClosedReason, DONE, isSent, PATHS, pathOf, PURSUIT_STATUSES, reachedOf, REMINDER_RULES, type ReminderRule, wentOut } from "./pursuitSteps";
-import { countedRecord, recordOf } from "./recordContext";
-import { resumeShower, shownResume, versionsOf } from "./resume";
+import { backgroundNarratives, countedRecord, goalsInWords } from "./recordContext";
+import { currentOf, forWriters, resumeShower, shownResume, storiesOf } from "./resume";
 import { syncSoon } from "./driveSoon";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
 
@@ -24,11 +33,204 @@ export async function own(ctx: QueryCtx, workspaceId: Id<"workspaces">, id: Id<"
   return p;
 }
 
+const pursuitFor = (ctx: QueryCtx, posting: Doc<"postings">) =>
+  ctx.db.query("pursuits").withIndex("by_posting", (q) => q.eq("workspaceId", posting.workspaceId).eq("postingId", posting._id)).first();
+const savedFor = (ctx: QueryCtx, p: Doc<"pursuits">) =>
+  ctx.db.query("pursuitPostings").withIndex("by_pursuit", (q) => q.eq("workspaceId", p.workspaceId).eq("pursuitId", p._id)).unique();
+const postingText = (ctx: QueryCtx, posting: Doc<"postings">) =>
+  ctx.db.query("postingTexts").withIndex("by_posting", (q) => q.eq("postingId", posting._id)).filter((q) => q.eq(q.field("workspaceId"), posting.workspaceId)).first();
+
+async function matchingPosting(ctx: QueryCtx, p: Doc<"pursuits">, postingId = p.postingId) {
+  const posting = postingId && await getInWorkspace(ctx, p.workspaceId, postingId);
+  return posting && posting.companyId === p.companyId ? posting : null;
+}
+
+// The original words, not the shortened text used for sorting. Board refreshes never write this copy.
+async function copyOf(ctx: QueryCtx, posting: Doc<"postings">) {
+  const { workspaceId, _id: postingId, title, url, location, provider } = posting;
+  const description = (await postingText(ctx, posting))?.text;
+  return { workspaceId, postingId, title, url, location, manual: provider === "manual", description };
+}
+
+export async function savedPostingOf(ctx: QueryCtx, p: Doc<"pursuits">, posting: Doc<"postings">) {
+  const saved = await savedFor(ctx, p);
+  if (!saved || saved.postingId !== posting._id || p.postingId !== posting._id || posting.companyId !== p.companyId || posting.workspaceId !== p.workspaceId) return null;
+  const { title, url, location, description, manual, savedAt } = saved;
+  const changed = posting.title !== title || posting.url !== url || posting.location !== location || (await postingText(ctx, posting))?.text !== description;
+  return { title, url: url || null, location: location ?? null, description: description ?? null, manual, savedAt, changed };
+}
+
+async function choice(ctx: QueryCtx, posting: Doc<"postings">) {
+  return {
+    postingId: posting._id, title: posting.title, location: posting.location ?? null, url: posting.url || null,
+    closed: posting.closedAt !== undefined, manual: posting.provider === "manual", hasDescription: !!posting.hasDescription,
+    pursuitId: (await pursuitFor(ctx, posting))?._id ?? null,
+  };
+}
+
+export const postingChoices = query({
+  args: { id: v.id("pursuits"), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { id, paginationOpts }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const p = await own(ctx, workspaceId, id);
+    const result = await ctx.db.query("postings").withIndex("by_company", (q) => q.eq("companyId", p.companyId))
+      .filter((q) => q.eq(q.field("workspaceId"), workspaceId)).paginate({ ...paginationOpts, numItems: Math.min(25, paginationOpts.numItems) });
+    return { ...result, page: await Promise.all(result.page.map((row) => choice(ctx, row))) };
+  },
+});
+
+async function preview(ctx: QueryCtx, posting: Doc<"postings">) {
+  const copy = await copyOf(ctx, posting);
+  return { ...await choice(ctx, posting), description: copy.description ?? null, version: markOf([copy, posting.closedAt]) };
+}
+
+export const postingPreview = query({
+  args: { id: v.id("pursuits"), postingId: v.id("postings") },
+  handler: async (ctx, { id, postingId }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const p = await getInWorkspace(ctx, workspaceId, id);
+    const posting = p && await matchingPosting(ctx, p, postingId);
+    return posting ? preview(ctx, posting) : null;
+  },
+});
+
+const available = (c: Doc<"companies">) => !c.archived && c.screened?.employer !== false && c.rating?.value !== "no";
+export const companyChoices = query({
+  args: { search: v.string() },
+  handler: async (ctx, { search }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const words = search.trim();
+    const companies = ctx.db.query("companies");
+    const rows = words
+      ? await companies.withSearchIndex("search_name", (q) => q.search("name", words).eq("workspaceId", workspaceId)).take(50)
+      : await companies.withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(50);
+    return rows.filter(available).slice(0, 25).map((c) => ({ id: c._id, name: c.name, domain: c.domain ?? null }));
+  },
+});
+
+const manualPosting = v.object({ title: v.string(), location: v.optional(v.string()), url: v.optional(v.string()), description: v.optional(v.string()) });
+type Manual = Infer<typeof manualPosting>;
+type ManualFields = Manual & { url: string; externalId: string };
+
+// Links are bookmarks only. Never make their host a board or ask a reader to visit it.
+function manualFields(input: Manual): ManualFields | { error: string } {
+  const title = input.title.trim();
+  const location = input.location?.trim() || undefined;
+  const description = input.description?.trim() || undefined;
+  let url = input.url?.trim() ?? "";
+  if (!title || title.length > 200 || (location?.length ?? 0) > 200) return { error: "Give a title. Keep the title and location to 200 characters each." };
+  if (!description && !url) return { error: "Paste a job description or link." };
+  if (description && description.length > 40000) return { error: "Keep the description to 40,000 characters." };
+  if (url) {
+    const link = url.length <= 2048 && /^https:\/\/[^\s\\]+$/i.test(url) && publicUrl(url);
+    if (!link || link.href.length > 2048) return { error: "Use a public https:// link without sign-in details, up to 2,048 characters." };
+    url = link.href;
+  }
+  return { title, location, url, description, externalId: roleKeyOf(title, location) };
+}
+
+async function duplicate(ctx: QueryCtx, c: Doc<"companies">, fields: ManualFields) {
+  const { workspaceId, _id: companyId } = c;
+  if (fields.url) {
+    const same = await ctx.db.query("postings").withIndex("by_url", (q) => q.eq("workspaceId", workspaceId).eq("companyId", companyId).eq("url", fields.url)).first();
+    if (same) return same;
+  }
+  const manual = await ctx.db.query("postings").withIndex("by_external", (q) =>
+    q.eq("workspaceId", workspaceId).eq("companyId", companyId).eq("provider", "manual").eq("externalId", fields.externalId)).first();
+  if (manual) return manual;
+  const seen = await ctx.db.query("postingCrawls").withIndex("by_role", (q) => q.eq("companyId", companyId).eq("roleKey", fields.externalId)).first();
+  const posting = seen && await getInWorkspace(ctx, workspaceId, seen.postingId);
+  return posting?.companyId === companyId ? posting : null;
+}
+
+// Review is read-only. Check again in the write, so two tabs can never start the same role twice.
+export const manualDuplicate = query({
+  args: { companyId: v.id("companies"), manual: manualPosting },
+  handler: async (ctx, { companyId, manual }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const c = await getInWorkspace(ctx, workspaceId, companyId);
+    if (!c) return { error: "Company not found." };
+    const fields = manualFields(manual);
+    if ("error" in fields) return { error: fields.error };
+    const posting = await duplicate(ctx, c, fields);
+    return posting ? preview(ctx, posting) : null;
+  },
+});
+
+async function saveManual(ctx: MutationCtx, c: Doc<"companies">, input: Manual, current?: Id<"postings">) {
+  const fields = manualFields(input);
+  if ("error" in fields) throw new ConvexError(fields.error);
+  const { workspaceId, _id: companyId } = c;
+  const { description, ...role } = fields;
+  const existing = await duplicate(ctx, c, fields);
+  const at = Date.now();
+  let postingId: Id<"postings">;
+  if (existing) {
+    // Let a link-only bookmark gain its description without changing its identity or reusing old scores.
+    if (existing.provider !== "manual" || existing._id !== current || existing.hasDescription || !description ||
+        existing.title !== role.title || existing.location !== role.location || existing.url !== role.url)
+      throw new ConvexError("This role is already saved. Choose the existing posting.");
+    postingId = existing._id;
+    await ctx.db.patch(postingId, { descriptionAt: at, hasDescription: true, sort: undefined, fit: undefined, fitAt: undefined, brief: undefined, details: undefined });
+  } else {
+    postingId = await ctx.db.insert("postings", {
+      workspaceId, companyId, provider: "manual", ...role, remote: false, firstSeen: at, descriptionAt: at, hasDescription: !!description,
+    });
+  }
+  if (description) await ctx.db.insert("postingTexts", { workspaceId, postingId, text: description, clean: description.slice(0, 8000) });
+  const posting = (await ctx.db.get(postingId))!;
+  if (existing?.fit || existing?.sort) await (await ranker(ctx, workspaceId)).sync(posting);
+  return posting;
+}
+
+export const addPosting = mutation({
+  args: { companyId: v.id("companies"), manual: manualPosting, directionId: v.optional(v.id("items")) },
+  handler: async (ctx, { companyId, manual, directionId }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const company = await getInWorkspace(ctx, workspaceId, companyId);
+    if (!company || !available(company)) throw new ConvexError("Company not found.");
+    const posting = await saveManual(ctx, company, manual);
+    return { postingId: posting._id, id: await startPosting(ctx, posting, company, directionId) };
+  },
+});
+
+export const attachPosting = mutation({
+  args: {
+    id: v.id("pursuits"), expectedPostingId: v.union(v.id("postings"), v.null()),
+    postingId: v.optional(v.id("postings")), version: v.optional(v.string()), manual: v.optional(manualPosting),
+  },
+  handler: async (ctx, { id, expectedPostingId, postingId, version, manual }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const p = await own(ctx, workspaceId, id);
+    const company = await getInWorkspace(ctx, workspaceId, p.companyId);
+    if (!company) throw new ConvexError("Not found.");
+    if ((p.postingId ?? null) !== expectedPostingId) throw new ConvexError("The linked role changed. Review it again.");
+    if (manual ? postingId || version : !postingId || !version) throw new ConvexError("Choose one posting to link.");
+    const posting = manual ? await saveManual(ctx, company, manual, p.postingId) : await matchingPosting(ctx, p, postingId);
+    if (!posting) throw new ConvexError("Not found.");
+    const copy = await copyOf(ctx, posting);
+    if (!manual && markOf([copy, posting.closedAt]) !== version) throw new ConvexError("The posting changed. Review it again.");
+    const other = await pursuitFor(ctx, posting);
+    if (other && other._id !== id) throw new ConvexError("This role already has a pursuit. Open that pursuit instead.");
+    const saved = await savedFor(ctx, p);
+    const next = { ...copy, pursuitId: id, savedAt: Date.now() };
+    if (saved) await ctx.db.replace(saved._id, next);
+    else await ctx.db.insert("pursuitPostings", next);
+    const fit = posting.fit?.find((f) => f.directionId === p.directionId);
+    // Letters, answers, notes and sent copies belong to the pursuit. Tailored drafts belong to the posting.
+    await change(ctx, p, {
+      postingId: posting._id, title: posting.title, score: fit?.score, level: fit?.level,
+      ...(posting._id !== p.postingId ? { resumeId: undefined } : {}),
+    }, { event: "posting", text: posting.title });
+    return posting._id;
+  },
+});
+
 // A change and its timeline entry, saved together; the pursuit's last activity moves with it. Google Drive looks for
 // what changed soon after (its letter, answers or status).
 export async function change(ctx: MutationCtx, p: Doc<"pursuits">, patch: Partial<Doc<"pursuits">>, entry: Omit<Entry, "at">) {
   const at = Date.now();
-  await ctx.db.patch(p._id, { ...patch, timeline: [...p.timeline, { ...entry, at }], changedAt: at });
+  await appendEvent(ctx, p, { ...patch, changedAt: at }, { ...entry, at });
   await syncSoon(ctx, p.workspaceId);
 }
 
@@ -36,7 +238,7 @@ export async function change(ctx: MutationCtx, p: Doc<"pursuits">, patch: Partia
 // resume (the base resume when it has no direction), for the PDF beside an outreach message.
 export async function resumeOf(ctx: QueryCtx, p: Doc<"pursuits">) {
   if (p.resumeId) return p.resumeId;
-  if (!p.postingId) return (await versionsOf(ctx, p.workspaceId, p.directionId)).current?._id ?? null;
+  if (!p.postingId) return (await currentOf(ctx, p.workspaceId, p.directionId))?._id ?? null;
   const newest = await ctx.db.query("resumes").withIndex("by_posting", (q) => q.eq("workspaceId", p.workspaceId).eq("postingId", p.postingId)).order("desc").first();
   return newest?._id ?? null;
 }
@@ -59,29 +261,53 @@ async function contactsOf(ctx: QueryCtx, p: Doc<"pursuits">) {
 export const letterOf = (ctx: QueryCtx, pursuitId: Id<"pursuits">) => ctx.db.query("letters").withIndex("by_pursuit", (q) => q.eq("pursuitId", pursuitId)).order("desc").first();
 export const letterText = (l: Doc<"letters">) => l.paragraphs.map((x) => x.text).join("\n\n");
 
-// What writing for a pursuit rests on (its cover letter, answers about its role, outreach): the approved record that
-// counts, the role (title, company and its summary, place, description as the AI reads it; with no open role, none of
-// the posting's), the resume it uses as it shows (the one sent, once sent), and their name.
+// What writing for a pursuit rests on (its cover letter, answers about its role, outreach, follow-ups): their stories,
+// whole, and the approved record that counts (never facts), the role (title, company and its summary, place,
+// description as the AI reads it; with no open role, none of the posting's), the resume it uses as it shows (the one
+// sent, once sent), and their name.
 export const grounding = internalQuery({
   args: { pursuitId: v.id("pursuits") },
   handler: async (ctx, { pursuitId }) => {
     const p = await ctx.db.get(pursuitId);
     if (!p) return null;
-    const posting = p.postingId ? await ctx.db.get(p.postingId) : null;
-    const company = await ctx.db.get(p.companyId);
-    const text = p.postingId ? await ctx.db.query("postingTexts").withIndex("by_posting", (q) => q.eq("postingId", p.postingId!)).first() : null;
+    const posting = await matchingPosting(ctx, p);
+    const company = await getInWorkspace(ctx, p.workspaceId, p.companyId);
+    const copy = posting && await savedFor(ctx, p);
+    const saved = copy && copy.postingId === p.postingId ? copy : null;
+    const text = posting && !saved ? await postingText(ctx, posting) : null;
     const resumeId = p.sent ? (p.sent.resumeId ?? null) : await resumeOf(ctx, p);
-    const resume = p.sent ? (p.sent.resume ?? null) : resumeId ? await shownFor(ctx, p, resumeId) : null;
+    const resume = p.sent ? ((await sentOf(ctx, p))?.resume ?? null) : resumeId ? await shownFor(ctx, p, resumeId) : null;
     const profile = await ctx.db.query("profiles").withIndex("by_workspace", (q) => q.eq("workspaceId", p.workspaceId)).unique();
     return {
       workspaceId: p.workspaceId,
-      record: recordOf(await countedRecord(ctx, p.workspaceId)),
-      role: { title: p.title, company: p.company, companySummary: company?.details?.summary ?? null, location: posting?.location ?? null, description: text?.clean ?? text?.text ?? null, open: !!p.postingId },
+      record: forWriters(await countedRecord(ctx, p.workspaceId)),
+      stories: await backgroundNarratives(ctx, p.workspaceId),
+      // Their goals in their own words: framing, never evidence (resume.storiesText).
+      goals: await goalsInWords(ctx, p.workspaceId),
+      role: { title: saved?.title ?? p.title, company: p.company, companySummary: company?.details?.summary ?? null, location: (saved ?? posting)?.location ?? null, description: saved?.description ?? text?.clean ?? text?.text ?? null, open: !!posting },
       direction: p.direction ?? null,
       resumeId,
       resume,
       name: profile?.name ?? null,
+      // An internal move, and what they approved about it that isn't for their record (known.ts): Ask reads these.
+      internal: await internalOf(ctx, p),
+      known: (p.known ?? []).filter((k) => k.state === "approved" && k.kind !== "record").map(({ kind, text, about, name }) => ({ kind, text, ...(about ? { about } : {}), ...(name ? { name } : {}) })),
     };
+  },
+});
+
+async function knownLast(ctx: QueryCtx, workspaceId: Id<"workspaces">, pursuitId: Id<"pursuits">) {
+  const j = await jobsOfKind(ctx, workspaceId, "ask").filter((q) => q.and(q.eq(q.field("args.pursuitId"), pursuitId), q.neq(q.field("args.known"), undefined))).first();
+  return j ? { status: j.status, error: j.error ?? null } : null;
+}
+
+// Their own answer to whether they work at a pursuit's company now (null: told from their record again).
+export const setInternal = mutation({
+  args: { id: v.id("pursuits"), internal: v.union(v.boolean(), v.null()) },
+  handler: async (ctx, { id, internal }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    await own(ctx, workspaceId, id);
+    await ctx.db.patch(id, { internal: internal ?? undefined });
   },
 });
 
@@ -94,30 +320,31 @@ export const start = mutation({
     const { workspaceId } = await requireWorkspace(ctx);
     const posting = await getInWorkspace(ctx, workspaceId, postingId);
     if (!posting) throw new ConvexError("Not found.");
-    const directions = new Map((await itemsOf(ctx, workspaceId, "direction", "approved")).map((d) => [String(d._id), d.data.name]));
-    if (directionId && !directions.has(directionId)) throw new ConvexError("Not found.");
-    const existing = await ctx.db.query("pursuits").withIndex("by_posting", (q) => q.eq("workspaceId", workspaceId).eq("postingId", postingId)).first();
-    if (existing) return existing._id;
-    const fits = (posting.fit ?? []).filter((f) => directions.has(String(f.directionId)));
-    const chosen = directionId ?? [...fits].sort((a, b) => (b.score ?? -1) - (a.score ?? -1))[0]?.directionId;
-    const fit = fits.find((f) => f.directionId === chosen);
-    const company = await ctx.db.get(posting.companyId);
-    const at = Date.now();
-    return ctx.db.insert("pursuits", {
-      workspaceId,
-      postingId,
-      companyId: posting.companyId,
-      title: posting.title,
-      company: company?.name ?? "",
-      ...(chosen ? { directionId: chosen, direction: directions.get(String(chosen)) } : {}),
-      ...(fit ? { level: fit.level, ...(fit.score !== undefined ? { score: fit.score } : {}) } : {}),
-      status: "preparing",
-      timeline: [{ at, event: "started" }],
-      changedAt: at,
-      at,
-    });
+    const company = await getInWorkspace(ctx, workspaceId, posting.companyId);
+    if (!company) throw new ConvexError("Not found.");
+    return startPosting(ctx, posting, company, directionId);
   },
 });
+
+async function startPosting(ctx: MutationCtx, posting: Doc<"postings">, company: Doc<"companies">, directionId?: Id<"items">) {
+  const { workspaceId, _id: postingId } = posting;
+  const directions = new Map((await itemsOf(ctx, workspaceId, "direction", "approved")).map((d) => [String(d._id), d.data.name]));
+  if (directionId && !directions.has(directionId)) throw new ConvexError("Not found.");
+  const existing = await pursuitFor(ctx, posting);
+  if (existing) return existing._id;
+  const chosen = directionId ?? (posting.fit?.length ? (await roleDecisions(ctx, workspaceId))(posting, company)?.directionId : undefined);
+  const fit = posting.fit?.find((f) => f.directionId === chosen);
+  const at = Date.now();
+  await reach(ctx, workspaceId, "firstPursuit");
+  const pursuitId = await ctx.db.insert("pursuits", {
+    workspaceId, postingId, companyId: posting.companyId, title: posting.title, company: company.name,
+    ...(chosen ? { directionId: chosen, direction: directions.get(chosen) } : {}),
+    ...(fit ? { level: fit.level, score: fit.score } : {}),
+    status: "preparing", timeline: [{ at, event: "started" }], changedAt: at, at,
+  });
+  await ctx.db.insert("pursuitPostings", { ...await copyOf(ctx, posting), pursuitId, savedAt: at });
+  return pursuitId;
+}
 
 // Start outreach at a company with no open role: a pursuit with no posting, titled with what they're after (the
 // direction's name: the one given, else their first approved direction), on the Outreach path. One under way per
@@ -136,6 +363,7 @@ export const startAtCompany = mutation({
     );
     if (existing) return existing._id;
     const at = Date.now();
+    await reach(ctx, workspaceId, "firstPursuit");
     return ctx.db.insert("pursuits", {
       workspaceId,
       companyId,
@@ -167,7 +395,7 @@ export const setStatus = mutation({
       const resumeId = await resumeOf(ctx, p);
       const resume = resumeId ? await shownFor(ctx, p, resumeId) : null;
       const letter = await letterOf(ctx, id);
-      const answers = (p.answers ?? []).map(({ question, answer }) => ({ question, answer }));
+      const answers = (await answersOf(ctx, p)).map(({ question, answer }) => ({ question, answer }));
       patch.sent = { at: Date.now(), ...(resumeId && resume ? { resumeId, resume } : {}), ...(letter ? { letterId: letter._id, letter: letterText(letter) } : {}), answers };
     }
     if (status === "preparing") patch.sent = undefined;
@@ -260,8 +488,8 @@ export const setReminderRule = mutation({
   },
 });
 
-// Save an answer to an application question: a new one, or the one saved at `at` changed. Facts it rests on stay
-// only while the answer is unchanged.
+// Save an answer to an application question: a new one, or the one saved at `at` changed. What it rests on stays only
+// while the answer is unchanged.
 export const saveAnswer = mutation({
   args: { id: v.id("pursuits"), question: v.string(), answer: v.string(), at: v.optional(v.number()) },
   handler: async (ctx, { id, question, answer, at }) => {
@@ -270,11 +498,11 @@ export const saveAnswer = mutation({
     const q = question.trim();
     const a = answer.trim();
     if (!q || !a) throw new ConvexError("Write the question and its answer.");
-    const answers = p.answers ?? [];
+    const answers = await answersOf(ctx, p);
     const old = at === undefined ? undefined : answers.find((x) => x.at === at);
     if (at !== undefined && !old) throw new ConvexError("Not found.");
     const kept = old && old.answer === a;
-    const next = { question: q, answer: a, factIds: kept ? old.factIds : [], ...(kept && old.cites ? { cites: old.cites } : {}), at: old?.at ?? Date.now() };
+    const next = { question: q, answer: a, factIds: kept ? old.factIds : [], ...(kept && old.sources ? { sources: old.sources } : {}), ...(kept && old.cites ? { cites: old.cites } : {}), at: old?.at ?? Math.max(Date.now(), (answers.at(-1)?.at ?? 0) + 1) };
     await change(ctx, p, { answers: old ? answers.map((x) => (x === old ? next : x)) : [...answers, next] }, { event: "answer", text: q });
   },
 });
@@ -284,7 +512,11 @@ export const removeAnswer = mutation({
   handler: async (ctx, { id, at }) => {
     const { workspaceId } = await requireWorkspace(ctx);
     const p = await own(ctx, workspaceId, id);
-    await ctx.db.patch(id, { answers: (p.answers ?? []).filter((x) => x.at !== at) });
+    const answers = await answersOf(ctx, p);
+    const index = answers.findIndex((x) => x.at === at);
+    if (index === -1) throw new ConvexError("Not found.");
+    answers.splice(index, 1);
+    await ctx.db.patch(id, await writeAnswers(ctx, p, answers));
     await syncSoon(ctx, workspaceId);
   },
 });
@@ -297,7 +529,7 @@ export const snooze = mutation({
     const { workspaceId } = await requireWorkspace(ctx);
     const p = await own(ctx, workspaceId, id);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new ConvexError("Choose a day.");
-    await ctx.db.patch(id, { snoozed: { rule, until }, timeline: [...p.timeline, { at: Date.now(), event: "snoozed", text: until }] });
+    await appendEvent(ctx, p, { snoozed: { rule, until } }, { at: Date.now(), event: "snoozed", text: until });
   },
 });
 
@@ -308,8 +540,7 @@ export const unsnooze = mutation({
     const { workspaceId } = await requireWorkspace(ctx);
     const p = await own(ctx, workspaceId, id);
     if (!p.snoozed) return;
-    const last = p.timeline.findLastIndex((e) => e.event === "snoozed");
-    await ctx.db.patch(id, { snoozed: undefined, timeline: last < 0 ? p.timeline : p.timeline.filter((_, i) => i !== last) });
+    await ctx.db.patch(id, { snoozed: undefined, ...await undoEvent(ctx, p, "snoozed") });
   },
 });
 
@@ -338,22 +569,44 @@ async function directionSummaryOf(ctx: QueryCtx, p: Doc<"pursuits">) {
   return d?.kind === "direction" ? (d.data.summary ?? null) : null;
 }
 
+// Resolve a link before opening the pursuit. The old /pursuits/[id] address needs only where to go, not the whole page.
+export const find = query({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const key = ctx.db.normalizeId("pursuits", id);
+    const p = key && await getInWorkspace(ctx, workspaceId, key);
+    return p ? { id: p._id, postingId: p.postingId ?? null, directionId: p.directionId ?? null } : null;
+  },
+});
+
+export const timeline = query({
+  args: { id: v.id("pursuits"), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { id, paginationOpts }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    return timelinePage(ctx, await own(ctx, workspaceId, id), paginationOpts);
+  },
+});
+
 // One pursuit for its page: its role (its brief, and whether the posting is still open; with no open role, the
 // company's and the direction's summaries instead), its company, status, path, steps, timeline (newest first), the
 // resume it uses (with no open role, its direction's resume as it shows, for the PDF), saved answers (newest first)
-// with the approved facts they cite, what was sent, and what its outreach step needs (whether contacts were found, and
+// with the stories (and, on answers from before, the approved facts) they cite, what was sent, and what its outreach
+// step needs (whether contacts were found, and
 // who the next message is for). Its notes are in notes.ts.
 export const get = query({
   args: { id: v.id("pursuits") },
   handler: async (ctx, { id }) => {
     const { workspaceId } = await requireWorkspace(ctx);
     const p = await own(ctx, workspaceId, id);
-    const posting = p.postingId ? await ctx.db.get(p.postingId) : null;
+    const posting = await matchingPosting(ctx, p);
     const resumeId = await resumeOf(ctx, p);
     const { rows: contacts, facts: outreach } = await contactsOf(ctx, p);
     const next = contacts.find((c) => c.draft && !(c.sent ?? []).some((s) => s.at >= c.draft!.at)) ?? contacts.find((c) => !(c.sent ?? []).length);
     const facts: Record<string, string> = {};
-    for (const factId of new Set((p.answers ?? []).flatMap((a) => a.factIds))) {
+    const answers = await answersOf(ctx, p);
+    const sent = await sentOf(ctx, p);
+    for (const factId of new Set(answers.flatMap((a) => a.factIds))) {
       const f = await ctx.db.get(factId as Id<"items">);
       if (f?.kind === "fact" && f.status === "approved" && f.workspaceId === workspaceId) facts[factId] = f.data.text;
     }
@@ -363,8 +616,9 @@ export const get = query({
       companyId: p.companyId,
       title: p.title,
       company: p.company,
-      url: posting?.url ?? null,
+      url: posting?.url || null,
       applyUrl: posting?.applyUrl ?? null,
+      savedPosting: posting && await savedPostingOf(ctx, p, posting),
       closed: !!posting?.closedAt,
       brief: posting?.brief ? { job: posting.brief.job, forYou: posting.brief.forYou } : null,
       direction: await directionOf(ctx, p, posting),
@@ -391,10 +645,17 @@ export const get = query({
       // With no open role: its direction's resume as it shows, for the PDF beside an outreach message.
       resume: !p.postingId && resumeId && !p.sent ? await shownFor(ctx, p, resumeId) : null,
       hasLetter: (await letterOf(ctx, p._id)) !== null,
-      answers: [...(p.answers ?? [])].reverse(),
+      answers: answers.reverse(),
       facts,
-      sent: p.sent ? { at: p.sent.at, resumeId: p.sent.resumeId ?? null, resume: p.sent.resume ?? null, letter: p.sent.letter ?? null } : null,
+      stories: (await storiesOf(ctx, workspaceId)).names,
+      sent: sent ? { at: sent.at, resumeId: sent.resumeId ?? null, resume: sent.resume ?? null, letter: sent.letter ?? null } : null,
+      // An internal move (their own answer, else told from their record), and what they know about it, each item at
+      // its place in the list (known.decide), with the last sorting run.
+      internal: { on: await internalOf(ctx, p), own: p.internal ?? null },
+      known: (p.known ?? []).map((k, at) => ({ at, kind: k.kind, text: k.text, about: k.about ?? null, name: k.name ?? null, state: k.state ?? null, read: !!k.noteId })),
+      knownLast: await knownLast(ctx, workspaceId, p._id),
       timeline: [...p.timeline].reverse(),
+      ...(p.eventNumber !== undefined ? { pagedTimeline: true } : {}),
       changedAt: p.changedAt,
       at: p.at,
     };

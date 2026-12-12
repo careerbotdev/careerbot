@@ -1,3 +1,4 @@
+import { syncSoon } from "./driveSoon";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -7,8 +8,10 @@ import { modelFor } from "./aiSettings";
 import { type ItemOf, itemsOf, STATUSES } from "./itemShapes";
 import { chatJson } from "./metering";
 import { replyOf, string } from "./replyJson";
-import { counted, sourceCheck } from "./recordContext";
+import { counted, FACTS_OFF, sourceCheck } from "./recordContext";
+import { factsOn } from "./factsSwitch";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
+import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
 
 // Same work: a project linked to a role often tells some of the same work as that role's facts (the repository and the
 // narrative each describe it). When a project is linked, and on request, the project's approved facts and the role's
@@ -63,10 +66,14 @@ async function sides(ctx: QueryCtx, workspaceId: Id<"workspaces">, projectKey: s
 }
 
 // Queue a search for one project, unless one is already waiting or going. Called when a project is linked (automatic),
-// and by start (theirs).
+// and by start (theirs). With facts off there's nothing to compare: a link starts nothing, and asking is refused.
 export async function queueSameWork(ctx: MutationCtx, workspaceId: Id<"workspaces">, projectKey: string, origin: "you" | "automatic") {
-  const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(100);
-  if (jobs.some((j) => j.kind === "sameWork" && j.args.projectKey === projectKey && (j.status === "queued" || j.status === "running"))) return null;
+  if (!factsOn()) {
+    if (origin === "you") throw new ConvexError(FACTS_OFF);
+    return null;
+  }
+  const active = await pendingJobsOfKind(ctx, workspaceId, "sameWork").filter((q) => q.eq(q.field("args.projectKey"), projectKey)).first();
+  if (active) return active.status === "paused" ? active._id : null;
   const jobId = await ctx.db.insert("jobs", { workspaceId, kind: "sameWork", args: { projectKey }, status: "queued", origin });
   await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
   return jobId;
@@ -163,9 +170,9 @@ export const last = query({
   args: {},
   handler: async (ctx) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    const jobs = await ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(200);
+    const jobs = await jobsOfKind(ctx, workspaceId, "sameWork").collect();
     const out: Record<string, { status: Doc<"jobs">["status"]; error: string | null }> = {};
-    for (const j of jobs) if (j.kind === "sameWork" && !out[j.args.projectKey]) out[j.args.projectKey] = { status: j.status, error: j.error ?? null };
+    for (const j of jobs) if (!out[j.args.projectKey]) out[j.args.projectKey] = { status: j.status, error: j.error ?? null };
     return out;
   },
 });
@@ -194,6 +201,7 @@ export const connect = mutation({
     for (const status of STATUSES)
       for (const f of await itemsOf(ctx, workspaceId, "fact", status))
         if (f._id !== fact._id && f.data.sameWorkAs?.factId === other._id) await ctx.db.patch(f._id, { data: without(f.data, "sameWorkAs") });
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -226,6 +234,7 @@ export const reopen = mutation({
     await ctx.db.patch(fact._id, {
       data: { ...data, sameWorkAs: { factId: otherId, lead }, keptSeparate: fact.data.keptSeparate?.filter((x) => x !== otherId), apartBecause: fact.data.apartBecause?.filter((a) => a.id !== otherId) },
     });
+    await syncSoon(ctx, workspaceId);
   },
 });
 
@@ -242,5 +251,6 @@ export const disconnect = mutation({
     const [project, role] = fact.projectKey ? [fact, other] : [other, fact];
     await ctx.db.patch(role._id, { data: without(role.data, "sameWork") });
     await ctx.db.patch(project._id, { data: { ...without(project.data, "sameWork"), keptSeparate: [...new Set([...(project.data.keptSeparate ?? []), String(role._id)])] } });
+    await syncSoon(ctx, workspaceId);
   },
 });

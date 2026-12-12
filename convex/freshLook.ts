@@ -3,7 +3,9 @@
 // rejecting it), or approving the project itself, gathers skills, tools and certifications (with at least one approved
 // fact) and looks for insights (with at least two). Approving a role from a story with no facts left waiting gathers
 // skills. Only a decision on something waiting counts: changing an approved item, or deciding it the same way again,
-// starts nothing. `open` comes from insights.freshLookOpen.
+// starts nothing. `open` comes from insights.freshLookOpen. With facts off (factsSwitch), nothing waits on facts:
+// approving a role or a project takes the whole fresh look, as does a finished story read (insights.afterRead).
+import { factsOn } from "./factsSwitch";
 
 export type FreshLookOpen = {
   // Facts waiting for review, per story (its id) and per project (its key, with whether the project is approved).
@@ -20,6 +22,10 @@ export function freshLook(deciding: Deciding[], open: FreshLookOpen | undefined)
   const none = { gathers: false, insights: false };
   if (!open) return none;
   const live = deciding.filter((d) => d.was !== "approved" && d.was !== d.to);
+  if (!factsOn()) {
+    const look = live.some((d) => (d.kind === "role" || d.kind === "project") && d.to === "approved");
+    return { gathers: look, insights: look };
+  }
   // A fact belongs to its story when it has one (as afterReview reads it), else to its project.
   const scope = (d: Deciding) => (d.narrativeId ? `story:${d.narrativeId}` : d.projectKey ? `project:${d.projectKey}` : null);
   const decided = new Map<string, number>();

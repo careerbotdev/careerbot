@@ -1,7 +1,9 @@
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { recordUsage, taskOf } from "./adminTotals";
 import { monthStart } from "./budgets";
+import { reach } from "./funnel";
 
 // Running totals the reports read (reports.ts), kept up where things happen, so a report reads a few rows per day or
 // month instead of every job, company, fact, resume or paid call a workspace ever had. Each row a count is about says
@@ -92,14 +94,13 @@ export async function tallyApproval(ctx: MutationCtx, item: Doc<"items">, next: 
   const counts = next === "approved";
   if (!metric || counts === !!item.tallied) return;
   await tally(ctx, item.workspaceId, metric, dayOf(Date.now()), counts ? 1 : -1);
+  if (counts && metric === "factsApproved") await reach(ctx, item.workspaceId, "firstFact");
   if (next) await ctx.db.patch(item._id, { tallied: counts || undefined });
 }
 
-// The task a call's purpose names, without its detail ("find companies: Sales" is "find companies").
-export const taskOf = (purpose: string) => purpose.split(":")[0].trim();
-
 // A settled call's cost goes onto the month (UTC) it started in, once (the row is marked inTotals).
 export async function addSpend(ctx: MutationCtx, row: Doc<"usage">) {
+  if (row.service === "openrouter") await recordUsage(ctx, row);
   if (row.inTotals || !(row.state === "settled" || row.state === undefined)) return;
   const key = { workspaceId: row.workspaceId, month: monthStart(row.at), service: row.service, task: taskOf(row.purpose), origin: row.origin, pursuitId: row.pursuitId, shard: Math.floor(Math.random() * SHARDS) };
   const usd = row.service === "openrouter" ? (row.costUsd ?? 0) : 0;

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { seedModelPrices } from "./modelPrices.testing";
-import { JEV_NONE, JEV_PICK, JEV_WORK, type SortMethod, sortRoles, type SortPosting } from "./roleSort";
+import { JEV_NONE, JEV_PICK, JEV_WORK, sortRoles, type SortPosting } from "./roleSort";
 import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
@@ -28,15 +28,20 @@ async function setup() {
     await ctx.db.insert("apiKeys", { workspaceId: w, service: "openrouter", sealed, last4: "test", setAt: 0 });
     await ctx.db.insert("budgets", { workspaceId: w, aiMonthlyUsd: 5, apolloMonthlyCredits: 0, apolloMode: "paused" });
     await ctx.db.insert("aiSettings", { workspaceId: w, task: "roleSort", model: "test/sorter" });
-    await ctx.db.insert("aiSettings", { workspaceId: w, task: "roleSortJev", model: "typesafe/jev-1.13" });
     return w;
   });
-  // sortRoles run in an action, with its results as a plain object (an action can't return a Map).
-  const sort = (method: SortMethod, postings: SortPosting[]) =>
-    t.action(async (ctx) => {
-      const r = await sortRoles(ctx, ws, method, postings, directions);
-      return { results: Object.fromEntries(r.results), costUsd: r.costUsd };
+  // sortRoles run in an action with `model` as the Sorting roles model, its results as a plain object (an action can't
+  // return a Map).
+  const sort = async (model: string, postings: SortPosting[]) => {
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("aiSettings").withIndex("by_workspace_task", (q) => q.eq("workspaceId", ws).eq("task", "roleSort")).unique();
+      await ctx.db.patch(row!._id, { model });
     });
+    return t.action(async (ctx) => {
+      const r = await sortRoles(ctx, ws, postings, directions);
+      return { results: Object.fromEntries(r.results), method: r.method, costUsd: r.costUsd };
+    });
+  };
   return { t, ws, sort };
 }
 
@@ -68,11 +73,12 @@ function stubModel(answer: (title: string) => string[] | undefined) {
   return sent;
 }
 
-test("the model sort gives each posting the directions named for it, in every batch, and never drops a posting the reply skipped", async () => {
+test("a chat model as the Sorting roles model gives each posting the directions named for it, in every batch, and never drops a posting the reply skipped", async () => {
   const { t, sort } = await setup();
   const sent = stubModel((title) => (title.startsWith("Skipped") ? undefined : title.startsWith("Chef") ? [] : title.startsWith("Odd") ? ["d9", "d2"] : ["d1"]));
   const postings = [...Array.from({ length: 10 }, (_, i) => posting(`p${i}`, `Account Executive ${i}`)), posting("chef", "Chef"), posting("odd", "Odd one"), posting("skip", "Skipped")];
-  const out = await sort("model", postings);
+  const out = await sort("test/sorter", postings);
+  expect(out.method).toBe("model");
   expect(sent).toHaveLength(2);
   for (let i = 0; i < 10; i++) expect(out.results[`p${i}`]).toEqual(["dir-sales"]);
   expect(out.results.chef).toEqual([]);
@@ -85,7 +91,7 @@ test("the model sort gives each posting the directions named for it, in every ba
   ]);
 });
 
-test("the Jev sort sorts out a role Jev is nearly sure fits no direction, and sends the rest to each direction it gave a chance", async () => {
+test("a decision model as the Sorting roles model (Jev) sorts out a role it is nearly sure fits no direction, and sends the rest to each direction it gave a chance", async () => {
   const { t, sort } = await setup();
   // Per title: yes to "is its work d1's / d2's", and the pick among d1, d2 and none.
   const answers: Record<string, { work: [number, number]; pick: { d1: number; d2: number; none: number } }> = {
@@ -105,7 +111,8 @@ test("the Jev sort sorts out a role Jev is nearly sure fits no direction, and se
     });
   });
   vi.stubGlobal("fetch", fetchMock);
-  const out = await sort("jev", Object.keys(answers).map((title) => posting(title, title)));
+  const out = await sort("typesafe/jev-1.13", Object.keys(answers).map((title) => posting(title, title)));
+  expect(out.method).toBe("decision");
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(Array(4).fill("https://openrouter.ai/api/alpha/decisions"));
   expect(out.results).toEqual({ "Account Executive": ["dir-sales"], Chef: [], Gardener: ["dir-sales", "dir-ops"], Clerk: [] });
   expect(await t.run((ctx) => ctx.db.query("usage").collect())).toMatchObject([{ purpose: "role sort", model: "typesafe/jev-1.13", ok: true }]);

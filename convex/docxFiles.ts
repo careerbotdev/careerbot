@@ -5,7 +5,7 @@
 // stop); real list bullets; Arial. US Letter, 0.75in margins. Sizes are the sketch's px at 96dpi.
 import { AlignmentType, BorderStyle, Document, ExternalHyperlink, LevelFormat, Packer, Paragraph, Tab, TabStopType, TextRun } from "docx";
 import type { DocContent } from "./drivePaths";
-import { type Contact, contactLine, dateLabel, type Entry, shortUrl, type ResumeDoc } from "./resumeDoc";
+import { type Contact, contactLine, dateLabel, educationDates, educationDegree, type Entry, shortUrl, type ResumeDoc } from "./resumeDoc";
 
 // A Doc's content as the Word document Drive turns into a Google Doc (the same one Download Word saves, and the one an
 // export carries).
@@ -65,6 +65,7 @@ const paragraphs = (text: string) =>
 export function resumeDocx(doc: ResumeDoc, contact: Contact | null) {
   const body: Paragraph[] = [...top(contact)];
   if (doc.summary) body.push(heading("Summary"), new Paragraph({ children: [run(doc.summary, { size: 13 })] }));
+  if (doc.highlights?.length) body.push(heading("Highlights"), ...doc.highlights.map((b) => bullet(b.text)));
   body.push(heading("Experience"));
   let prev = "";
   doc.experience.forEach((e, i) => {
@@ -95,6 +96,16 @@ export function resumeDocx(doc: ResumeDoc, contact: Contact | null) {
         ...p.bullets.map((b) => bullet(b.text)),
       ),
     );
+  }
+  if (doc.education?.length) {
+    body.push(heading("Education"));
+    doc.education.forEach((ed, i) => {
+      const sub = [educationDegree(ed), ed.location].filter(Boolean).join(" · ");
+      body.push(
+        titled(ed.school, educationDates(ed), { before: i > 0 ? tw(12) : 0, after: sub ? tw(2) : tw(6) }),
+        ...(sub ? [new Paragraph({ spacing: { after: tw(6) }, children: [run(sub, { size: 13 })] })] : []),
+      );
+    });
   }
   if (doc.skills.length) {
     body.push(heading("Skills"));

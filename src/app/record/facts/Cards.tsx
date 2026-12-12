@@ -12,12 +12,13 @@ import { ReasonField } from "@/components/ReasonField";
 import { type ReviewAction, ReviewActions, type ReviewAside, ReviewCard, ReviewStatement, ReviewUpdate, useReviewKeys } from "@/components/ReviewCard";
 import { useSmall } from "@/components/useSmall";
 import { EXPLAIN, useFactActions } from "./actions";
-import { act, type Card, cardsOf, type Fact, FREE_UNDO, monthDay, type Owner, PICKS, type RecordData, roleName, short, sourceLine, sourcesOf, useRecord } from "./shared";
+import { act, type Card, cardsOf, COMBINE_UNDO, type Fact, FREE_UNDO, monthDay, type Owner, PICKS, projectOf, type RecordData, roleName, short, sourceLine, sourcesOf, useRecord } from "./shared";
 import { WordsField } from "./WordsField";
 
 // The decisions waiting on a role's or project's facts, one card at a time with its position: a rewrite to approve,
-// a new fact, the same work told by a project and its role (Connect or Keep separate), two facts that say the same
-// thing (Merge or Keep both). A, E, R, C and M decide the card shown while no fact is open beside it; a negative
+// a new fact, the same work told by a project and its role (Connect or Keep separate), facts that tell one story
+// (Combine, Edit the combined wording, or Keep separate), two facts that say the same thing (Merge or Keep both).
+// A, E, R, C and M decide the card shown while no fact is open beside it; a negative
 // decision runs at once with Undo, and its "with a note" entry in ⋯ asks why in the card first and sends it with its
 // reason. On a phone the card's moves go to the bottom bar.
 export function FactCards({ owner, open, onOpen }: { owner: Owner; open?: string | null; onOpen?: (factId: string) => void }) {
@@ -87,6 +88,10 @@ function OneCard({
   const connect = useMutation(api.sameWork.connect);
   const keepSeparate = useMutation(api.sameWork.keepSeparate);
   const reopenSameWork = useMutation(api.sameWork.reopen);
+  const combine = useMutation(api.combine.accept);
+  const undoCombine = useMutation(api.combine.undo);
+  const keepApart = useMutation(api.combine.keepSeparate);
+  const reopenCombine = useMutation(api.combine.reopen);
 
   const id = f.id;
   const sug = f.data.suggestion;
@@ -102,9 +107,12 @@ function OneCard({
   let aside: ReviewAside | undefined;
   let more: MenuEntry[] = onOpen ? [openSources] : [];
   let why: { decision: string; picks: string[]; run: (reason?: string) => void } | undefined;
-  let edit: { initial: string } | undefined;
+  // What Edit saves: the fact in their words (approved), unless the card says otherwise.
+  let edit: { initial: string; label?: string; save?: string; note?: string; onSave?: (text: string) => void } | undefined;
   const other: Record<string, () => void> = {};
-  const rejectNow = () => why?.run();
+  // A negative decision with no reason to give runs this instead of `why`.
+  let rejectRun: (() => void) | undefined;
+  const rejectNow = () => (rejectRun ? rejectRun() : why?.run());
 
   const addContext: ReviewAside = { label: "Add context", icon: "builtOn", detail: EXPLAIN.rewrite.detail, note: cost, onSelect: () => setMode("context") };
   const editAction: ReviewAction = { label: "Edit", keys: "E", detail: EXPLAIN.edit.detail, note: approvedNote, onSelect: () => setMode("edit") };
@@ -160,6 +168,35 @@ function OneCard({
     ];
     other.c = actions[0].onSelect;
     more = onOpen ? [{ ...openSources, label: "Sources of this fact", onSelect: () => onOpen(onRole ? roleFact.id : id) }] : [];
+  } else if (card.type === "combine") {
+    const role = r.roles.find((x) => x.roleKey === f.roleKey);
+    kind = "Tells one story";
+    context = f.projectKey ? projectOf(r, f)?.data.name : role ? roleName(role) : undefined;
+    body = (
+      <div className="flex flex-col gap-4">
+        <Pair r={r} rows={[f, ...card.others].map((x): [null, Fact] => [null, x])} />
+        <div className="flex flex-col gap-1 border-t pt-3">
+          <span className="text-body-sm leading-body-sm text-muted">Combined</span>
+          <p className="text-body-md leading-body-md text-text">{card.text}</p>
+        </div>
+      </div>
+    );
+    const run = (text?: string) => act(combine({ id, text }), `Combined: ${short(text ?? card.text)}`, "approve", () => undoCombine({ id }));
+    edit = { initial: card.text, label: "The combined fact", save: "Save and combine", note: COMBINE_UNDO, onSave: run };
+    rejectRun = () => act(keepApart({ id }), "Kept separate", "reject", () => reopenCombine({ id }));
+    actions = [
+      {
+        label: "Combine",
+        keys: "M",
+        intent: "approve",
+        detail: "One fact in the combined wording, approved, with every fact’s sources and history. A resume’s lines resting only on them become one; a line that also rests on other facts stays, marked changed for Update lines.",
+        note: COMBINE_UNDO,
+        onSelect: () => run(),
+      },
+      { label: "Edit", keys: "E", detail: "Your wording for the combined fact, combined as you write it.", note: COMBINE_UNDO, onSelect: () => setMode("edit") },
+      { label: "Keep separate", keys: "R", intent: "reject", detail: "They tell different stories; Find duplicates doesn’t suggest them together again.", note: FREE_UNDO, onSelect: rejectNow },
+    ];
+    other.m = actions[0].onSelect;
   } else if (card.type === "duplicate") {
     const twin = card.other;
     const role = r.roles.find((x) => x.roleKey === f.roleKey);
@@ -232,14 +269,15 @@ function OneCard({
       />
     ) : mode === "edit" && edit ? (
       <WordsField
-        label="The fact"
+        label={edit.label ?? "The fact"}
         initial={edit.initial}
-        save="Save and approve"
+        save={edit.save ?? "Save and approve"}
         detail={EXPLAIN.edit.detail}
-        note={approvedNote}
+        note={edit.note ?? approvedNote}
         onSave={(text) => {
           done();
-          a.edit(text);
+          if (edit!.onSave) edit!.onSave(text);
+          else a.edit(text);
         }}
         onCancel={done}
       />

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { api } from "../../convex/_generated/api";
 import type { NotAllowed } from "../../convex/allowlist";
+import { dollars } from "../../convex/prices";
 import { ErrorLine } from "@/components/Field";
 import { DemoEntry } from "./demo/DemoEntry";
 import { InviteScreen } from "./InviteSignIn";
@@ -14,8 +15,8 @@ import { SelfHostedSignIn } from "./SelfHostedSignIn";
 import { Analytics } from "./site/Analytics";
 import { Tag } from "./site/Tag";
 import { WAITLIST_ID, Waitlist } from "./site/Waitlist";
-import { INVITE, SIGN_IN } from "./site/words";
-import { linkLook, OAuthButtons, type OAuthProvider, SignInFrame, SignInHeading } from "./signInParts";
+import { INVITE, PRICING, SIGN_IN } from "./site/words";
+import { Agreement, linkLook, OAuthButtons, type OAuthProvider, SignInFrame, SignInHeading } from "./signInParts";
 
 // The signed-out screen. On careerbot.dev (Sign in in Paper's Website v3 — Calm) the hosted version is invite-only, so
 // it says so, and offers the ways to sign in this deployment has set up (Google, GitHub; convex/auth.ts), and the
@@ -59,6 +60,11 @@ export function SignIn() {
   // careerbot.dev's invite links (/invite/<token>) show the invite instead.
   const token = !SELF_HOSTED && !DEMO && path.startsWith("/invite/") ? path.slice("/invite/".length) : null;
   const invite = useQuery(api.invites.lookup, token ? { token } : "skip");
+  const signups = useQuery(api.platform.signupMode, SELF_HOSTED || DEMO ? "skip" : {});
+  // Signing up from the pricing page: the plan chosen (?plan=), while it's on offer.
+  const [planId] = useState(() => (typeof location === "undefined" ? null : new URLSearchParams(location.search).get("plan")));
+  const offered = useQuery(api.plans.offered, planId && signups === "open" ? {} : "skip");
+  const chosen = offered?.find((p) => p.id === planId);
   const [failed, setFailed] = useState(false);
   const [going, setGoing] = useState<OAuthProvider>();
   const go = (provider: OAuthProvider) => {
@@ -75,7 +81,16 @@ export function SignIn() {
   if (token) return <InviteScreen invite={invite} notAllowed={notAllowed} methods={methods} failed={failed} going={going} onSignIn={go} onTryAnother={() => setRefused(null)} />;
   return (
     <>
-      <SignInScreen notAllowed={notAllowed} methods={methods} failed={failed} going={going} onSignIn={go} onTryAnother={() => setRefused(null)} />
+      <SignInScreen
+        notAllowed={notAllowed}
+        methods={methods}
+        failed={failed}
+        going={going}
+        open={signups === "open"}
+        plan={chosen && { name: chosen.name, price: chosen.price }}
+        onSignIn={go}
+        onTryAnother={() => setRefused(null)}
+      />
       {path === "/sign-in" && <Analytics />}
     </>
   );
@@ -86,6 +101,8 @@ export function SignInScreen({
   methods,
   failed = false,
   going,
+  open = false,
+  plan,
   onSignIn,
   onTryAnother,
 }: {
@@ -94,26 +111,40 @@ export function SignInScreen({
   methods: readonly string[] | undefined;
   failed?: boolean;
   going?: OAuthProvider;
+  // Sign-ups are open (platform.signupMode): anyone may sign up.
+  open?: boolean;
+  // Signing up for a plan chosen on the pricing page.
+  plan?: ChosenPlan;
   onSignIn: (provider: OAuthProvider) => void;
   onTryAnother: () => void;
 }) {
   return (
     <SignInFrame>
       {notAllowed ? (
-        <NotInvited email={notAllowed.email} suspended={notAllowed.reason === "suspended"} onTryAnother={onTryAnother} />
+        <NotInvited email={notAllowed.email} reason={notAllowed.reason} onTryAnother={onTryAnother} />
       ) : (
-        <Providers methods={methods} failed={failed} going={going} onSignIn={onSignIn} />
+        <Providers methods={methods} failed={failed} going={going} open={open} plan={plan} onSignIn={onSignIn} />
       )}
     </SignInFrame>
   );
 }
 
-function Providers({ methods, failed, going, onSignIn }: { methods: readonly string[] | undefined; failed: boolean; going?: OAuthProvider; onSignIn: (provider: OAuthProvider) => void }) {
+type ChosenPlan = { name: string; price: { cents: number; interval: "month" | "year" } | null };
+
+function Providers({ methods, failed, going, open, plan, onSignIn }: { methods: readonly string[] | undefined; failed: boolean; going?: OAuthProvider; open: boolean; plan?: ChosenPlan; onSignIn: (provider: OAuthProvider) => void }) {
   return (
     <div className="flex w-full max-w-100 flex-col items-start">
-      <Tag icon="inviteOnly">{SIGN_IN.tag}</Tag>
-      <SignInHeading>{SIGN_IN.heading}</SignInHeading>
-      <p className="pt-3 text-site-body-lg-sm leading-site-body-lg-sm text-muted">{SIGN_IN.body}</p>
+      <Tag icon="inviteOnly">{open ? SIGN_IN.open.tag : SIGN_IN.tag}</Tag>
+      <SignInHeading>{open ? SIGN_IN.open.heading : SIGN_IN.heading}</SignInHeading>
+      <p className="pt-3 text-site-body-lg-sm leading-site-body-lg-sm text-muted">{open ? SIGN_IN.open.body : SIGN_IN.body}</p>
+      {open && plan && (
+        <p className="flex min-h-11 flex-wrap items-center gap-x-1.5 pt-5 text-site-note leading-site-note text-muted">
+          {SIGN_IN.open.plan(plan.name, plan.price && `${dollars(plan.price.cents)} ${PRICING.per[plan.price.interval]}`)}
+          <a href="/pricing" className={linkLook}>
+            {SIGN_IN.open.change}
+          </a>
+        </p>
+      )}
       {failed && (
         <div className="pt-6">
           <ErrorLine>Sign-in didn’t work. Try again.</ErrorLine>
@@ -126,22 +157,26 @@ function Providers({ methods, failed, going, onSignIn }: { methods: readonly str
       )}
       <div className={`w-full ${failed ? "pt-4" : "pt-8"}`}>
         <OAuthButtons methods={methods} going={going} invited onSignIn={onSignIn} />
+        <Agreement />
       </div>
-      <p className="flex min-h-11 flex-wrap items-center gap-x-1.5 pt-5 text-site-note leading-site-note text-muted">
-        {SIGN_IN.waitlist.ask}
-        <a href={`/#${WAITLIST_ID}`} className={linkLook}>
-          {SIGN_IN.waitlist.link}
-        </a>
-      </p>
+      {!open && (
+        <p className="flex min-h-11 flex-wrap items-center gap-x-1.5 pt-5 text-site-note leading-site-note text-muted">
+          {SIGN_IN.waitlist.ask}
+          <a href={`/#${WAITLIST_ID}`} className={linkLook}>
+            {SIGN_IN.waitlist.link}
+          </a>
+        </p>
+      )}
     </div>
   );
 }
 
-// The account came back refused: the waitlist, with its email filled in when the provider gave one; or, for a
-// suspended account, only that.
-function NotInvited({ email, suspended, onTryAnother }: { email: string | null; suspended: boolean; onTryAnother: () => void }) {
+// The account came back refused: the waitlist, with its email filled in when the provider gave one (said as how people
+// get in, when sign-ups are by waitlist); or, for a suspended account, only that.
+function NotInvited({ email, reason, onTryAnother }: { email: string | null; reason: NotAllowed["reason"]; onTryAnother: () => void }) {
   const [joined, setJoined] = useState(false);
-  const words = suspended ? INVITE.suspended : SIGN_IN.notInvited;
+  const suspended = reason === "suspended";
+  const words = suspended ? INVITE.suspended : reason === "waitlist" ? SIGN_IN.waitlisted : SIGN_IN.notInvited;
   return (
     <div role="alert" className="flex w-full max-w-110 flex-col items-start">
       <Tag icon="inviteOnly">{SIGN_IN.tag}</Tag>

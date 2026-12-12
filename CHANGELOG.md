@@ -2,6 +2,751 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.45.0 · 2026-12-12
+
+Resumes now include Highlights and Education sections, backed by a dedicated Education view in your Record and exported across every format. You can also revise an entire resume by conversation, compare each draft side by side before keeping it, and save new context as stories.
+
+### New
+
+- Add Highlights and Education sections to resumes (with a new Record > Education page) and a Revise conversation pane for whole-resume revisions.
+
+All releases: https://careerbot.dev/changelog#v0.45.0
+
+## 0.44.1 · 2026-12-12
+
+Hardens workspace import spending checks, Apollo key switching, resume quote checks, job limit verdicts and paused-work retries. Fixes broken company links, export error messages and self-hosted OAuth discovery routes.
+
+### Fixed
+
+- Hardens workspace import spending checks, Apollo key switching, resume quote checks, job limit verdicts, paused-work retries and broken company links.
+
+All releases: https://careerbot.dev/changelog#v0.44.1
+
+## 0.44.0 · 2026-12-12
+
+Save a job posting for interview prep, check the evidence behind rewritten lines and recover an unfinished story on this device.
+
+### New
+
+- Paste a job description or link, attach it to an existing pursuit and share the saved version with your chat for interview prep.
+- Recover unfinished stories on this device without silently replacing a newer save.
+
+### Better
+
+- Long pursuit timelines and resume editing histories now load in smaller groups.
+- The public site loads without the workspace menus, and resume downloads load their tools only when you need them.
+
+### Fixed
+
+- Rewritten summaries and bullets must quote current evidence, and undoing a direction merge restores the voice and length you chose.
+
+All releases: https://careerbot.dev/changelog#v0.44.0
+
+## 0.43.0 · 2026-12-12
+
+See which funds are still available while CareerBot works. Job searches, payments and reports now keep better track of work in progress.
+
+### Better
+
+- Review reads only the decisions you open, and people and spending reports load in smaller groups.
+
+### Fixed
+
+- AI balances now distinguish money spent from money held by running work, and a delayed payment can’t add credit twice.
+- GitHub and Google Drive setup links work only once, and simultaneous searches keep each person’s job titles separate.
+
+All releases: https://careerbot.dev/changelog#v0.43.0
+
+## 0.42.0 · 2026-12-12
+
+See how a role fits your experience and where it conflicts with your limits. Connected chats can prepare for an interview using the pursuit and job details you allow.
+
+### New
+
+- Connected chats can prepare for interviews using the pursuit and job details you choose to share.
+
+### Better
+
+- You can see when a role fits your experience but conflicts with your limits or needs a closer look.
+
+### Fixed
+
+- When a posting moves, its new location replaces old workplace details without losing the assessment.
+
+All releases: https://careerbot.dev/changelog#v0.42.0
+
+## 0.41.0 · 2026-12-12
+
+A broken link now offers a way back to your pursuits. Job board checks handle slow or incomplete listings without treating them as the full list.
+
+### Better
+
+- Broken links to roles and pursuits now offer a way back to your list.
+
+### Fixed
+
+- Incomplete replies from job boards no longer count as complete lists of openings.
+
+All releases: https://careerbot.dev/changelog#v0.41.0
+
+## 0.40.1 · 2026-12-12
+
+Choose approved tools and certifications for your resume, and share your full goals with connected chats. Save a story with Ctrl+S or Command+S.
+
+### Fixed
+
+- You can add approved tools and certifications to resumes, and connected chats get your full goals.
+- Ctrl+S saves a story, and failed downloads and connection changes show what went wrong.
+
+All releases: https://careerbot.dev/changelog#v0.40.1
+
+## 0.40.0 · 2026-12-11
+
+Paused work waits for your budget without starting a second copy. You can resume an answer or cancel it and keep your next question.
+
+### Better
+
+- Resume or cancel a paused question without losing what you typed next.
+
+### Fixed
+
+- Job board checks continue when Apollo stops returning listings, and Activity shows why.
+- Lowering your AI budget now applies to workers already checking roles, and retries count separately.
+
+All releases: https://careerbot.dev/changelog#v0.40.0
+
+## 0.39.0 · 2026-12-11
+
+Claude and ChatGPT can now show which stories support their suggestions. You choose whether to share positioning, jobs, pursuit notes, resumes and cover letters.
+
+### Better
+
+- Connected chats can find the stories behind your experience, and you can choose to share positioning, job rankings, pursuit notes, resumes and cover letters.
+
+All releases: https://careerbot.dev/changelog#v0.39.0
+
+## 0.38.3 · 2026-12-11
+
+The keys careerbot.dev runs on now live in a secrets manager the maintainer runs himself. Nothing changes for you.
+
+### Better
+
+- The keys careerbot.dev runs on now live in an open-source secrets manager the maintainer runs himself; nothing changes for you.
+
+All releases: https://careerbot.dev/changelog#v0.38.3
+
+## 0.38.2 · 2026-11-19
+
+A resume aimed at a career change now says the move up front in its summary. Tailored resumes keep the projects that show what the posting asks for.
+
+### Better
+
+- A resume aimed at a career change says the move up front in its summary, and tailored resumes keep the projects that show what the posting asks for.
+
+All releases: https://careerbot.dev/changelog#v0.38.2
+
+## 0.38.1 · 2026-11-18
+
+Older notes CareerBot made under one shared title now get titles that say what each holds when they're offered to a job's story. A note you keep as a note stays under that job's story.
+
+### Fixed
+
+- Older notes CareerBot made under one shared title are renamed for what each holds when they're offered to a job's story.
+
+All releases: https://careerbot.dev/changelog#v0.38.1
+
+## 0.38.0 · 2026-11-18
+
+New work about a job now goes at the end of that job's story for you to take or leave, and its notes sit under it with real titles. A project's story no longer calls a repository deployed just because it's set up to deploy.
+
+### New
+
+- New work about a job goes at the end of that job's story for you to take or leave, and notes about a job sit under its story with a title.
+
+### Fixed
+
+- A project's story no longer says it was deployed just because the repository is set up to deploy.
+
+All releases: https://careerbot.dev/changelog#v0.38.0
+
+## 0.37.1 · 2026-11-18
+
+Your stories are now your record: CareerBot reads them whole instead of cutting them into facts, and every resume line, letter and answer quotes the words it rests on. The self-hosted images build again.
+
+### Fixed
+
+- The self-hosted images build again after a test tool's local patch was removed.
+
+All releases: https://careerbot.dev/changelog#v0.37.1
+
+## 0.37.0 · 2026-11-18
+
+Your stories are now your record: CareerBot reads them whole instead of cutting them into facts, and every resume line, letter and answer quotes the words it rests on. Changing a story flags the lines that quote it, and each repository project gets a story of its own.
+
+### Better
+
+- Your stories are your record: resumes, letters and answers quote their exact words, and changing a story flags the lines that quote it.
+
+### Fixed
+
+- Background-job tests no longer fail at random on a slow build machine, so releases aren't held up for nothing.
+
+All releases: https://careerbot.dev/changelog#v0.37.0
+
+## 0.36.3 · 2026-11-18
+
+The self-host upgrade check now updates from the last release that actually published. One failed release no longer blocks the next.
+
+### Fixed
+
+- The self-host upgrade check now updates from the last release that actually published, so one failed release no longer blocks the next.
+
+All releases: https://careerbot.dev/changelog#v0.36.3
+
+## 0.36.2 · 2026-11-18
+
+A long background job no longer fails its test on a slow build machine, which had been holding up releases. This release also carries the tightened Update story rule.
+
+### Fixed
+
+- A long background job no longer fails its test on a slow build machine, which had been holding up releases.
+
+All releases: https://careerbot.dev/changelog#v0.36.2
+
+## 0.36.1 · 2026-11-17
+
+Update story now changes a story only where a corrected fact differs in substance. Your own hedges, plainer verbs and extra detail stay as you told them.
+
+### Fixed
+
+- While a story's changes are being saved or left, the other button and the tick boxes wait, so the two can't be pressed at once.
+- Update story now changes a story only where a corrected fact differs in substance, and keeps your own hedges, plainer verbs and extra detail.
+
+All releases: https://careerbot.dev/changelog#v0.36.1
+
+## 0.36.0 · 2026-11-17
+
+A story now says when facts you corrected differ from it. Update story suggests the passages to change, in your own voice, for you to take or leave.
+
+### New
+
+- A story now says when your corrected facts differ from it, and Update story writes those corrections into it for you to take or leave.
+
+All releases: https://careerbot.dev/changelog#v0.36.0
+
+## 0.35.0 · 2026-11-17
+
+The resume writer now reads your stories, takes them as true and writes from them as well as your facts. One short rule replaces the long list of things a writer must not say.
+
+### Better
+
+- The resume writer now reads your stories, takes them as true and writes from them as well as your facts, under one short rule in place of a long list of don'ts.
+
+All releases: https://careerbot.dev/changelog#v0.35.0
+
+## 0.34.1 · 2026-11-16
+
+The address to connect Claude or ChatGPT is now CareerBot's own, careerbot.dev/mcp. Copy it from Settings, Connections.
+
+### Better
+
+- The address to connect Claude or ChatGPT is CareerBot's own (careerbot.dev/mcp), not the database's.
+
+All releases: https://careerbot.dev/changelog#v0.34.1
+
+## 0.34.0 · 2026-11-16
+
+Your own Claude or ChatGPT chats can now read your record, stories and goals, so you can write a resume or letter with them there. Add CareerBot as a connector with the address in Settings, Connections, and disconnect it there any time.
+
+### New
+
+- Your own Claude or ChatGPT chats can read your record, stories and goals once you add CareerBot as a connector (Settings, Connections).
+
+All releases: https://careerbot.dev/changelog#v0.34.0
+
+## 0.33.3 · 2026-11-16
+
+A note about a job already in your record no longer adds a second copy of the job. A fact now keeps the problem its work solved.
+
+### Fixed
+
+- A fact now keeps the problem its work solved, where an older rule sent every "why" to background notes.
+- A note about a job already in your record no longer adds a second copy of the job, and only asks you to review what's new.
+
+All releases: https://careerbot.dev/changelog#v0.33.3
+
+## 0.33.2 · 2026-11-16
+
+What you know now keeps a piece of work together as one story. Each fact read from your notes says what the work was and why, in an editor's words.
+
+### Fixed
+
+- What you know keeps a piece of work together as one story, and each fact read from your notes now says what the work was and why.
+
+All releases: https://careerbot.dev/changelog#v0.33.2
+
+## 0.33.1 · 2026-11-16
+
+A resume line now joins facts only when they tell one piece of work. Separate work stays on separate lines.
+
+### Better
+
+- A resume line joins facts only when they tell one piece of work, and keeps separate work on separate lines.
+
+All releases: https://careerbot.dev/changelog#v0.33.1
+
+## 0.33.0 · 2026-11-16
+
+Resumes, letters and messages now follow one rule: state your numbers plainly and use the strongest verb your facts support. Two older rules that disagreed about hedges are gone.
+
+### Better
+
+- Resumes, letters and messages state your numbers plainly and use the strongest verb your facts support, under one rule where two disagreed.
+
+All releases: https://careerbot.dev/changelog#v0.33.0
+
+## 0.32.3 · 2026-11-16
+
+Resumes now give older jobs two to four lines and never one alone. Write it for this resume reads the posting and direction the resume is aimed at.
+
+### Better
+
+- Write it for this resume now reads the posting and direction the resume is aimed at, so the line leads with what that reader cares about.
+- Resumes give older jobs two to four lines, never one alone, and a tailored resume no longer shrinks them to a line.
+
+All releases: https://careerbot.dev/changelog#v0.32.3
+
+## 0.32.2 · 2026-11-15
+
+Deleting a story or note now also removes a change it proposed to a job you already approved. Before, that change stayed in Review with nothing behind it.
+
+### Fixed
+
+- Deleting a story or note now also removes a change it proposed to a job you already approved, instead of leaving it in Review.
+
+All releases: https://careerbot.dev/changelog#v0.32.2
+
+## 0.32.1 · 2026-11-15
+
+What you know now files your strengths under the pursuit and sends what you approve for your record as one note. A resume tailored for an internal move is written for colleagues who can check it.
+
+### Better
+
+- A resume tailored for an internal move is written for colleagues who can check it, and offers no other title for the job you hold there.
+
+### Fixed
+
+- What you know files your strengths under the pursuit, not your record, and sends what you approve for your record as one note.
+
+All releases: https://careerbot.dev/changelog#v0.32.1
+
+## 0.32.0 · 2026-11-15
+
+A pursuit at the company you work at is now an internal move. Say what you know as an insider, approve how each part is used, and Ask about this role advises you as a colleague.
+
+### New
+
+- A pursuit at the company you work at now is an internal move, where you can say what you know and approve what’s used.
+
+All releases: https://careerbot.dev/changelog#v0.32.0
+
+## 0.31.0 · 2026-11-15
+
+Making the company you work at now a Target or Maybe counts as an internal move. A limit ruling out your past employers no longer counts against it or its roles.
+
+### New
+
+- Making the company you work at now a Target or Maybe is an internal move, so a limit ruling out past employers no longer counts against it.
+
+All releases: https://careerbot.dev/changelog#v0.31.0
+
+## 0.30.1 · 2026-11-15
+
+A company you just made a Target, or checked roles for, is now filled in ahead of the others waiting. Nothing else changes.
+
+### Fixed
+
+- A company you just made a Target or checked roles for is now filled in ahead of the others waiting.
+
+All releases: https://careerbot.dev/changelog#v0.30.1
+
+## 0.30.0 · 2026-11-15
+
+CareerBot now reads DirectEmployers career sites, which many large employers and their parent groups use. A company you add by hand and make a Target now has its details filled in and its roles read right away.
+
+### New
+
+- CareerBot now reads DirectEmployers career sites, and a company you add by hand and make a Target has its details filled in and its roles read right away.
+
+All releases: https://careerbot.dev/changelog#v0.30.0
+
+## 0.29.9 · 2026-11-15
+
+The changelog no longer names a specific company as an example. No change to how CareerBot works.
+
+### Fixed
+
+- The changelog no longer names a specific company as an example.
+
+All releases: https://careerbot.dev/changelog#v0.29.9
+
+## 0.29.8 · 2026-11-15
+
+Companies known by a brand site now come up in the suggestions as you type a company you like. Pick one and it shows in your companies right away.
+
+### Fixed
+
+- Companies known by a brand site now come up in the suggestions as you type a company you like.
+
+All releases: https://careerbot.dev/changelog#v0.29.8
+
+## 0.29.7 · 2026-11-13
+
+A company you pick under Companies you like now shows in your companies right away, ready to rate. Companies you liked before show up too.
+
+### Fixed
+
+- A company you add under Companies you like now shows in your companies right away, ready to rate, instead of only after the next search.
+
+All releases: https://careerbot.dev/changelog#v0.29.7
+
+## 0.29.6 · 2026-11-10
+
+Facts you approve while insights are being looked for are no longer missed. The look runs again once the current one ends.
+
+### Fixed
+
+- Facts you approve while insights are being looked for are no longer missed, because the look runs again once the current one ends.
+
+All releases: https://careerbot.dev/changelog#v0.29.6
+
+## 0.29.5 · 2026-11-10
+
+A tailored resume now shows when its own last tailoring failed. A Find duplicates run waiting for budget isn't started twice.
+
+### Fixed
+
+- A tailored resume shows when its own last tailoring failed, and a Find duplicates run waiting for budget isn't started twice.
+
+All releases: https://careerbot.dev/changelog#v0.29.5
+
+## 0.29.4 · 2026-11-09
+
+Different resumes and combines can now be written at the same time. Only a second run on the same resume or the same facts waits.
+
+### Fixed
+
+- Different resumes and combines can now be written at the same time; only a second run on the same resume or the same facts waits.
+
+All releases: https://careerbot.dev/changelog#v0.29.4
+
+## 0.29.3 · 2026-11-07
+
+A resume line's actions now float in a small toolbar on hover, so nothing on the page moves. Toolbars stay out of the way while you drag a line.
+
+### Better
+
+- A resume line's actions now float in a small toolbar on hover, so nothing on the page moves, and they stay out of the way while you drag.
+
+All releases: https://careerbot.dev/changelog#v0.29.3
+
+## 0.29.2 · 2026-11-07
+
+A resume no longer says a fact was removed when it was merged or combined into another. Resumes already showing that note clear on their own.
+
+### Fixed
+
+- A resume no longer says a fact was removed when it was merged or combined into another, including resumes already showing it.
+
+All releases: https://careerbot.dev/changelog#v0.29.2
+
+## 0.29.1 · 2026-11-07
+
+Undoing a combine now has positioning and posting requirements rest on every fact again. Nothing is left citing only the reverted fact.
+
+### Fixed
+
+- Undoing a combine now has positioning and posting requirements rest on every fact again, so nothing cites only the reverted one.
+
+All releases: https://careerbot.dev/changelog#v0.29.1
+
+## 0.29.0 · 2026-11-07
+
+Facts that tell one story can now be combined into one, suggested by Find duplicates or picked with Combine with…, and each resume then shows that story in one line. New records stop splitting one story into facts that lean on each other.
+
+### New
+
+- Combine facts that tell one story into one fact, suggested by Find duplicates or picked by you, so each resume shows that story in one line.
+
+All releases: https://careerbot.dev/changelog#v0.29.0
+
+## 0.28.0 · 2026-11-07
+
+Remove takes a resume line out with no gap left, and its facts go back under Add a line. Hide still keeps a line struck through to bring back.
+
+### New
+
+- Remove takes a resume line out with no gap left and puts its facts back under Add a line, while Hide still keeps a line struck through.
+
+All releases: https://careerbot.dev/changelog#v0.28.0
+
+## 0.27.1 · 2026-11-07
+
+Choose under Projects now lists every approved project, including ones hidden on every resume. Turn one on and it shows when the resume is written again.
+
+### Fixed
+
+- A project hidden on every resume now still shows under Choose on each one, so you can turn it back on there.
+
+All releases: https://careerbot.dev/changelog#v0.27.1
+
+## 0.27.0 · 2026-11-06
+
+Resume lines now drag smoothly, with the other lines making room as you move one. Projects can show as one line or come back instantly, and any approved skill can be added, with what it's built on.
+
+### Better
+
+- Resume lines drag smoothly and make room as you move them, projects can show in one line, and any skill in your record can be added, with what it's built on.
+
+All releases: https://careerbot.dev/changelog#v0.27.0
+
+## 0.26.0 · 2026-11-06
+
+Resumes are written fresh from your facts, keep the accomplishments you've accepted, and never show a line no fact backs. You can now trash a resume to start over, and a role folded with its lines left out only extends the dates of the role before it.
+
+### Better
+
+- Resumes are written fresh from your facts, keep the accomplishments you accepted, never show a line no fact backs, and can be trashed to start over.
+
+All releases: https://careerbot.dev/changelog#v0.26.0
+
+## 0.25.6 · 2026-11-06
+
+Builds no longer fail when Google Fonts can't be reached, since the fonts now ship with the app. This also delivers the export fix from the previous release, whose deploy stopped at that step.
+
+### Fixed
+
+- The app's fonts now ship with it instead of loading from Google when it's built, so builds no longer fail when Google can't be reached.
+
+All releases: https://careerbot.dev/changelog#v0.25.6
+
+## 0.25.5 · 2026-11-06
+
+Exports now finish for workspaces with many roles, keeping the roles you rated, pursued or noted. A reset waits until an export being made is ready to download.
+
+### Fixed
+
+- Exports finish for workspaces with many roles, keeping the roles you rated, pursued or noted, and a reset waits until an export being made is ready.
+
+All releases: https://careerbot.dev/changelog#v0.25.5
+
+## 0.25.4 · 2026-11-06
+
+On an iPhone, tapping into search or any text field no longer zooms the page in. Fields use a slightly larger text size on touch screens instead.
+
+### Fixed
+
+- On an iPhone, tapping into search or any text field no longer zooms the page in.
+
+All releases: https://careerbot.dev/changelog#v0.25.4
+
+## 0.25.3 · 2026-11-06
+
+On a phone, Search in the bottom bar finds anything in your workspace. It opens the same search as ⌘K on a computer.
+
+### Better
+
+- On a phone, Search in the bottom bar finds anything in your workspace, as ⌘K does on a computer.
+
+All releases: https://careerbot.dev/changelog#v0.25.3
+
+## 0.25.2 · 2026-11-06
+
+Job boards of your Targets and Maybes are read every day again, even while ranking waits for the AI budget. A company you make a Target or Maybe has its board read right away.
+
+### Better
+
+- Reading Apollo's job postings works as before, now checked by its own test that a long list of postings isn't cut short.
+
+### Fixed
+
+- Job boards of Targets and Maybes are read every day again while ranking waits for the AI budget, and a company you make a Target has its board read right away.
+
+All releases: https://careerbot.dev/changelog#v0.25.2
+
+## 0.25.1 · 2026-11-05
+
+CareerBot finds more companies' job boards. Boards that send visitors on to the company's own site count as theirs, and Lever boards with a dot in their name are read.
+
+### Fixed
+
+- Job boards that send visitors on to the company's own site, like Stripe's and SpaceX's, are now found, as are Lever boards whose name holds a dot.
+
+All releases: https://careerbot.dev/changelog#v0.25.1
+
+## 0.25.0 · 2026-11-05
+
+CareerBot now reads open roles from companies' own career sites and follows their Careers links to find job boards. Boards found by search are kept only when they link to the company.
+
+### New
+
+- CareerBot reads roles from companies' own career sites and follows their Careers links, and keeps a searched board only when it links to the company.
+
+### Fixed
+
+- Roles from Apollo's job postings past the first 100 are no longer closed as gone when a company has more.
+
+All releases: https://careerbot.dev/changelog#v0.25.0
+
+## 0.24.1 · 2026-11-04
+
+Job-board searches check who is actually hiring. A recruiting platform's branding alone no longer makes another employer's board a match.
+
+### Fixed
+
+- Job-board search matches now check the hiring employer rather than trusting a recruiting platform's branding.
+
+All releases: https://careerbot.dev/changelog#v0.24.1
+
+## 0.24.0 · 2026-11-04
+
+Rewrite a whole resume or just its summary and bullets without losing earlier versions or changing your approved facts. Review companies with clearer choices, saved job context and bulk ratings you can undo.
+
+### Better
+
+- Rate selected companies Target, Maybe or Not for me, with Undo, a direct website link and dated job information in Review.
+- Rewrite summaries or bullets as drafts to keep or discard, and compose fresh whole-resume wording without losing earlier versions.
+- Select approved facts for reviewable new wording without reviving dismissed claims or replacing your current facts.
+
+### If you host your own copy
+
+**Read before updating.**
+
+- After deploying, run npx convex run extract:reconcileReworkPending '{}' once. It repairs old waiting rewrite markers in pages without changing facts, sources or history.
+
+How to update: https://careerbot.dev/docs/self-hosting/updates#updating
+
+All releases: https://careerbot.dev/changelog#v0.24.0
+
+## 0.23.0 · 2026-11-02
+
+Job checks and Google Drive sync use less database traffic. Your lists stay current without repeatedly loading detailed data.
+
+### Better
+
+- Job checks, navigation and Google Drive sync use less database traffic while keeping your lists and documents up to date.
+
+All releases: https://careerbot.dev/changelog#v0.23.0
+
+## 0.22.0 · 2026-11-01
+
+CareerBot's emails share one branded design, in light and dark. New emails cover the waitlist opening, Terms and price notices, welcome, the AI allowance, plan changes and account deletion.
+
+### New
+
+- CareerBot's emails have a new look, and it now emails the waitlist when it opens, notices of Terms and price changes, and news about your plan and account.
+
+All releases: https://careerbot.dev/changelog#v0.22.0
+
+## 0.21.2 · 2026-10-31
+
+The web image builds again, so this release ships what 0.21.1 meant to. Its notes now describe the backups wording correctly.
+
+### Fixed
+
+- The changelog entry for 0.21.1 now describes the backups wording correctly.
+
+All releases: https://careerbot.dev/changelog#v0.21.2
+
+## 0.21.1 · 2026-10-31
+
+The privacy policy now says careerbot.dev backs up its data. Backups are kept for a limited time.
+
+### Better
+
+- The careerbot.dev privacy policy now says data is backed up automatically and backups are kept for a limited time.
+
+All releases: https://careerbot.dev/changelog#v0.21.1
+
+## 0.21.0 · 2026-10-31
+
+Paying people can move up to a larger plan, deleting an account cancels billing reliably, and background work scales to many workspaces. The website gains terms of service, a rewritten privacy policy, a status page and clear ways to get help.
+
+### New
+
+- A status page on careerbot.dev notes problems, and Get help in the footer and Contact support in the command menu show where to ask.
+- Terms of service for careerbot.dev, linked in the footer and on the sign-in screen.
+
+### Better
+
+- When your AI runs out you can move up to a larger plan, and operators see margin per person and plan and how far sign-ups get.
+- CareerBot's AI without a card needs a verified email, and work that starts too fast waits a minute instead of failing.
+- Background checks go through workspaces a page at a time, so they keep working however many people use a copy.
+- Manage payment opens Stripe's portal set up as the Terms say, so cancelling keeps your plan to the end of the period you paid for.
+- The privacy policy is rewritten in the usual order, by category, and links to the Terms; the vendor detail stays in the docs.
+
+### Fixed
+
+- Deleting your account on careerbot.dev now cancels your paid plan with Stripe at once, so you are not charged again.
+
+All releases: https://careerbot.dev/changelog#v0.21.0
+
+## 0.20.0 · 2026-10-31
+
+Plans can now carry a margin on top-ups, and the plan builder shows what each price leaves after AI and Stripe's fee. When sign-ups open, people can pick a plan on the pricing page, sign up, pay and land in Getting started.
+
+### New
+
+- With sign-ups open, people choose a plan on the pricing page, sign up, pay through Stripe and land in Getting started, which shows their plan until it's paid.
+- Plans can add a margin to their top-ups, and the plan builder shows what a plan's price leaves after its AI and Stripe's fee.
+
+All releases: https://careerbot.dev/changelog#v0.20.0
+
+## 0.19.0 · 2026-10-30
+
+CareerBot's pricing is public, with a pricing page and a section on the home page. When your AI allowance runs out you can top up, and Account lets you choose a plan.
+
+### New
+
+- The website has a pricing page and a pricing section on the home page, showing the plans on offer and running it yourself for free.
+- When your AI allowance runs out you can top up from Settings, paid once through Stripe, and what you don't use carries over to next month.
+
+### Better
+
+- Account in Settings lists the plans you can choose and opens Stripe's checkout for the one you pick.
+
+All releases: https://careerbot.dev/changelog#v0.19.0
+
+## 0.18.0 · 2026-10-30
+
+CareerBot is ready for its first testers, with plans, Stripe payments, sign-ups by invite, waitlist or open, and emailed invites. Operators run it all from one Settings, sorting roles can use any model, and Compare now covers sorting and role fit.
+
+### New
+
+- The hosted version has plans, sign-ups by invite, waitlist or open, emailed invites, Stripe payments, and operator Settings for all of it.
+
+### Better
+
+- Sorting roles is now an ordinary AI task that can use any chat model or any decision model on OpenRouter, such as Jev, Liquid's d1 or Cloudflare's Clef.
+- Getting started has three steps for companies, naming ones you like, finding and rating them, and watching your first roles get ranked.
+- Compare models can now try models on sorting roles and judging role fit, scored against your roles' verdicts, with the cost per 1,000 roles.
+
+All releases: https://careerbot.dev/changelog#v0.18.0
+
+## 0.17.0 · 2026-10-30
+
+Search in ⌘K now finds anything in your workspace from any screen: companies, roles, pursuits, people, your record, goals, resumes and the docs. Checking roles also works again at companies whose job boards list thousands of roles.
+
+### New
+
+- Search in ⌘K finds anything in your workspace from any screen (companies, roles, pursuits, people, your record, goals, resumes and the docs).
+
+### Fixed
+
+- Checking roles no longer fails with "Couldn’t check roles" at companies whose job boards list thousands of roles.
+
+All releases: https://careerbot.dev/changelog#v0.17.0
+
 ## 0.16.0 · 2026-10-29
 
 Every role CareerBot reads at a company is listed on its page, and a pursuit can be started for any direction. Company fit follows board changes, and large scoring passes no longer stop on budget conflicts.

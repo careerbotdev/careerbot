@@ -198,6 +198,17 @@
   [contenteditable] {
     caret-color: var(--color-text);
   }
+  /* iPhone zooms the page in when a field under 16px takes focus (search, every text field), cropping the screen. On
+     touch screens fields use 16px (important: their own text-size classes would win otherwise), which it leaves alone;
+     pinch zoom still works (the viewport doesn't forbid it). */
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select,
+    [contenteditable] {
+      font-size: max(16px, 1em) !important;
+    }
+  }
   /* Focus: a 2px steel ring with a 1px gap, on anything focusable. Text fields replace it with a steel border. */
   :focus-visible {
     outline: 2px solid var(--color-steel);

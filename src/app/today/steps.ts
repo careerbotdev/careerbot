@@ -2,7 +2,15 @@
 // until it's done, what its pane says (why), what it unlocks, its Learn more page, and where it's done (the link's
 // words and its explainer). The first pursuit's words name the company once a pursuit is started. Pure module.
 
+import type { FunctionReturnType } from "convex/server";
+import type { api } from "../../../convex/_generated/api";
+import type { SetupStep } from "../../../convex/today";
+import { takesApply, takesOutreach } from "../../../convex/pursuitSteps";
 import { SELF_HOSTED } from "../mode";
+import { factsOn } from "../../../convex/factsSwitch";
+
+// Whether a story is read into facts (convex/factsSwitch): the words for reading and reviewing one follow it.
+const FACTS = factsOn();
 
 // The docs live under /docs; each step's Learn more page is one of these, in one place.
 export const DOCS = "/docs";
@@ -13,7 +21,7 @@ export const STORY_GUIDE = "best-practices/your-story";
 export type Learn = { label: string; path: string };
 export type Go = { href: string; label: string; detail: string; note: string };
 
-export type SetupKey = "signIn" | "key" | "story" | "review" | "goals" | "resume" | "apollo" | "companies" | "drive";
+export type SetupKey = "signIn" | "plan" | "key" | "story" | "review" | "goals" | "resume" | "apollo" | "seeds" | "companies" | "roles" | "drive";
 export type PursuitKey = "pursuit" | "tailor" | "path" | "contacts" | "message" | "letter" | "applied" | "followUp";
 // The rows for a path the first pursuit doesn't take (yet): Outreach or Apply before one is chosen, then Outreach too
 // or Apply too. Not steps: they add that path.
@@ -35,6 +43,14 @@ export const SETUP_STEPS: SetupDef[] = [
     go: { href: "/settings?section=account", label: "Change", detail: "Opens Settings, Account: your name and how you sign in.", note: "Free" },
   },
   {
+    key: "plan",
+    title: "Choose your plan",
+    line: "CareerBot’s AI starts once it’s paid",
+    why: "Your plan pays for CareerBot’s AI: reading your stories and writing your resumes, letters and messages. It’s paid through Stripe, and you can cancel any time.",
+    unlocks: "CareerBot’s AI, and everything it does from your stories.",
+    learn: { label: "Signing up and your plan", path: "start/sign-in" },
+  },
+  {
     key: "key",
     title: "Add an OpenRouter key and a budget",
     line: "Pays for CareerBot’s AI, within a budget you set",
@@ -48,16 +64,18 @@ export const SETUP_STEPS: SetupDef[] = [
     title: "Write your first story",
     line: "In your own words. It’s the root of your record.",
     why: "Pick one job and tell it the way you’d tell a friend. Rough is fine. CareerBot builds your record from your own words, so give it real time: 20 minutes or more for a job is normal.",
-    unlocks: "Facts about that work to review, then insights across jobs as you add more stories.",
+    unlocks: FACTS ? "Facts about that work to review, then insights across jobs as you add more stories." : "Its roles to check, then insights across jobs as you add more stories.",
     learn: { label: "How to tell your story", path: STORY_GUIDE },
   },
   {
     key: "review",
     title: "Review what CareerBot understood",
     line: "Unlocks your record",
-    why: "Your story, read into roles and facts. Approve what’s right, edit what’s close, reject what’s wrong. Only what you approve is used.",
+    why: FACTS
+      ? "Your story, read into roles and facts. Approve what’s right, edit what’s close, reject what’s wrong. Only what you approve is used."
+      : "Your story, read for the roles it covers. Approve what’s right, edit what’s close, reject what’s wrong. Your story itself is what resumes are written from.",
     unlocks: "Your record, which resumes and ranking are built from.",
-    learn: { label: "Reviewing facts", path: "start/review" },
+    learn: { label: FACTS ? "Reviewing facts" : "Reviewing what was read", path: "start/review" },
     go: { href: "/review", label: "Review", detail: "Opens Review, with what CareerBot understood from your story, one item at a time.", note: "Free" },
   },
   {
@@ -88,13 +106,31 @@ export const SETUP_STEPS: SetupDef[] = [
     go: { href: "/settings?section=budgets", label: "Open Settings", detail: "Opens Settings, Budgets: the Apollo credits set aside each month and how Apollo work runs.", note: "Free" },
   },
   {
+    key: "seeds",
+    title: "Name companies you like",
+    line: "Free · finds more like them",
+    why: "The places you’d most like to work, or ones like them. Each is added to your companies, and every search looks for more like them. The strongest thing you can tell CareerBot about where to look.",
+    unlocks: "A search that starts from the places you’d actually want to be, then companies like them.",
+    learn: { label: "Finding companies", path: "start/companies" },
+    optional: true,
+  },
+  {
     key: "companies",
-    title: "Find companies and your first roles",
-    line: "Ranked for each direction",
-    why: "Choose the companies you’d like to work at; their open roles are read and ranked against your directions.",
-    unlocks: "New strong roles on Today every morning.",
+    title: "Find and rate companies",
+    line: "Target the ones you’d like to work at",
+    why: "Find companies for your directions, then rate them: Target the ones you’d like to work at, Maybe the ones you’d consider. Their open roles are read from their own job boards every day.",
+    unlocks: "The roles at your Targets and Maybe companies, read and ranked for each direction.",
     learn: { label: "Finding companies", path: "start/companies" },
     go: { href: "/companies", label: "Open Companies", detail: "Opens Companies, to find companies for your directions and rate the ones you’d like to work at.", note: "Free · A search shows its Apollo credits before it starts" },
+  },
+  {
+    key: "roles",
+    title: "See your first ranked roles",
+    line: "Read from their job boards, ranked for each direction",
+    why: "CareerBot reads your companies’ job boards, sorts every role into your directions and ranks the ones that fit. The first time takes a while; after that it’s each morning, with only what’s new.",
+    unlocks: "New strong roles on Today every morning.",
+    learn: { label: "Finding companies", path: "start/companies" },
+    go: { href: "/pursuits", label: "Open Pursuits", detail: "Opens Pursuits, where your roles appear as they’re ranked.", note: "Free" },
   },
   {
     key: "drive",
@@ -137,7 +173,7 @@ export const PURSUIT_STEPS: PursuitDef[] = [
     part: "shared",
     title: "Pick a role and start a pursuit",
     line: () => "From your strongest new roles",
-    why: () => "Choose one strong fit to go after. A pursuit keeps everything for that role in one place: its resume, the people you write to, your letter and answers, and what happened.",
+    why: () => "Check the work fit, preferences and missing details before you choose. A pursuit keeps the resume, contacts, letter and answers for that role together.",
     unlocks: () => "A resume tailored to that role.",
     learn: { label: "Starting a pursuit", path: "start/first-pursuit" },
     go: () => ({ label: "Open Pursuits", detail: "Opens Pursuits at your strongest new roles. Start on a role begins its pursuit.", note: "Free" }),
@@ -249,6 +285,29 @@ export const PATH_ROWS: PathDef[] = [
     learn: { label: "Two paths: Outreach and Apply", path: "start/paths" },
   },
 ];
+
+export type Setup = FunctionReturnType<typeof api.today.setup>;
+const NOT_YET: SetupStep = { done: false, detail: null, at: null };
+
+// Only show a paid plan choice where applicable. Hosted AI replaces the key and makes Apollo optional.
+export const setupSteps = (setup: Setup) =>
+  SETUP_STEPS.filter((s) => (s.key === "plan" ? !!setup.plan && (setup.plan.needsPayment || !!setup.plan.price) : !(s.key === "key" && setup.platformAi))).map((s) =>
+    s.key === "apollo" && setup.platformAi ? { ...s, optional: true } : s,
+  );
+
+// Setup, then the first pursuit. A path they haven't taken is an extra choice, not a remaining step.
+export function progress(setup: Setup) {
+  const first = setup.firstPursuit;
+  const setupDefs = setupSteps(setup);
+  const setupDone = setupDefs.every((s) => setup.steps[s.key].done);
+  const stepOf = (key: PursuitKey) => first?.steps[key] ?? NOT_YET;
+  const path = first?.path ?? null;
+  const takes = (part: "outreach" | "apply") => (part === "outreach" ? takesOutreach(path) : takesApply(path));
+  const steps = PURSUIT_STEPS.filter((s) => s.part === "shared" || takes(s.part));
+  const paths = PATH_ROWS.filter((r) => !takes(r.path) && (r.path === "outreach" || !first || first.postingId !== null));
+  const current: StepKey | "done" = !setupDone ? setupDefs.find((s) => !setup.steps[s.key].done)!.key : (steps.find((s) => !stepOf(s.key).done)?.key ?? "done");
+  return { first, setupDefs, setupDone, stepOf, steps, paths, allDone: current === "done", current };
+}
 
 // Once every step is done.
 export const DONE = {

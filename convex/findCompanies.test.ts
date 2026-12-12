@@ -40,7 +40,7 @@ async function setup({ apollo = false, brave = true }: { apollo?: boolean; brave
     const ops = await dir("Ops", ["Operations Manager"]);
     const product = await dir("Product", ["Product Manager", "Group Product Manager"]);
     await ctx.db.insert("items", { workspaceId: w, kind: "limit", status: "approved", data: { kind: "companies", label: "Companies", value: "x", rule: { exclude: ["Old Employer"] } }, sources: [], at: 0 });
-    await ctx.db.insert("items", { workspaceId: w, kind: "limit", status: "approved", data: { kind: "location", label: "Location", value: "US, remote is fine", rule: { countries: ["US"], modes: ["remote", "onsite"] } }, sources: [], at: 0 });
+    await ctx.db.insert("items", { workspaceId: w, kind: "limit", status: "approved", data: { kind: "location", label: "Location", value: "US, remote is fine", firm: true, rule: { countries: ["US"], modes: ["remote", "onsite"] } }, sources: [], at: 0 });
     await ctx.db.insert("companies", { workspaceId: w, name: "Turned Down Co", domain: "turneddown.com", found: [{ via: "hand", at: 0 }], rating: { value: "no", at: 0 }, at: 0 });
     return { u, w, ops, product };
   });
