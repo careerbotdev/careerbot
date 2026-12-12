@@ -1,6 +1,6 @@
 {
   "name": "careerbot",
-  "version": "0.45.0",
+  "version": "0.46.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -31,6 +31,7 @@
     "release:notes": "tsx scripts/release-notes.ts",
     "release:version": "tsx scripts/release.ts version",
     "release:prepare": "tsx scripts/release.ts prepare",
+    "release:render": "tsx scripts/release.ts render",
     "changes:check": "tsx scripts/release.ts check",
     "upgrade:check": "tsx scripts/upgrade-check.ts"
   },

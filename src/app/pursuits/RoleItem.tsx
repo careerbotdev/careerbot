@@ -206,7 +206,7 @@ export function RoleItem({ role, direction, nav, small }: { role: Role; directio
       ...(fits.length ? { items: [{ group: "For which direction" }, ...fits.map((f) => ({ label: f.name, hint: amount, detail: `Writes a resume for this role from your approved record, for ${f.name}. Earlier versions stay.`, note: amount, onSelect: () => tailor(f.directionId) }))] } : { disabled: true, reason: "Fits no direction" }),
     },
     { label: "Write a letter", icon: "edit", keys: "L", hint: aboutUsd(costs?.letter) ?? undefined, detail: "Starts a pursuit of this role and writes a cover letter for it.", note: aboutUsd(costs?.letter) ?? "Uses your AI budget", onSelect: letter, ...(hasResume ? {} : { disabled: true, reason: "Tailor a resume first" }) },
-    ...(open ? [{ label: "Ask about this role", icon: "ask" as const, keys: "/", detail: "Starts a pursuit of this role and opens a pane to ask anything about it, or paste an application question.", note: ASK_BESIDE.note, onSelect: askAboutIt }] : []),
+    ...(open ? [{ label: "Start and ask", icon: "ask" as const, keys: "/", detail: "Starts a pursuit of this role and opens a pane to ask anything about it, or paste an application question.", note: ASK_BESIDE.note, onSelect: askAboutIt }] : []),
     { label: `Find people at ${role.company.name}`, icon: "people", hint: "Free", detail: `Starts a pursuit of this role; its People tab finds people at ${role.company.name}.`, note: "Free", onSelect: people },
     ...(hasResume && open ? [{ label: "Your tailored resume", icon: "thirdPane" as const, ...RESUME_BESIDE, onSelect: () => open({ kind: "resume" }) }] : []),
     "separator",

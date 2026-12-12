@@ -31,7 +31,7 @@ export const AREAS: Area[][] = [
       key: "record",
       label: "Record",
       icon: "record",
-      href: "/record/roles",
+      href: "/record/story",
       keys: "G then D",
       items: [
         { key: "story", label: "Story", href: "/record/story" },
@@ -39,8 +39,6 @@ export const AREAS: Area[][] = [
         { key: "projects", label: "Projects", href: "/record/projects" },
         { key: "education", label: "Education", href: "/record/education" },
         { key: "skills", label: "Skills", href: "/record/skills" },
-        { key: "tools", label: "Tools", href: "/record/tools" },
-        { key: "certifications", label: "Certifications", href: "/record/certifications" },
         { key: "breaks", label: "Breaks", href: "/record/breaks" },
         { key: "insights", label: "Insights", href: "/record/insights" },
       ],
@@ -65,17 +63,21 @@ export const AREAS: Area[][] = [
 
 const SETTINGS = { label: "Settings", href: "/settings", keys: "G then S" };
 
-// Pages that sit under an item without sharing its path: a role under Pursuits.
-const UNDER: Record<string, string> = { "/roles": "/pursuits" };
+// Pages that sit under an item without sharing its path: a role under Pursuits, or Tools/Certifications under Skills.
+const UNDER: Record<string, string> = {
+  "/roles": "/pursuits",
+  "/record/tools": "/record/skills",
+  "/record/certifications": "/record/skills",
+};
 
-// The link a path belongs to ("/goals/directions/42#fit" is Directions). A path that is a link ("/record/tools") is that
-// link's item; otherwise the longest href whose page it sits under, the first listed among a page's sections.
+// The link a path belongs to ("/goals/directions/42#fit" is Directions). A path that is a link ("/record/skills") is
+// that link's item; otherwise the longest href whose page it sits under, the first listed among a page's sections.
 function currentHref(current: string) {
   const hrefs = [...AREAS.flat().flatMap((a) => [a.href, ...(a.items ?? []).map((i) => i.href)]), SETTINGS.href];
   if (hrefs.includes(current)) return current;
   const page = current.split("#")[0];
   const first = `/${page.split("/")[1] ?? ""}`;
-  const path = UNDER[first] ?? page;
+  const path = UNDER[page] ?? UNDER[first] ?? page;
   const base = (h: string) => h.split("#")[0];
   return hrefs.filter((h) => (base(h) === "/" ? path === "/" : path === base(h) || path.startsWith(`${base(h)}/`))).sort((a, b) => base(b).length - base(a).length)[0];
 }

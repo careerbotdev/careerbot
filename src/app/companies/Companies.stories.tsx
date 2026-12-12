@@ -357,6 +357,7 @@ function createStore(initial: CompaniesData, initialParams: Params, writeDelay =
       emit();
       return null;
     },
+    setFinding: async () => null,
   } as unknown as Act;
   return {
     subscribe: (l: () => void) => {

@@ -5,6 +5,7 @@
 //
 // CI makes the GitHub Release on a version tag with `gh release create` and this body.
 import { pathToFileURL } from "node:url";
+import { absoluteUrl, type DisplayItem, itemsByKind } from "../src/app/changelog/items";
 import { RELEASES, type Release, releaseAnchor } from "../src/app/changelog/releases";
 
 export type { Release };
@@ -14,8 +15,14 @@ const SITE = "https://careerbot.dev";
 // A Markdown bullet; an entry of several lines (a self-hoster's steps) goes on under it, indented.
 const bullet = (text: string) => `- ${text.trim().replaceAll("\n", "\n  ")}`;
 
-function list(title: string, items: string[]) {
-  return items.length ? [`### ${title}`, "", ...items.map(bullet), ""] : [];
+function formatItem(item: DisplayItem) {
+  const prefix = item.area ? `**${item.area}:** ` : "";
+  const guide = item.guide ? ` ([Guide](${absoluteUrl(item.guide, SITE)}))` : "";
+  return bullet(`${prefix}${item.note}${guide}`);
+}
+
+function list(title: string, items: DisplayItem[]) {
+  return items.length ? [`### ${title}`, "", ...items.map(formatItem), ""] : [];
 }
 
 // The notes without the version and date, which GitHub shows as the release's title and time.
@@ -34,18 +41,19 @@ export function releaseBody(r: Release) {
   return [
     r.summary,
     "",
-    ...list("New", r.new),
-    ...list("Better", r.better),
-    ...list("Fixed", r.fixed),
+    ...list("New", itemsByKind(r, "new")),
+    ...list("Better", itemsByKind(r, "better")),
+    ...list("Fixed", itemsByKind(r, "fixed")),
     ...selfHost,
     `All releases: ${SITE}/changelog#${releaseAnchor(r.version)}`,
     "",
   ].join("\n");
 }
 
-// One version's part of CHANGELOG.md: its heading, then the notes.
+// One version's part of CHANGELOG.md: its heading (starting with `## VERSION · DATE`), then the notes.
 export function releaseMarkdown(r: Release) {
-  return `## ${r.version} · ${r.date}\n\n${releaseBody(r)}`;
+  const head = r.title ? `## ${r.version} · ${r.date} — ${r.title}` : `## ${r.version} · ${r.date}`;
+  return `${head}\n\n${releaseBody(r)}`;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

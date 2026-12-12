@@ -12,6 +12,7 @@ type Company = Data["companies"][number];
 // findRelevant, findHiringNow; null before the first) and the AI budget left this month (null: no budget set).
 export type FindSetup = {
   finding: Finding;
+  apolloKey?: boolean;
   braveKey: boolean;
   relevantUsd: number | null;
   hiringNowUsd: number | null;

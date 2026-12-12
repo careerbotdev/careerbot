@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
 import { selfHosted } from "./allowlist";
 import { mutation } from "./functions";
-import { compareVersions, type Release, release } from "./releases";
+import { compareVersions, type Release, type ReleaseItem, release } from "./releases";
 import { VERSION } from "./version";
 
 // New versions and what changed in them.
@@ -24,8 +24,31 @@ const TIMEOUT_MS = 10_000;
 const offByEnv = () => process.env.UPDATE_CHECK?.trim().toLowerCase() === "off";
 const VERSION_FORMAT = /^\d+\.\d+\.\d+$/;
 
+const ITEM_KINDS = new Set(["new", "better", "fixed"]);
+const ROOT_PATH = /^\/(?!\/)[^\s]*$/;
+
+function parseItems(raw: unknown): ReleaseItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ReleaseItem[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) return undefined;
+    const { kind, area, note, where, guide } = item as Record<string, unknown>;
+    if (typeof kind !== "string" || !ITEM_KINDS.has(kind) || typeof area !== "string" || !area.trim() || typeof note !== "string" || !note.trim()) return undefined;
+    if (where !== undefined && (typeof where !== "string" || !ROOT_PATH.test(where))) return undefined;
+    if (guide !== undefined && (typeof guide !== "string" || !ROOT_PATH.test(guide))) return undefined;
+    out.push({
+      kind: kind as ReleaseItem["kind"],
+      area,
+      note,
+      ...(where ? { where } : {}),
+      ...(guide ? { guide } : {}),
+    });
+  }
+  return out;
+}
+
 // The releases in a releases.json newer than `than`, newest first; anything that isn't a release as /changelog writes
-// them is left out.
+// them is left out. Optional structured fields (title, quiet, items) are kept when valid and dropped cleanly otherwise.
 export function newerReleases(feed: unknown, than: string): Release[] {
   if (!Array.isArray(feed)) return [];
   const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === "string");
@@ -33,11 +56,25 @@ export function newerReleases(feed: unknown, than: string): Release[] {
   const releases: Release[] = [];
   for (const r of feed) {
     if (typeof r !== "object" || r === null) continue;
-    const { version, date, summary, new: added, better, fixed, selfHost, needsAction, shots: pictures } = r as Record<string, unknown>;
+    const { version, date, title, quiet, summary, items, new: added, better, fixed, selfHost, needsAction, shots: pictures } = r as Record<string, unknown>;
     if (typeof version !== "string" || !VERSION_FORMAT.test(version) || typeof date !== "string" || typeof summary !== "string") continue;
     if (!strings(added) || !strings(better) || !strings(fixed) || !strings(selfHost) || typeof needsAction !== "boolean") continue;
     if (compareVersions(version, than) <= 0) continue;
-    releases.push({ version, date, summary, new: added, better, fixed, selfHost, needsAction, shots: shots(pictures) ? pictures.map(({ id, alt }) => ({ id, alt })) : [] });
+    const parsedItems = parseItems(items);
+    releases.push({
+      version,
+      date,
+      ...(typeof title === "string" && title.trim() ? { title: title.trim() } : {}),
+      ...(quiet === true ? { quiet: true } : {}),
+      summary,
+      ...(parsedItems ? { items: parsedItems } : {}),
+      new: added,
+      better,
+      fixed,
+      selfHost,
+      needsAction,
+      shots: shots(pictures) ? pictures.map(({ id, alt }) => ({ id, alt })) : [],
+    });
   }
   return releases.sort((a, b) => compareVersions(b.version, a.version));
 }

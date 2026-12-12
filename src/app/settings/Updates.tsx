@@ -8,6 +8,7 @@ import { ExternalLink } from "@/components/ExternalLink";
 import type { ScreenSize } from "@/components/Panes";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Switch } from "@/components/Switch";
+import { absoluteUrl, type DisplayItem, itemsByKind } from "../changelog/items";
 import { Markdown } from "../changelog/Markdown";
 import { type Release, releaseDate } from "../changelog/releases";
 import { GroupHead, Rows, saved, SettingsPane } from "./ui";
@@ -59,13 +60,22 @@ export function updatesLine(status: UpdateStatus) {
 }
 
 function Notes({ release: r }: { release: Release }) {
-  const group = (title: string, items: string[]) =>
+  const group = (title: string, items: DisplayItem[]) =>
     items.length > 0 && (
       <div className="flex flex-col gap-1.5">
         <h4 className="text-label leading-label font-medium text-muted">{title}</h4>
-        <ul className="flex list-disc flex-col gap-1 pl-4 text-body-sm leading-body-sm marker:text-muted">
-          {items.map((item) => (
-            <li key={item}>{item}</li>
+        <ul className="flex list-disc flex-col gap-1.5 pl-4 text-body-sm leading-body-sm marker:text-muted">
+          {items.map((item, idx) => (
+            <li key={`${item.area ?? ""}-${idx}`}>
+              {item.area && <span className="mr-1 font-medium text-text">{item.area}:</span>}
+              <span>{item.note}</span>
+              {item.guide && (
+                <>
+                  {" "}
+                  <ExternalLink href={absoluteUrl(item.guide)} label="Guide" />
+                </>
+              )}
+            </li>
           ))}
         </ul>
       </div>
@@ -73,15 +83,18 @@ function Notes({ release: r }: { release: Release }) {
   return (
     <section className="flex flex-col gap-4 border-t pt-4">
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-body-md leading-body-md font-medium text-text">{r.version}</h3>
+        <h3 className="text-body-md leading-body-md font-medium text-text">
+          {r.version}
+          {r.title && <span className="ml-2 font-normal text-muted">· {r.title}</span>}
+        </h3>
         <p className="text-body-sm leading-body-sm text-muted">
           <time dateTime={r.date}>{releaseDate(r.date)}</time>
         </p>
       </div>
       <p className="text-body-md leading-body-md text-text">{r.summary}</p>
-      {group("New", r.new)}
-      {group("Better", r.better)}
-      {group("Fixed", r.fixed)}
+      {group("New", itemsByKind(r, "new"))}
+      {group("Better", itemsByKind(r, "better"))}
+      {group("Fixed", itemsByKind(r, "fixed"))}
       {r.selfHost.length > 0 && (
         <div className="flex flex-col gap-1.5 rounded-sm border px-3.5 py-3">
           <div className="flex flex-wrap items-center gap-2">

@@ -11,12 +11,11 @@ import { BuiltOnPeek, type BuiltOnSource } from "@/components/BuiltOn";
 import { Button } from "@/components/Button";
 import { CostEstimate } from "@/components/CostEstimate";
 import { Field, Input } from "@/components/Field";
-import { Kbd } from "@/components/Kbd";
+import { ItemTop } from "@/components/ItemTop";
 import { ListFold } from "@/components/ListFold";
 import { ListRow } from "@/components/ListRow";
-import { Menu, type MenuEntry } from "@/components/Menu";
+import type { MenuEntry } from "@/components/Menu";
 import { NoteBlock } from "@/components/NoteBlock";
-import { PaneHeader } from "@/components/Panes";
 import { Properties, Property, PropertyLink } from "@/components/Properties";
 import { RatingControl } from "@/components/RatingControl";
 import { ReasonField } from "@/components/ReasonField";
@@ -24,7 +23,6 @@ import { ScoreBadge } from "@/components/ScoreBadge";
 import { Count, FitWord, StatusTag } from "@/components/StatusTag";
 import { Heading, Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
-import { Tooltip } from "@/components/Tooltip";
 import { clockNow } from "../clock";
 import { DecisionLine } from "../pursuits/RoleDecision";
 import { type Company, type CompaniesData, type CompanyCoverage, type CompanyRole, type Coverage, useCompaniesEnv } from "./env";
@@ -241,7 +239,7 @@ export function CompanyItem({
                 note={data.fitRefresh ? `${checkCost(c, data.apolloJobs)} · Its fit, if checked again: under $0.01 from your AI budget` : checkCost(c, data.apolloJobs)}
                 onClick={() => void act.checkRoles({ companyId: c.id }).catch(failed)}
               >
-                Check again
+                Check roles again
               </Button>
               <CostEstimate amount={checkCost(c, data.apolloJobs)} />
             </span>
@@ -289,24 +287,7 @@ export function CompanyItem({
   const pad = size === "large" ? "px-8" : size === "medium" ? "px-6" : "px-4";
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      {!small && (
-        <PaneHeader
-          actions={
-            <>
-              {position && (
-                <>
-                  <span className="text-body-sm leading-body-sm text-muted tabular-nums">
-                    {position.at} of {position.of}
-                  </span>
-                  <Step label="Next" keys="J" onClick={() => onMove(1)} />
-                  <Step label="Previous" keys="K" onClick={() => onMove(-1)} />
-                </>
-              )}
-              <Menu label={`More for ${c.name}`} items={menu} />
-            </>
-          }
-        />
-      )}
+      <ItemTop small={small} hideOnSmall position={position ? { ...position, onMove } : null} menu={menu} title={c.name} />
       <div className={`flex shrink-0 flex-col gap-4 border-b pb-6 ${pad} ${small ? "pt-1" : ""}`}>
         <div className="flex items-start gap-3.5">
           <Avatar name={c.name} company size={40} />
@@ -594,16 +575,6 @@ function RoleLine({ role: r }: { role: CompanyRole }) {
       tag={tag}
       meta={posted}
     />
-  );
-}
-
-function Step({ label, keys, onClick }: { label: string; keys: string; onClick: () => void }) {
-  return (
-    <Tooltip content={label} keys={keys}>
-      <button type="button" aria-label={label} onClick={onClick} className="flex rounded-sm">
-        <Kbd>{keys}</Kbd>
-      </button>
-    </Tooltip>
   );
 }
 

@@ -50,9 +50,24 @@ function serve(feed: unknown, ok = true) {
   return asked;
 }
 
-test("only releases newer than the copy are kept, newest first; anything that isn't a release is left out", () => {
-  const feed = [entry(OLDER), entry(NEXT_PATCH), { version: "next", summary: "x" }, entry(VERSION), entry(NEXT_MINOR), null, { ...entry("9.9.9"), new: "not a list" }];
-  expect(newerReleases(feed, VERSION).map((r) => r.version)).toEqual([NEXT_MINOR, NEXT_PATCH]);
+test("only releases newer than the copy are kept, newest first; optional structured items pass through or fall back cleanly", () => {
+  const rich = {
+    ...entry(NEXT_MINOR),
+    title: "Resumes update",
+    items: [{ kind: "new", area: "Resumes", note: "Revise by conversation.", where: "/resumes", guide: "/docs/using/resumes" }],
+  };
+  const badItems = {
+    ...entry(NEXT_PATCH),
+    title: "Small fix",
+    items: [{ kind: "bogus", area: "Resumes", note: "Bad." }],
+  };
+  const feed = [entry(OLDER), badItems, { version: "next", summary: "x" }, entry(VERSION), rich, null, { ...entry("9.9.9"), new: "not a list" }];
+  const parsed = newerReleases(feed, VERSION);
+  expect(parsed.map((r) => r.version)).toEqual([NEXT_MINOR, NEXT_PATCH]);
+  expect(parsed[0].title).toBe("Resumes update");
+  expect(parsed[0].items).toEqual([{ kind: "new", area: "Resumes", note: "Revise by conversation.", where: "/resumes", guide: "/docs/using/resumes" }]);
+  expect(parsed[1].title).toBe("Small fix");
+  expect(parsed[1].items).toBeUndefined();
   expect(newerReleases({ releases: [] }, VERSION)).toEqual([]);
 });
 

@@ -194,19 +194,7 @@ export function PursuitItem({ p, role, nav, small }: { p: Pursuit; role: Role | 
   ].filter((t) => tabNames.includes(t.value as Tab));
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pb-4">
-      {nav && (
-        <ItemTop
-          nav={nav}
-          small={small}
-          menu={menu}
-          title={p.title}
-          actions={
-            open && (
-              <Button variant="ghost" iconOnly icon="thirdPane" aria-label="Tailored resume" aria-pressed={third?.kind === "resume"} className="aria-pressed:bg-border" {...RESUME_BESIDE} onClick={() => toggle("resume")} />
-            )
-          }
-        />
-      )}
+      {nav && <ItemTop nav={nav} small={small} menu={menu} title={p.title} />}
       <Head score={p.score} level={p.level} title={p.title} tag={p.internal.on && <StatusTag tone="info">Internal move</StatusTag>} companyId={p.companyId} company={p.company} line={role ? placeAndPay(role) : "No open role"} closed={p.closed}>
         {decision && (fit?.stale || decision.conflicts.length > 0 || decision.preferences.length > 0 || decision.unknowns.length > 0) && (
           <RoleDecision level={fit?.level ?? null} decision={decision} stale={fit?.stale} />
@@ -217,9 +205,10 @@ export function PursuitItem({ p, role, nav, small }: { p: Pursuit; role: Role | 
           {words && <Text size="sm" muted>{words}</Text>}
           <span className="flex-1" />
           {open && !small && (
-            <Button variant="ghost" iconOnly icon="ask" aria-label="Ask about this role" keys="/" aria-pressed={third?.kind === "ask"} className="aria-pressed:bg-border" {...ASK_BESIDE} onClick={() => toggle("ask")} />
+            <Button variant="ghost" icon="ask" keys="/" aria-pressed={third?.kind === "ask"} className="aria-pressed:bg-border" {...ASK_BESIDE} onClick={() => toggle("ask")}>
+              Ask
+            </Button>
           )}
-          {!small && <Button variant="ghost" iconOnly icon="people" aria-label="People" aria-pressed={tab === "people"} className="aria-pressed:bg-border" detail={`Shows people at ${p.company} you could reach out to.`} note="Free" onClick={() => setTab("people")} />}
         </div>
       </Head>
       <Tabs tabs={tabs} value={tab} onValueChange={(v) => setTab(v as Tab)} label="Pursuit" inFlow className="sticky top-0 z-10 bg-surface px-4 md:px-6 lg:px-8">

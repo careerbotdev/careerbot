@@ -91,7 +91,7 @@ export function FindCompanies({ data, onSettings }: { data: CompaniesData; onSet
         <div className={`${row} py-1.5`}>
           <span className="min-w-0 flex-1 text-muted">{searchSummary(data)}</span>
           <Button variant="ghost" size="sm" detail="Opens the companies you like, industries, goals check and ratings these searches use." note="Free" onClick={onSettings}>
-            Change
+            Search settings
           </Button>
         </div>
         {data.needCriteria.filling && (

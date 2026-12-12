@@ -1,8 +1,11 @@
 // Versions from change files. Every change a person would notice adds one `.changes/<slug>.yaml`:
 //
 //   bump: patch | minor | breaking
-//   kind: new | better | fixed
-//   note: One plain sentence for a person: what they can now do, or what's fixed.
+//   kind: new | better | fixed | internal
+//   area: Today | Review | Pursuits | Companies | Resumes | Record | Goals | Reports | Chats | Settings | Self-hosting | Website (required unless kind is internal)
+//   note: One or two plain sentences for a person: what functionally changed and where to find or use it (<= 280 chars).
+//   where: root-relative app route (e.g. /resumes, /record/education, /settings?section=ai) (optional; new/better need where or guide)
+//   guide: root-relative docs link (e.g. /docs/using/resumes#revising) (optional; new/better need where or guide)
 //   selfHost: null, or Markdown steps someone who runs their own copy has to take (a list: one step per item)
 //   shot: a docs screenshot id from src/app/docs/shots.json (optional)
 //   issue: the GitHub issue it closes, as a number or a link (optional)
@@ -11,23 +14,25 @@
 // The next version is the last tag's, raised by the largest bump: before 1.0 a breaking or minor change raises the
 // minor number and anything else the patch; from 1.0 breaking raises the major.
 //
-//   pnpm release:version                     the next version, then why
-//   pnpm release:prepare --summary "…"       consumes .changes/, bumps package.json, writes releases.json and
-//                                            CHANGELOG.md, sets compose.yaml's image versions, commits "Release vX.Y.Z"
-//   pnpm changes:check                       (part of pnpm lint) a releasable change since the last release has its
-//                                            own change file, with a bump and selfHost that fit it
-//   tsx scripts/release.ts check-tag vX.Y.Z  (CI on a version tag) the tag, package.json and the computed version agree
-//   tsx scripts/release.ts check-consistency vX.Y.Z
-//                                            (the public repository's CI on a version tag, where the change files
-//                                            aren't in the history) the tag, package.json, compose.yaml's images and
-//                                            the newest release in releases.json and CHANGELOG.md agree
+//   pnpm release:version                                       the next version, then why
+//   pnpm release:prepare --title "…" --summary "…"             consumes .changes/, bumps package.json, writes
+//                                                              releases.json and CHANGELOG.md, sets compose.yaml's
+//                                                              image versions, commits "Release vX.Y.Z"
+//   pnpm release:render                                        regenerates CHANGELOG.md from releases.json
+//   pnpm changes:check                                         (part of pnpm lint) a releasable change since the last
+//                                                              release has its own change file
+//   tsx scripts/release.ts check-tag vX.Y.Z                    (CI on a version tag) the tag, package.json and the
+//                                                              computed version agree
+//   tsx scripts/release.ts check-consistency vX.Y.Z            (public repo CI on a version tag) the tag, package.json,
+//                                                              compose.yaml's images and the newest release in
+//                                                              releases.json and CHANGELOG.md agree
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { z } from "zod";
-import { compareVersions } from "../convex/releases";
+import { compareVersions, RELEASE_AREAS, type ReleaseItem } from "../convex/releases";
 import { type Release, releaseMarkdown } from "./release-notes";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -40,42 +45,119 @@ const RELEASES = "src/app/changelog/releases.json";
 
 export const BUMPS = ["patch", "minor", "breaking"] as const;
 export type Bump = (typeof BUMPS)[number];
-const KINDS = ["new", "better", "fixed"] as const;
+const KINDS = ["new", "better", "fixed", "internal"] as const;
+const VAGUE_OPENER = /^(Hardens|Improves|Various|Refactors?|Updates?\s+internals?)\b/i;
+const STOP_WORDS = new Set(["the", "and", "for", "with", "your", "from", "that", "this", "into", "you", "can", "now", "are", "its", "has", "have", "when", "more", "than", "also"]);
 
-// What a person reads: one line, one sentence, no code, commits, issues or pull requests.
-export function wordsProblems(text: string, sentences: number) {
+// What a person reads: one line, min..max sentences, no code, commits, issues or pull requests.
+export function wordsProblems(text: string, minSentences: number, maxSentences = minSentences, maxChars = 160 * maxSentences) {
   const problems: string[] = [];
   if (/\n/.test(text)) problems.push("is one line");
   if (!/^["'(]?[A-Z0-9]/.test(text)) problems.push("starts with a capital letter");
   if (!/[.!?]["')]?$/.test(text)) problems.push("ends with a full stop");
-  const count = text.split(/(?<=[.!?]["')]?)\s+(?=["'(]?[A-Z0-9])/).length;
-  if (count !== sentences) problems.push(`should be ${sentences === 1 ? "one sentence" : `${sentences} sentences`} (found ${count}; a sentence starts with a capital letter)`);
+  const sentences = text.split(/(?<=[.!?]["')]?)\s+(?=["'(]?[A-Z0-9])/);
+  const count = sentences.length;
+  if (count < minSentences || count > maxSentences) {
+    const want =
+      minSentences === maxSentences
+        ? minSentences === 1
+          ? "one sentence"
+          : `${minSentences} sentences`
+        : `${minSentences} to ${maxSentences} sentences`;
+    problems.push(`should be ${want} (found ${count}; a sentence starts with a capital letter)`);
+  }
   if (text.includes("`")) problems.push("has no code (backticks)");
   if (/#\d+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/.test(text))
     problems.push("names no issue, pull request or commit");
-  if (text.length > 160 * sentences) problems.push(`is at most ${160 * sentences} characters`);
+  if (text.length > maxChars) problems.push(`is at most ${maxChars} characters`);
   return problems;
 }
 
-export const changeSchema = z.strictObject({
-  bump: z.enum(BUMPS),
-  kind: z.enum(KINDS),
-  note: z
-    .string()
-    .trim()
-    .superRefine((note, ctx) => {
-      for (const p of wordsProblems(note, 1)) ctx.addIssue({ code: "custom", message: `the note ${p}` });
-    }),
-  selfHost: z.string().trim().min(1, "selfHost is null or the steps").nullable(),
-  shot: z.string().optional(),
-  issue: z
-    .union([
-      z.number().int().positive(),
-      z.string().regex(/^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+$/, "a GitHub issue link"),
-    ])
-    .optional(),
-  reviewed: z.boolean().optional(),
-});
+export function titleProblems(title: string) {
+  const problems: string[] = [];
+  if (/\n/.test(title)) problems.push("is one line");
+  if (!/^[A-Z0-9]/.test(title)) problems.push("starts with a capital letter");
+  if (/[.!?]$/.test(title)) problems.push("has no trailing punctuation");
+  if (title.includes("`")) problems.push("has no code (backticks)");
+  if (/\bv?\d+\.\d+\.\d+\b/.test(title)) problems.push("does not repeat the version number");
+  if (/#\d+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/.test(title))
+    problems.push("names no issue, pull request or commit");
+  if (title.length > 60) problems.push("is at most 60 characters");
+  return problems;
+}
+
+function contentTokens(text: string) {
+  return new Set(
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !STOP_WORDS.has(w)),
+  );
+}
+
+// Catch summaries that just copy-paste a single bullet instead of adding context.
+export function summaryRepeatsNote(summary: string, notes: string[]) {
+  const s = contentTokens(summary);
+  if (s.size < 4) return false;
+  for (const n of notes) {
+    if (summary.trim().toLowerCase() === n.trim().toLowerCase()) return true;
+    const t = contentTokens(n);
+    if (t.size < 4) continue;
+    let shared = 0;
+    for (const w of s) if (t.has(w)) shared++;
+    if (shared / Math.max(s.size, t.size) >= 0.85) return true;
+  }
+  return false;
+}
+
+export const changeSchema = z
+  .strictObject({
+    bump: z.enum(BUMPS),
+    kind: z.enum(KINDS),
+    area: z.enum(RELEASE_AREAS).optional(),
+    note: z.string().trim(),
+    where: z
+      .string()
+      .trim()
+      .regex(/^\/(?!\/|docs(?:\/|$))[^\s#]*$/, "a root-relative app path (not /docs, no host or #)")
+      .optional(),
+    guide: z
+      .string()
+      .trim()
+      .regex(/^\/docs(?:\/[^\s]*)?$/, "a root-relative /docs path (optional #anchor)")
+      .optional(),
+    selfHost: z.string().trim().min(1, "selfHost is null or the steps").nullable(),
+    shot: z.string().optional(),
+    issue: z
+      .union([
+        z.number().int().positive(),
+        z.string().regex(/^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+$/, "a GitHub issue link"),
+      ])
+      .optional(),
+    reviewed: z.boolean().optional(),
+  })
+  .superRefine((c, ctx) => {
+    for (const p of wordsProblems(c.note, 1, 2, 280)) ctx.addIssue({ path: ["note"], code: "custom", message: `the note ${p}` });
+    if (c.kind === "internal") return;
+    if (!c.area) ctx.addIssue({ path: ["area"], code: "custom", message: `area is required (one of: ${RELEASE_AREAS.join(", ")})` });
+    if ((c.kind === "new" || c.kind === "better") && !c.where && !c.guide) {
+      ctx.addIssue({ path: ["where"], code: "custom", message: "new and better changes need a where (app path) or guide (/docs/…) link" });
+    }
+    if (VAGUE_OPENER.test(c.note)) {
+      ctx.addIssue({ path: ["note"], code: "custom", message: "describe the visible outcome instead of starting with a vague builder verb (Hardens, Improves, Various, Refactors)" });
+    }
+    if (c.kind === "fixed" && /^You can now\b/i.test(c.note)) {
+      ctx.addIssue({ path: ["kind"], code: "custom", message: 'a fixed note starting with "You can now" belongs in new or better' });
+    }
+    for (const sentence of c.note.split(/(?<=[.!?]["')]?)\s+(?=["'(]?[A-Z0-9])/)) {
+      const commas = (sentence.match(/,/g) ?? []).length;
+      if (commas >= 3 && /\band\b/i.test(sentence)) {
+        ctx.addIssue({ path: ["note"], code: "custom", message: "looks like several changes crammed into one sentence — split into separate change files" });
+        break;
+      }
+    }
+  });
 export type Change = z.infer<typeof changeSchema> & { slug: string };
 
 // One change file's text, checked. `shots` is the docs screenshot ids a `shot` must be one of.
@@ -189,22 +271,41 @@ export function selfHostSteps(markdown: string): string[] {
 }
 
 // The release notes entry for `version` from its change files.
-export function releaseEntry(version: string, date: string, summary: string, changes: Change[]): Release {
+export function releaseEntry(
+  version: string,
+  date: string,
+  summary: string,
+  changes: Change[],
+  opts: { title?: string } = {},
+): Release {
   const sorted = orderChanges(changes);
-  const notes = (kind: (typeof KINDS)[number]) => sorted.filter((c) => c.kind === kind).map((c) => c.note);
+  const visible = sorted.filter((c) => c.kind !== "internal");
+  const quiet = visible.length === 0;
+  const notes = (kind: "new" | "better" | "fixed") => visible.filter((c) => c.kind === kind).map((c) => c.note);
+  const items: ReleaseItem[] = visible.map((c) => ({
+    kind: c.kind as ReleaseItem["kind"],
+    area: c.area!,
+    note: c.note,
+    ...(c.where ? { where: c.where } : {}),
+    ...(c.guide ? { guide: c.guide } : {}),
+  }));
   const selfHost = sorted.flatMap((c) => (c.selfHost ? selfHostSteps(c.selfHost) : []));
+  const title = opts.title?.trim() || (quiet ? "Maintenance" : undefined);
   return {
     version,
     date,
-    summary,
+    ...(title ? { title } : {}),
+    ...(quiet ? { quiet: true } : {}),
+    summary: quiet ? "Maintenance. Nothing changes for you." : summary,
+    ...(items.length ? { items } : {}),
     new: notes("new"),
     better: notes("better"),
     fixed: notes("fixed"),
     selfHost,
     needsAction: selfHost.length > 0,
     // A screenshot once, described by the first change that shows it.
-    shots: sorted
-      .filter((c, i) => c.shot && sorted.findIndex((d) => d.shot === c.shot) === i)
+    shots: visible
+      .filter((c, i) => c.shot && visible.findIndex((d) => d.shot === c.shot) === i)
       .map((c) => ({ id: c.shot as string, alt: c.note })),
   };
 }
@@ -251,9 +352,10 @@ export function consistencyProblems(tag: string, files: { packageJson: string; c
 
 // ── The gate ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-// Paths whose change reaches a person or a self-hosted copy. Tests and stories don't.
+// Paths whose change reaches a person or a self-hosted copy. Tests, stories and changelog backfills don't.
 export function isReleasable(path: string) {
   if (/\.(test|stories)\.[cm]?[jt]sx?$/.test(path)) return false;
+  if (path === RELEASES) return false;
   return /^(src|convex|docker)\//.test(path) || ["compose.yaml", "Dockerfile", ".env.example"].includes(path);
 }
 
@@ -408,11 +510,9 @@ function option(args: string[], name: string) {
 
 function prepare(args: string[]) {
   const dry = args.includes("--dry-run");
-  const summary = option(args, "--summary")?.trim();
+  const titleArg = option(args, "--title")?.trim();
+  const summaryArg = option(args, "--summary")?.trim();
   const date = option(args, "--date") ?? new Date().toISOString().slice(0, 10);
-  if (!summary) fail('usage: pnpm release:prepare --summary "Two plain sentences on what this release brings." [--date YYYY-MM-DD] [--dry-run]');
-  const summaryProblems = wordsProblems(summary, 2);
-  if (summaryProblems.length) fail(`The summary ${summaryProblems.join(", ")}.`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) fail(`--date ${date} isn't YYYY-MM-DD.`);
   if (!dry && git("status", "--porcelain", "--untracked-files=no")) fail("Commit or set aside your changes first: the release commit holds only the release.");
 
@@ -421,12 +521,28 @@ function prepare(args: string[]) {
   if (last.untagged) fail(`Release v${last.version} is committed but not tagged. Tag it (git tag v${last.version}) before the next one.`);
   const changes = pending();
   if (!changes.length) fail(`Nothing to release: no change files in ${CHANGES}/ since ${last.tag}.`);
-  const next = nextVersion(last.version, largestBump(changes));
 
+  const visible = changes.filter((c) => c.kind !== "internal");
+  const quiet = visible.length === 0;
+  const title = titleArg ?? (quiet ? "Maintenance" : undefined);
+  const summary = summaryArg ?? (quiet ? "Maintenance. Nothing changes for you." : undefined);
+
+  if (!quiet) {
+    if (!title || !summary)
+      fail('usage: pnpm release:prepare --title "Short headline (<= 60 chars)" --summary "One or two plain sentences on why this release matters." [--date YYYY-MM-DD] [--dry-run]');
+    const tProblems = titleProblems(title);
+    if (tProblems.length) fail(`The title ${tProblems.join(", ")}.`);
+    const sProblems = wordsProblems(summary, 1, 2, 320);
+    if (sProblems.length) fail(`The summary ${sProblems.join(", ")}.`);
+    if (summaryRepeatsNote(summary, visible.map((c) => c.note)))
+      fail("The summary repeats one of the change notes. Use the summary to explain the release's overall takeaway, and let each note cover the specifics.");
+  }
+
+  const next = nextVersion(last.version, largestBump(changes));
   const releasesPath = join(ROOT, RELEASES);
   const existing: Release[] = existsSync(releasesPath) ? JSON.parse(readFileSync(releasesPath, "utf8")) : [];
   if (existing.some((r) => r.version === next)) fail(`${RELEASES} already has ${next}.`);
-  const releases = [releaseEntry(next, date, summary, changes), ...existing];
+  const releases = [releaseEntry(next, date, summary!, changes, { title }), ...existing];
 
   console.log(versionReport(last.version, changes));
   if (dry) {
@@ -446,6 +562,14 @@ function prepare(args: string[]) {
   git("add", "-A", "--", "package.json", RELEASES, "CHANGELOG.md", "compose.yaml", CHANGES);
   git("commit", "-q", "-m", `Release v${next}`);
   console.log(`\nCommitted "Release v${next}". Tag and push it to release: git tag v${next} && git push origin master v${next}`);
+}
+
+// Regenerate CHANGELOG.md from src/app/changelog/releases.json without bumping versions (used after backfills).
+function render() {
+  const releasesPath = join(ROOT, RELEASES);
+  const releases: Release[] = JSON.parse(readFileSync(releasesPath, "utf8"));
+  writeFileSync(join(ROOT, "CHANGELOG.md"), changelog(releases));
+  console.log(`Rendered CHANGELOG.md from ${releases.length} releases in ${RELEASES}.`);
 }
 
 function check() {
@@ -512,8 +636,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const [command, ...args] = process.argv.slice(2);
   if (command === "version") version();
   else if (command === "prepare") prepare(args);
+  else if (command === "render") render();
   else if (command === "check") check();
   else if (command === "check-tag") checkTag(args[0] ?? process.env.GITHUB_REF_NAME);
   else if (command === "check-consistency") checkConsistency(args[0] ?? process.env.GITHUB_REF_NAME);
-  else fail('usage: tsx scripts/release.ts version | prepare --summary "…" | check | check-tag vX.Y.Z | check-consistency vX.Y.Z');
+  else fail('usage: tsx scripts/release.ts version | prepare --title "…" --summary "…" | render | check | check-tag vX.Y.Z | check-consistency vX.Y.Z');
 }

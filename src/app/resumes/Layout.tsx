@@ -173,7 +173,7 @@ function Voice({ directionId, voice, every }: { directionId: Id<"items"> | null;
         <span className="flex-1" />
         {example && <span className="text-label leading-label text-muted">Written {day(example.at)} ·</span>}
         <Button variant="ghost" size="sm" loading={writing} loadingLabel="Writing" reason={voice.last?.status === "paused" ? "An example is paused. See Activity." : undefined} detail={EXPLAIN.voiceExample} note={`${amount}. From your AI budget`} onClick={write}>
-          {example ? "Write another" : "Write one"}
+          {example ? "Preview again" : "Preview voice"}
         </Button>
       </div>
       {voice.last?.status === "paused" && <p className="text-body-sm leading-body-sm text-muted">Example paused. {voice.last.error}</p>}

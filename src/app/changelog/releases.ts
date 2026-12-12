@@ -6,7 +6,7 @@ import data from "./releases.json";
 // careerbot.dev/releases.json that self-hosted copies check for a new version (convex/updates.ts), CHANGELOG.md and each
 // GitHub Release (scripts/release-notes.ts).
 export type { Release };
-export const RELEASES: Release[] = data;
+export const RELEASES: Release[] = data as Release[];
 
 // This build's version (package.json, set by next.config.ts).
 export const VERSION = process.env.NEXT_PUBLIC_CAREERBOT_VERSION ?? "";

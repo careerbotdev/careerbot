@@ -1192,8 +1192,8 @@
     {
       "screen": "today",
       "label": "Discard",
-      "detail": "Deletes the new version; the current one stays.",
-      "note": "Free · Asks first · can’t be undone"
+      "detail": "Sets the new version aside; the current one stays.",
+      "note": "Free · Can be undone"
     },
     {
       "screen": "today",
@@ -1203,7 +1203,7 @@
     },
     {
       "screen": "today",
-      "label": "Rewrite",
+      "label": "Write again",
       "detail": "Writes a new version from your approved record, for you to keep or discard.",
       "note": "Uses your AI budget"
     },
@@ -1485,7 +1485,7 @@
     },
     {
       "screen": "companies",
-      "label": "Change",
+      "label": "Search settings",
       "detail": "Opens the companies you like, industries, goals check and ratings these searches use.",
       "note": "Free"
     },

@@ -124,6 +124,7 @@ for (const size of WIDTHS) {
         const errors = await openStory(page, "screens-getting-started--pursuit-starting", size, theme);
         const list = page.getByRole("list", { name: "Getting started" });
         const rows = list.locator("[data-row]");
+        await expect(rows.first()).toBeVisible();
         const folded = await rows.count();
         // The list's rows take focus one at a time (Tab reaches the list; arrows move between rows): from the step to
         // do, up to Setup, then Enter opens it.

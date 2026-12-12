@@ -156,11 +156,10 @@ function Lines({ data, setup }: { data: TodayData; setup: Setup }) {
             {lines.length ? `${lines.length} ${lines.length === 1 ? "thing needs" : "things need"} you` : "Nothing needs you"}
           </Text>
         </div>
-        {small && running.length > 0 ? (
-          <Spinner size={20} className="mb-1 text-steel" label={`${running.length} running`} />
-        ) : (
+        <div className="flex shrink-0 items-center gap-2">
+          {small && running.length > 0 && <Spinner size={20} className="text-steel" label={`${running.length} running`} />}
           <Menu label="More for Today" align="end" items={menu} trigger={<Button variant="ghost" iconOnly icon="more" aria-label="More for Today" data-tour="today.more" />} />
-        )}
+        </div>
       </header>
       <div className="empty:hidden px-4 pt-1 pb-3">
         <AllowanceNotice status={budget} size={small ? "lg" : "md"} />
@@ -400,7 +399,7 @@ function Line({ line: l, selected, onOpen }: { line: TodayLine; selected: boolea
                 note="Uses your AI budget"
                 onClick={() => void rewrite({ directionId: u.target.directionId }).catch((e: unknown) => failed(e, "Couldn’t start it."))}
               >
-                Rewrite
+                Write again
               </Button>
             )
           }

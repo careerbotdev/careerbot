@@ -1,5 +1,6 @@
 import { siteUrl } from "../../site/meta";
 import { CHANGELOG } from "../../site/words";
+import { absoluteUrl, type DisplayItem, itemsByKind } from "../items";
 import { RELEASES, releaseAnchor } from "../releases";
 
 // /changelog/rss.xml: the changelog as an RSS feed, a release an item, its notes as the description (HTML), built with
@@ -8,7 +9,17 @@ export const dynamic = "force-static";
 
 const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
-function list(title: string, items: string[]) {
+function itemHtml(item: DisplayItem, site: string) {
+  const area = item.area ? `<strong>${escape(item.area)}:</strong> ` : "";
+  const guide = item.guide ? ` (<a href="${escape(absoluteUrl(item.guide, site))}">Guide</a>)` : "";
+  return `<li>${area}${escape(item.note)}${guide}</li>`;
+}
+
+function itemList(title: string, items: DisplayItem[], site: string) {
+  return items.length ? `<h3>${title}</h3><ul>${items.map((i) => itemHtml(i, site)).join("")}</ul>` : "";
+}
+
+function plainList(title: string, items: string[]) {
   return items.length ? `<h3>${title}</h3><ul>${items.map((i) => `<li>${escape(i)}</li>`).join("")}</ul>` : "";
 }
 
@@ -19,14 +30,15 @@ export function GET() {
     const link = `${page}#${releaseAnchor(r.version)}`;
     const notes = [
       `<p>${escape(r.summary)}</p>`,
-      list(CHANGELOG.new, r.new),
-      list(CHANGELOG.better, r.better),
-      list(CHANGELOG.fixed, r.fixed),
-      list(r.needsAction ? `${CHANGELOG.selfHost} (${CHANGELOG.readFirst})` : CHANGELOG.selfHost, r.selfHost),
+      itemList(CHANGELOG.new, itemsByKind(r, "new"), site.href),
+      itemList(CHANGELOG.better, itemsByKind(r, "better"), site.href),
+      itemList(CHANGELOG.fixed, itemsByKind(r, "fixed"), site.href),
+      plainList(r.needsAction ? `${CHANGELOG.selfHost} (${CHANGELOG.readFirst})` : CHANGELOG.selfHost, r.selfHost),
     ].join("");
+    const title = r.title ? `CareerBot ${r.version}: ${r.title}` : `CareerBot ${r.version}`;
     return [
       "<item>",
-      `<title>CareerBot ${r.version}</title>`,
+      `<title>${escape(title)}</title>`,
       `<link>${link}</link>`,
       `<guid isPermaLink="true">${link}</guid>`,
       `<pubDate>${new Date(`${r.date}T12:00:00Z`).toUTCString()}</pubDate>`,

@@ -3,13 +3,12 @@
 import { ConvexError } from "convex/values";
 import type { ReactNode } from "react";
 import { Icons, type IconName } from "@/components/icons";
-import { Kbd } from "@/components/Kbd";
-import { Menu, type MenuEntry } from "@/components/Menu";
-import { PaneHeader, type ScreenSize } from "@/components/Panes";
+import { ItemTop as SharedItemTop } from "@/components/ItemTop";
+import type { MenuEntry } from "@/components/Menu";
+import type { ScreenSize } from "@/components/Panes";
 import { Count } from "@/components/StatusTag";
 import { Heading, Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
-import { Tooltip } from "@/components/Tooltip";
 import { clockNow } from "../clock";
 
 // What the Goals screens (Goals, Limits, Directions) share: the item's top and head, its sections, the Details column's
@@ -44,37 +43,7 @@ export type Position = { at: number; of: number; onMove: (by: number) => void };
 // An item's 52px top: on a phone the way back; beside the list, where it is with J and K. Then its own actions (the
 // third pane's toggle) and its ⋯ menu.
 export function ItemTop({ small, position, back, menu, title, actions }: { small: boolean; position: Position | null; back: { label: string; onBack: () => void }; menu: MenuEntry[]; title: string; actions?: ReactNode }) {
-  const more = menu.length ? <Menu label={`More for ${title}`} title={title} items={menu} /> : null;
-  if (small) return <PaneHeader back={back} actions={more} />;
-  return (
-    <PaneHeader
-      actions={
-        <>
-          {position && position.at > 0 && (
-            <>
-              <span className="text-body-sm leading-body-sm text-muted tabular-nums">
-                {position.at} of {position.of}
-              </span>
-              <Step label="Next" keys="J" onClick={() => position.onMove(1)} />
-              <Step label="Previous" keys="K" onClick={() => position.onMove(-1)} />
-            </>
-          )}
-          {actions}
-          {more}
-        </>
-      }
-    />
-  );
-}
-
-function Step({ label, keys, onClick }: { label: string; keys: string; onClick: () => void }) {
-  return (
-    <Tooltip content={label} keys={keys}>
-      <button type="button" aria-label={label} onClick={onClick} className="flex rounded-sm">
-        <Kbd>{keys}</Kbd>
-      </button>
-    </Tooltip>
-  );
+  return <SharedItemTop small={small} position={position} back={back} menu={menu} title={title} actions={actions} />;
 }
 
 // The side padding of an item pane at each size.

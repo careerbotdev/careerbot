@@ -14,14 +14,12 @@ import { Button } from "@/components/Button";
 import { CostAction, CostEstimate } from "@/components/CostEstimate";
 import { EmptyState } from "@/components/EmptyState";
 import { Icons } from "@/components/icons";
-import { Kbd } from "@/components/Kbd";
-import { Menu, type MenuEntry } from "@/components/Menu";
+import { ItemTop } from "@/components/ItemTop";
+import type { MenuEntry } from "@/components/Menu";
 import { NoteBlock } from "@/components/NoteBlock";
-import { PaneHeader } from "@/components/Panes";
 import { Properties, Property } from "@/components/Properties";
 import { StatusTag } from "@/components/StatusTag";
 import { toast } from "@/components/Toast";
-import { Tooltip } from "@/components/Tooltip";
 import { WriteAgain } from "@/components/WriteAgain";
 import { useBar, useConfirm } from "../shell/ShellContext";
 import { Compare, choicesOf } from "./Compare";
@@ -80,30 +78,7 @@ function LengthProperty({ length, own, doc }: { length: ResumeLength; own: boole
 
 // The item's 52px top: on a phone the way back; beside the list, where it is with J and K; then the pane toggle and ⋯.
 function Top({ nav, small, menu, title, pane, onPane }: { nav: ItemNav; small: boolean; menu: MenuEntry[]; title: string; pane: ReactNode; onPane?: () => void }) {
-  const more = <Menu label={`More for ${title}`} title={title} items={menu} />;
-  if (small) return <PaneHeader back={nav.back} actions={more} />;
-  return (
-    <PaneHeader
-      actions={
-        <>
-          {nav.at > 0 && (
-            <span className="text-body-sm leading-body-sm text-muted tabular-nums">
-              {nav.at} of {nav.of}
-            </span>
-          )}
-          {(["J", "K"] as const).map((k) => (
-            <Tooltip key={k} content={k === "J" ? "Next" : "Previous"} keys={k}>
-              <button type="button" aria-label={k === "J" ? "Next" : "Previous"} onClick={() => nav.onMove(k === "J" ? 1 : -1)} className="flex rounded-sm">
-                <Kbd>{k}</Kbd>
-              </button>
-            </Tooltip>
-          ))}
-          {onPane && pane}
-          {more}
-        </>
-      }
-    />
-  );
+  return <ItemTop small={small} position={nav} back={nav.back} menu={menu} title={title} actions={onPane ? pane : undefined} />;
 }
 
 function Head({ mark, title, line, tag, children, small }: { mark: ReactNode; title: string; line: string; tag?: ReactNode; children: ReactNode; small: boolean }) {
@@ -202,11 +177,9 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
   // Writing this resume itself, or a tailoring run writing it first while it has no version yet.
   const writing = row.writing || busy(data?.last?.status) || (!data?.versions.length && busy(data?.tailor?.status));
 
-  const again = useAgainNote(row.key);
-  const write = (note?: string) =>
-    void (current ? rewrite({ ...scope, ...(note ? { note } : {}) }) : start(scope)).then(
+  const write = () =>
+    void (current ? rewrite(scope) : start(scope)).then(
       (jobId) => {
-        if (jobId && current) again.setNote("");
         toast(
           jobId ? { message: current ? "Writing a new version. You’ll see it beside this one before you keep it." : `Writing your ${name}`, icon: "running" } : { message: "That resume is already being written. Try again when it’s done.", icon: "failed" },
         );
@@ -248,7 +221,9 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
   }, [current, view.pane, setView]);
 
   const linesWaiting = useLinesWaiting(current ? { kind: "resume", id: current.id } : null);
-  const bannerPrimary = !compare && !view.viewing && (row.state === "changed" || row.state === "unknown" || !!current?.additions || linesWaiting);
+  const partReview = useQuery(api.resume.partReview, current ? { id: current.id } : "skip");
+  const draftPrimary = !!(partReview?.draft && !partReview.draft.stale);
+  const bannerPrimary = !compare && !view.viewing && (row.state === "changed" || row.state === "unknown" || !!current?.additions || linesWaiting || draftPrimary);
   // Where Write again's note opens: the banner's Write again when a banner leads with one, else the header's (the
   // bottom bar's on a phone). The header (or bar) keeps its Write again whenever no banner offers one.
   const inMain = !!current && !compare && !view.viewing;
@@ -261,38 +236,25 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
           ? "failed"
           : null;
   const headerWrite = !bannerPrimary || !bannerPlace;
-  const anchor = bannerPrimary && bannerPlace ? bannerPlace : small ? "bar" : "header";
   const reason = row.blocked ?? (review ? "A new version is waiting. Keep or discard it first." : undefined);
-  const writeButton = (primary: boolean, size: "md" | "lg" = "md", place = "") => {
-    const look = { variant: primary ? ("primary" as const) : ("secondary" as const), size, icon: "tryAgain" as const, loading: writing, loadingLabel: "Writing", reason };
-    if (!current || place !== anchor)
-      return (
-        <CostAction amount={cost} budget="From your AI budget" {...look} detail={current ? EXPLAIN.writeAgain : EXPLAIN.write(row)} onClick={() => (current ? again.setOpen(true) : write())}>
-          {current ? "Write again" : "Write"}
-        </CostAction>
-      );
-    return (
-      <div className={`flex min-w-0 items-center gap-3 ${size === "lg" ? "flex-1" : ""}`}>
-        <WriteAgain
-          title="Write again"
-          examples={WRITE_AGAIN.resume}
-          line={WRITE_AGAIN.line}
-          amount={cost}
-          note={again.note}
-          onNote={again.setNote}
-          open={again.open}
-          onOpenChange={again.setOpen}
-          onWrite={write}
-          trigger={
-            <Button {...look} className={size === "lg" ? "flex-1" : ""} detail={EXPLAIN.writeAgain} note={`${cost}. From your AI budget`}>
-              Write again
-            </Button>
-          }
-        />
-        {size !== "lg" && <CostEstimate amount={cost} budget="From your AI budget" />}
-      </div>
-    );
-  };
+  // Write again regenerates cleanly from your approved record; conversational guidance lives in the Revise pane (V).
+  const writeButton = (primary: boolean, size: "md" | "lg" = "md") => (
+    <CostAction
+      amount={cost}
+      budget="From your AI budget"
+      variant={primary ? "primary" : "secondary"}
+      size={size}
+      className={size === "lg" ? "flex-1" : ""}
+      icon="tryAgain"
+      loading={writing}
+      loadingLabel="Writing"
+      reason={reason}
+      detail={current ? EXPLAIN.writeAgain : EXPLAIN.write(row)}
+      onClick={() => write()}
+    >
+      {current ? "Write again" : "Write"}
+    </CostAction>
+  );
   useBar(
     small && current
       ? {
@@ -314,7 +276,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
             ) : (
               <>
                 <ExportButton items={exportItems} primary={!bannerPrimary} size="lg" className="flex-1" />
-                {headerWrite && writeButton(false, "lg", "bar")}
+                {headerWrite && writeButton(false, "lg")}
               </>
             ),
         }
@@ -332,7 +294,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
             note: cost,
             onSelect: () => {
               setView({ compare: "closed", viewing: null });
-              again.setOpen(true);
+              write();
             },
             ...(review ? { disabled: true, reason: "A new version is waiting" } : {}),
           },
@@ -397,7 +359,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
       ) : current ? (
         <>
           <ExportButton items={exportItems} primary={!bannerPrimary} />
-          {headerWrite && writeButton(false, "md", "header")}
+          {headerWrite && writeButton(false, "md")}
           <span className="flex-1" />
           {current.doc && <PaneButton label="Revise" icon="ask" keys="V" on={view.pane === "revise"} detail={EXPLAIN.revise} onClick={() => togglePane("revise")} />}
           <PaneButton label="Layout" icon="settings" keys="L" on={view.pane === "layout"} detail={EXPLAIN.layout} onClick={() => togglePane("layout")} />
@@ -438,7 +400,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
     main = (
       <>
         {writing && <Banner tone="steel" title="Writing a new version" line="You’ll see it beside this one before you keep it." />}
-        {!writing && data.last?.status === "failed" && <Banner tone="caution" title="The last try failed" line={data.last.error ?? undefined}>{writeButton(false, "md", "failed")}</Banner>}
+        {!writing && data.last?.status === "failed" && <Banner tone="caution" title="The last try failed" line={data.last.error ?? undefined}>{writeButton(false, "md")}</Banner>}
         {review && (
           <Banner tone="steel" title="A new version is waiting" line={row.summary ?? undefined}>
             <Button variant="ghost" icon="switch" detail="Shows the new version beside this one, with what changed." note="Free" onClick={() => setView({ compare: null })}>
@@ -471,7 +433,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
                   : "Write it again to keep track of what changes under it."
             }
           >
-            {writeButton(true, "md", "changed")}
+            {writeButton(true, "md")}
             {row.state === "changed" && !row.voiceOnly && factsOn() && (
               <span className="md:ml-2">
                 <CostAction amount={costs.lines} budget="From your AI budget" icon="add" detail={EXPLAIN.addNew} onClick={addNew}>
@@ -500,7 +462,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
           />
         ) : (
           <Banner tone="caution" title="This version is plain text" line="Write it again to use titles and folding.">
-            {writeButton(true, "md", "plain")}
+            {writeButton(true, "md")}
           </Banner>
         )}
       </>

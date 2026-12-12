@@ -13,6 +13,8 @@ import {
   parseChange,
   releaseEntry,
   selfHostSteps,
+  summaryRepeatsNote,
+  titleProblems,
 } from "./release";
 import { releaseMarkdown } from "./release-notes";
 
@@ -20,6 +22,7 @@ const change = (over: Partial<Change> = {}): Change => ({
   slug: "x",
   bump: "patch",
   kind: "fixed",
+  area: "Resumes",
   note: "Something works again.",
   selfHost: null,
   ...over,
@@ -66,38 +69,71 @@ test("the last tag compares versions as numbers, ignores other tags and can be l
   expect(latestTag(["nightly"])).toBeNull();
 });
 
-test("a change file is checked: fields, one plain sentence, and a shot that exists", () => {
+test("a change file is checked: area, links, 1-2 plain sentences, guardrails, internal kind, and shots", () => {
   const shots = new Set(["today"]);
-  const ok = parseChange("demo", "bump: minor\nkind: new\nnote: You can try the demo.\nselfHost: null\nshot: today\n", shots);
+  const ok = parseChange(
+    "demo",
+    "bump: minor\nkind: new\narea: Today\nnote: Try CareerBot with a fictional persona. Open the demo from the home page.\nwhere: /demo\nguide: /docs/demo\nselfHost: null\nshot: today\n",
+    shots,
+  );
   expect(ok.problems).toEqual([]);
-  expect(ok.change).toMatchObject({ slug: "demo", bump: "minor", shot: "today" });
+  expect(ok.change).toMatchObject({ slug: "demo", bump: "minor", area: "Today", where: "/demo", guide: "/docs/demo", shot: "today" });
+
+  const internal = parseChange("ops", "bump: patch\nkind: internal\nnote: Move keys to Sigillo.\nselfHost: null\n", shots);
+  expect(internal.problems).toEqual([]);
 
   const problems = (text: string) => parseChange("c", text, shots).problems.join("\n");
-  expect(problems("bump: major\nkind: new\nnote: A thing.\nselfHost: null\n")).toMatch(/bump/);
-  expect(problems("bump: patch\nkind: new\nnote: A thing.\n")).toMatch(/selfHost/);
-  expect(problems("bump: patch\nkind: new\nnote: A thing.\nselfHost: null\nextra: 1\n")).toMatch(/extra/);
-  expect(problems("bump: patch\nkind: new\nnote: Fixed it. Then more.\nselfHost: null\n")).toMatch(/one sentence/);
-  expect(problems("bump: patch\nkind: new\nnote: fixed the thing\nselfHost: null\n")).toMatch(/capital.*full stop|full stop/);
-  expect(problems("bump: patch\nkind: new\nnote: Fixed in 3739ca4.\nselfHost: null\n")).toMatch(/commit/);
-  expect(problems("bump: patch\nkind: new\nnote: \"Fixes #12.\"\nselfHost: null\n")).toMatch(/issue/);
-  expect(problems("bump: patch\nkind: new\nnote: A thing.\nselfHost: null\nissue: 12\n")).toBe("");
-  expect(problems("bump: patch\nkind: new\nnote: A thing.\nselfHost: null\nissue: PROJ-12\n")).toMatch(/issue/);
-  expect(problems("bump: patch\nkind: new\nnote: Runs `pnpm x`.\nselfHost: null\n")).toMatch(/backticks/);
-  expect(problems("bump: patch\nkind: new\nnote: A thing.\nselfHost: null\nshot: gone\n")).toMatch(/shot "gone"/);
+  expect(problems("bump: major\nkind: fixed\narea: Today\nnote: A thing.\nselfHost: null\n")).toMatch(/bump/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: A thing.\n")).toMatch(/selfHost/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: A thing.\nselfHost: null\nextra: 1\n")).toMatch(/extra/);
+  expect(problems("bump: patch\nkind: fixed\nnote: A thing.\nselfHost: null\n")).toMatch(/area/);
+  expect(problems("bump: minor\nkind: new\narea: Today\nnote: A new thing.\nselfHost: null\n")).toMatch(/where.*guide/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: One. Two. Three.\nselfHost: null\n")).toMatch(/1 to 2 sentences/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: fixed the thing\nselfHost: null\n")).toMatch(/capital.*full stop|full stop/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: Fixed in 3739ca4.\nselfHost: null\n")).toMatch(/commit/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: \"Fixes #12.\"\nselfHost: null\n")).toMatch(/issue/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: A thing.\nselfHost: null\nissue: 12\n")).toBe("");
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: A thing.\nselfHost: null\nissue: PROJ-12\n")).toMatch(/issue/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: Runs `pnpm x`.\nselfHost: null\n")).toMatch(/backticks/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: Hardens budget checks.\nselfHost: null\n")).toMatch(/vague builder verb/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: You can now save stories.\nselfHost: null\n")).toMatch(/belongs in new or better/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: Fixes alpha, beta, gamma, delta and epsilon.\nselfHost: null\n")).toMatch(/crammed/);
+  expect(problems("bump: patch\nkind: fixed\narea: Today\nnote: A thing.\nselfHost: null\nshot: gone\n")).toMatch(/shot "gone"/);
   expect(problems("bump: [\n")).toMatch(/not YAML/);
 });
 
-test("the release entry sorts notes into new, better and fixed, largest bump first, and needs action with selfHost steps", () => {
-  const entry = releaseEntry("0.8.0", "2026-10-06", "One. Two.", [
-    change({ slug: "b", kind: "fixed", note: "B fixed." }),
-    change({ slug: "a", kind: "fixed", note: "A fixed." }),
-    change({ slug: "z", bump: "minor", kind: "new", note: "Z is new.", selfHost: "Set `X` in .env.", shot: "today" }),
-    change({ slug: "y", kind: "better", note: "Y is better.", shot: "today" }),
-  ]);
+test("release title and summary guardrails catch version echoes and bullet repetition", () => {
+  expect(titleProblems("Highlights, Education and resume revision")).toEqual([]);
+  expect(titleProblems("v0.45.0 Highlights")).toContain("does not repeat the version number");
+  expect(titleProblems("Ends with a period.")).toContain("has no trailing punctuation");
+  expect(summaryRepeatsNote("Add Highlights and Education to resumes.", ["Add Highlights and Education to resumes."])).toBe(true);
+  expect(summaryRepeatsNote("Resumes now cover your full career history and support back-and-forth editing.", ["Open any resume and click Revise to draft changes by conversation."])).toBe(false);
+});
+
+test("the release entry keeps legacy string arrays and emits structured items, quiet maintenance, and shots", () => {
+  const entry = releaseEntry(
+    "0.8.0",
+    "2026-10-06",
+    "Big update for resumes and review.",
+    [
+      change({ slug: "b", kind: "fixed", area: "Review", note: "B fixed." }),
+      change({ slug: "a", kind: "fixed", area: "Today", note: "A fixed." }),
+      change({ slug: "z", bump: "minor", kind: "new", area: "Resumes", note: "Z is new.", where: "/resumes", guide: "/docs/using/resumes", selfHost: "Set `X` in .env.", shot: "today" }),
+      change({ slug: "y", kind: "better", area: "Goals", note: "Y is better.", guide: "/docs/using/goals", shot: "today" }),
+    ],
+    { title: "Resumes and review upgrades" },
+  );
   expect(entry).toEqual({
     version: "0.8.0",
     date: "2026-10-06",
-    summary: "One. Two.",
+    title: "Resumes and review upgrades",
+    summary: "Big update for resumes and review.",
+    items: [
+      { kind: "new", area: "Resumes", note: "Z is new.", where: "/resumes", guide: "/docs/using/resumes" },
+      { kind: "fixed", area: "Today", note: "A fixed." },
+      { kind: "fixed", area: "Review", note: "B fixed." },
+      { kind: "better", area: "Goals", note: "Y is better.", guide: "/docs/using/goals" },
+    ],
     new: ["Z is new."],
     better: ["Y is better."],
     fixed: ["A fixed.", "B fixed."],
@@ -105,7 +141,27 @@ test("the release entry sorts notes into new, better and fixed, largest bump fir
     needsAction: true,
     shots: [{ id: "today", alt: "Z is new." }],
   });
-  expect(releaseEntry("0.8.1", "2026-10-07", "One. Two.", [change()]).needsAction).toBe(false);
+  const quiet = releaseEntry("0.8.1", "2026-10-07", "Ignored.", [change({ kind: "internal", area: undefined, note: "Internal cleanup." })]);
+  expect(quiet).toMatchObject({ version: "0.8.1", title: "Maintenance", quiet: true, summary: "Maintenance. Nothing changes for you.", new: [], better: [], fixed: [], needsAction: false });
+  expect(quiet.items).toBeUndefined();
+});
+
+test("every release in releases.json survives the legacy self-hosted update parser", () => {
+  const raw = JSON.parse(readFileSync("src/app/changelog/releases.json", "utf8")) as unknown[];
+  const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === "string");
+  const versionRe = /^\d+\.\d+\.\d+$/;
+  expect(raw.length).toBeGreaterThan(0);
+  for (const r of raw) {
+    const rec = r as Record<string, unknown>;
+    expect(typeof rec.version === "string" && versionRe.test(rec.version)).toBe(true);
+    expect(typeof rec.date).toBe("string");
+    expect(typeof rec.summary).toBe("string");
+    expect(strings(rec.new)).toBe(true);
+    expect(strings(rec.better)).toBe(true);
+    expect(strings(rec.fixed)).toBe(true);
+    expect(strings(rec.selfHost)).toBe(true);
+    expect(typeof rec.needsAction).toBe("boolean");
+  }
 });
 
 test("a selfHost list becomes one step per item, so the notes never put a list inside a bullet", () => {

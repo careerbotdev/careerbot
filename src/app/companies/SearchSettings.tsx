@@ -14,7 +14,7 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { Switch } from "@/components/Switch";
 import { Heading, Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
-import { FINDING_LABEL } from "../settings/finding";
+import { FindingChoice } from "../settings/FindingCompanies";
 import { Rows, SettingRow } from "../settings/ui";
 import { type CompaniesData, useCompaniesEnv } from "./env";
 import { likeWords } from "./likes";
@@ -54,7 +54,9 @@ export function searchSummary(data: CompaniesData) {
 }
 
 export function SearchSettingsBody({ data, small }: { data: CompaniesData; small: boolean }) {
-  const act = useCompaniesEnv().useAct();
+  const env = useCompaniesEnv();
+  const act = env.useAct();
+  const setup = env.useFindSetup();
   const lens = data.lens;
   const setLens = (next: Partial<Lens>, message: string) =>
     void act
@@ -66,9 +68,17 @@ export function SearchSettingsBody({ data, small }: { data: CompaniesData; small
       .catch(failed);
   const estimate = data.filledIn * PER_COMPANY_USD;
   const cost = estimate < 0.01 ? "Under $0.01" : `About $${estimate.toFixed(2)}`;
+  const perDirectionUsd = setup?.relevantUsd == null ? null : setup.relevantUsd + (setup.hiringNowUsd ?? 0);
 
   return (
     <Rows>
+      {setup && (
+        <FindingChoice
+          setup={{ finding: setup.finding, apolloKey: setup.apolloKey ?? setup.finding !== "web", braveKey: setup.braveKey }}
+          perDirectionUsd={perDirectionUsd}
+          onChange={(finding) => act.setFinding({ finding })}
+        />
+      )}
       <Likes data={data} small={small} />
       <SettingRow
         title="Industries you want"
@@ -268,14 +278,13 @@ export function Likes({ data, small }: { data: CompaniesData; small: boolean }) 
   );
 }
 
-// The way searches find companies, and where it's chosen (Settings, Connections).
+// Apollo and Brave Search keys stay in Settings, Connections.
 function Footer() {
-  const setup = useCompaniesEnv().useFindSetup();
   return (
     <Text size="sm" muted className="min-w-0 flex-1">
-      {setup ? `Searches use ${FINDING_LABEL[setup.finding]}.` : "How searches find companies is chosen in Settings."}{" "}
+      Apollo and Brave Search keys are managed in Settings.{" "}
       <Link href="/settings?section=connections" className="tap font-medium text-text underline decoration-border underline-offset-3 hover:decoration-text">
-        Change in Settings
+        Open Connections
       </Link>
     </Text>
   );

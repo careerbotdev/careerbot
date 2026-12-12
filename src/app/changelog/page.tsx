@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { pageMetadata } from "../site/meta";
-import { Changelog } from "../site/Changelog";
 import { HEADS } from "../site/words";
+import { ChangelogClient } from "./ChangelogClient";
 import { RELEASES } from "./releases";
 
 export const metadata: Metadata = {
@@ -12,5 +12,5 @@ export const metadata: Metadata = {
 // Public to everyone, signed in or not, outside the app's frame (Shell), on careerbot.dev, the demo and every
 // self-hosted copy: each shows the releases up to its own version.
 export default function ChangelogPage() {
-  return <Changelog releases={RELEASES} />;
+  return <ChangelogClient releases={RELEASES} />;
 }

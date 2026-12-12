@@ -266,22 +266,82 @@ function checkBold(pages: Page[]) {
   }
 }
 
-// Links: /docs/… to a page, any other /… to a page of the app, one of its redirects or a public file.
-function checkLinks(pages: Page[], docsPage: (url: string) => boolean) {
+// GitHub / Fumadocs heading slugger, to verify #anchor fragments on /docs/… links.
+function headingSlug(raw: string) {
+  return raw
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[*_~]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/\s+/g, "-");
+}
+
+function pageAnchors(pages: Page[]) {
+  const byUrl = new Map<string, Set<string>>();
+  for (const p of pages) {
+    const slugs = new Set<string>();
+    const seen = new Map<string, number>();
+    for (const { text } of p.body) {
+      const m = /^#{1,6}\s+(.+?)\s*#*$/.exec(text);
+      if (m) {
+        const base = headingSlug(m[1]);
+        if (base) {
+          const n = seen.get(base) ?? 0;
+          seen.set(base, n + 1);
+          slugs.add(n === 0 ? base : `${base}-${n}`);
+        }
+      }
+      for (const idMatch of text.matchAll(/\bid=["']([^"']+)["']/g)) slugs.add(idMatch[1]);
+    }
+    byUrl.set(p.url, slugs);
+  }
+  return byUrl;
+}
+
+// Links: /docs/… to a page (and its #anchor when present), any other /… to a page of the app, one of its redirects or a public file.
+function checkLinks(pages: Page[], docsPage: (url: string) => boolean, anchors: Map<string, Set<string>>) {
   const routes = appRoutes();
   const redirectRoutes = redirects().map((r) => r.from.split("/").filter(Boolean).map((s) => (s.startsWith(":") ? `[${s.slice(1)}]` : s)));
-  const check = (p: Page, line: number, href: string) => {
-    const path = href.replace(/[?#].*$/, "") || "/";
+  const check = (where: string, href: string) => {
+    const hashIdx = href.indexOf("#");
+    const fragment = hashIdx >= 0 ? href.slice(hashIdx + 1) : "";
+    const path = (hashIdx >= 0 ? href.slice(0, hashIdx) : href).replace(/\?.*$/, "") || "/";
     if (path === "/docs" || path.startsWith("/docs/")) {
-      if (!docsPage(path)) problems.push(`${p.file}:${line}  link ${href} isn't a docs page`);
+      const norm = path.replace(/\/$/, "") || "/docs";
+      if (!docsPage(norm)) problems.push(`${where}  link ${href} isn't a docs page`);
+      else if (fragment && !anchors.get(norm)?.has(fragment)) problems.push(`${where}  link ${href} has no #${fragment} heading on ${norm}`);
     } else if (!routes.some((r) => routeMatches(r, path)) && !redirectRoutes.some((r) => routeMatches(r, path)) && !existsSync(join(ROOT, "public", path))) {
-      problems.push(`${p.file}:${line}  link ${href} isn't a page of the app or one of its redirects`);
+      problems.push(`${where}  link ${href} isn't a page of the app or one of its redirects`);
     }
   };
   for (const p of pages) {
     for (const { line, text } of p.body) {
-      for (const m of text.matchAll(/\]\((\/[^)\s]*)(?:\s+"[^"]*")?\)/g)) check(p, line, m[1]);
-      for (const m of text.matchAll(/\bhref=(?:"(\/[^"]*)"|'(\/[^']*)'|\{\s*["'](\/[^"']*)["']\s*\})/g)) check(p, line, m[1] ?? m[2] ?? m[3]);
+      for (const m of text.matchAll(/\]\((\/[^)\s]*)(?:\s+"[^"]*")?\)/g)) check(`${p.file}:${line}`, m[1]);
+      for (const m of text.matchAll(/\bhref=(?:"(\/[^"]*)"|'(\/[^']*)'|\{\s*["'](\/[^"']*)["']\s*\})/g)) check(`${p.file}:${line}`, m[1] ?? m[2] ?? m[3]);
+    }
+  }
+  if (CONTENT !== "content/docs") return;
+  // Changelog structured items (releases.json) and pending .changes/*.yaml: every where and guide link resolves.
+  const releasesFile = "src/app/changelog/releases.json";
+  if (existsSync(join(ROOT, releasesFile))) {
+    const releases = JSON.parse(readFileSync(join(ROOT, releasesFile), "utf8")) as { version?: string; items?: { where?: string; guide?: string }[] }[];
+    for (const r of releases) {
+      for (const item of r.items ?? []) {
+        const loc = `${releasesFile}:${r.version ?? "?"}`;
+        if (item.where) check(loc, item.where);
+        if (item.guide) check(loc, item.guide);
+      }
+    }
+  }
+  const changesDir = join(ROOT, ".changes");
+  if (existsSync(changesDir)) {
+    for (const name of readdirSync(changesDir).sort()) {
+      if (!name.endsWith(".yaml")) continue;
+      const doc = YAML.parseDocument(readFileSync(join(changesDir, name), "utf8")).toJS() as { where?: unknown; guide?: unknown } | null;
+      if (doc && typeof doc.where === "string") check(`.changes/${name}:1`, doc.where);
+      if (doc && typeof doc.guide === "string") check(`.changes/${name}:1`, doc.guide);
     }
   }
 }
@@ -367,7 +427,7 @@ async function main() {
     checkScreens(pages, reference);
   }
   checkBold(pages);
-  checkLinks(pages, docsPage);
+  checkLinks(pages, docsPage, pageAnchors(pages));
   checkShots(pages);
   // Getting started: each step's Learn more has a page.
   for (const step of [...SETUP_STEPS, ...PURSUIT_STEPS, ...PATH_ROWS, DONE]) {

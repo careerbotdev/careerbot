@@ -10,6 +10,7 @@ import { Menu, type MenuEntry } from "@/components/Menu";
 import { PaneHeader } from "@/components/Panes";
 import { ReasonField } from "@/components/ReasonField";
 import { RejectedRow } from "@/components/RejectedRow";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { Spinner } from "@/components/Spinner";
 import { StatusTag } from "@/components/StatusTag";
 import { Tabs } from "@/components/Tabs";
@@ -21,6 +22,7 @@ import { APPROVES, certLine, type Data, FREE_UNDO, GATHERS_AGAIN, KINDS, type Ki
 
 export function SkillsList({
   kind,
+  onKind,
   small,
   tab,
   onTab,
@@ -32,6 +34,7 @@ export function SkillsList({
   children,
 }: {
   kind: Kind;
+  onKind: (k: Kind) => void;
   small: boolean;
   tab: Tab;
   onTab: (t: Tab) => void;
@@ -56,6 +59,19 @@ export function SkillsList({
           </>
         }
       />
+      <div className="border-b px-4 pb-2.5">
+        <SegmentedControl
+          label="Kind"
+          hideLabel
+          value={kind}
+          onChange={(k: Kind) => onKind(k)}
+          options={[
+            { value: "skill" as const, label: "Skills" },
+            { value: "tool" as const, label: "Tools" },
+            { value: "certification" as const, label: "Certifications" },
+          ]}
+        />
+      </div>
       <div data-tour="record.tabs">
         <Tabs label={`${words.many} by status`} className="px-4" value={tab} onValueChange={(v) => onTab(v as Tab)} tabs={tabs.map((t) => ({ value: t, label: TAB_LABELS[t], count: counts[t] }))} />
       </div>

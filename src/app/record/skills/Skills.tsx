@@ -423,6 +423,9 @@ export function Skills({ kind }: { kind: Kind }) {
     <div className="relative flex min-h-0 flex-1 flex-col">
       <SkillsList
         kind={kind}
+        onKind={(next) => {
+          if (next !== kind) router.push(KINDS[next].route);
+        }}
         small={small}
         tab={tab}
         onTab={setTab}

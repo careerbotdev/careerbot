@@ -45,6 +45,7 @@ export const MUTATIONS = {
   rejudge: api.enrich.rejudge,
   checkRoles: api.roles.checkCompany,
   find: api.discovery.start,
+  setFinding: api.findCompanies.set,
   setLikes: api.discovery.setLikes,
   setLens: api.discovery.setLens,
   setLearn: api.discovery.setLearn,
@@ -124,6 +125,7 @@ function useConvexFindSetup(): FindSetup | undefined {
       finding && costs && budgets
         ? {
             finding: finding.finding,
+            apolloKey: finding.apolloKey,
             braveKey: finding.braveKey,
             relevantUsd: costs.findRelevant,
             hiringNowUsd: costs.findHiringNow,

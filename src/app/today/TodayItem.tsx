@@ -11,16 +11,14 @@ import { DONE, pursuitHref } from "../../../convex/pursuitSteps";
 import { Avatar } from "@/components/Avatar";
 import { Button, type ButtonSize } from "@/components/Button";
 import { Icons } from "@/components/icons";
-import { Kbd } from "@/components/Kbd";
-import { PaneHeader } from "@/components/Panes";
+import { ItemTop } from "@/components/ItemTop";
 import { Heading, Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
-import { Tooltip } from "@/components/Tooltip";
 import { SendActions, useFollowUp } from "../pursuits/FollowUp";
 import { Item } from "../pursuits/Item";
 import { PursuitOverview } from "../pursuits/Overview";
 import { FactChanges } from "../resumes/FactChanges";
-import { useBar, useConfirm } from "../shell/ShellContext";
+import { useBar } from "../shell/ShellContext";
 import type { TodayLine } from "./data";
 import { Snooze } from "./Snooze";
 import { documentLine, lineTitle, pursuitLine, resumeLine } from "./words";
@@ -32,19 +30,7 @@ const failed = (e: unknown, fallback: string) => toast({ message: e instanceof C
 export function TodayItem({ line, small, at, of, onMove, onGone }: { line: TodayLine; small: boolean; at: number; of: number; onMove: (by: number) => void; onGone: () => void }) {
   return (
     <div data-tour="today.item" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      {!small && (
-        <PaneHeader
-          actions={
-            <>
-              <span className="text-body-sm leading-body-sm text-muted tabular-nums">
-                {at} of {of}
-              </span>
-              <Step label="Next" keys="J" onClick={() => onMove(1)} />
-              <Step label="Previous" keys="K" onClick={() => onMove(-1)} />
-            </>
-          }
-        />
-      )}
+      <ItemTop small={small} hideOnSmall position={{ at, of, onMove }} />
       {line.kind === "review" ? (
         <ReviewItem line={line} small={small} />
       ) : line.kind === "pursuit" ? (
@@ -57,16 +43,6 @@ export function TodayItem({ line, small, at, of, onMove, onGone }: { line: Today
         <DocumentItem line={line} small={small} />
       )}
     </div>
-  );
-}
-
-function Step({ label, keys, onClick }: { label: string; keys: string; onClick: () => void }) {
-  return (
-    <Tooltip content={label} keys={keys}>
-      <button type="button" aria-label={label} onClick={onClick} className="flex rounded-sm">
-        <Kbd>{keys}</Kbd>
-      </button>
-    </Tooltip>
   );
 }
 
@@ -204,11 +180,11 @@ function PursuitItem({ line, small, onGone }: { line: Extract<TodayLine, { kind:
 function ResumeItem({ line, small, onGone }: { line: Extract<TodayLine, { kind: "resume" }>; small: boolean; onGone: () => void }) {
   const keep = useMutation(api.resume.keep);
   const discard = useMutation(api.resume.discard);
+  const reopen = useMutation(api.resume.reopen);
   const rewrite = useMutation(api.resume.rewrite);
-  const ask = useConfirm();
   const u = line.update;
   const versionId: Id<"resumes"> | undefined = u.state === "review" ? u.versionId : undefined;
-  const summary = u.state === "unknown" ? "Written before changes were listed. Rewrite it to see what changes from here on." : u.summary;
+  const summary = u.state === "unknown" ? "Written before changes were listed. Write it again to see what changes from here on." : u.summary;
   return (
     <>
       <Head
@@ -225,12 +201,21 @@ function ResumeItem({ line, small, onGone }: { line: Extract<TodayLine, { kind: 
             <>
               <Button
                 size={size}
-                detail="Deletes the new version; the current one stays."
-                note="Free · Asks first · can’t be undone"
-                onClick={async () => {
-                  if (!(await ask({ title: "Discard the new version?", body: "The resume you have now stays as it is.", confirmLabel: "Discard" }))) return;
-                  discard({ id: versionId }).then(onGone, (e: unknown) => failed(e, "Couldn’t discard it."));
-                }}
+                detail="Sets the new version aside; the current one stays."
+                note="Free · Can be undone"
+                onClick={() =>
+                  void discard({ id: versionId }).then(
+                    () => {
+                      toast({
+                        message: "Discarded the new version",
+                        icon: "reject",
+                        action: { label: "Undo", key: "U", run: () => void reopen({ id: versionId }).catch((e: unknown) => failed(e, "Couldn’t undo.")) },
+                      });
+                      onGone();
+                    },
+                    (e: unknown) => failed(e, "Couldn’t discard it."),
+                  )
+                }
               >
                 Discard
               </Button>
@@ -259,7 +244,7 @@ function ResumeItem({ line, small, onGone }: { line: Extract<TodayLine, { kind: 
               note="Uses your AI budget"
               onClick={() => void rewrite({ directionId: u.target.directionId }).catch((e: unknown) => failed(e, "Couldn’t start it."))}
             >
-              Rewrite
+              Write again
             </Button>
           )
         }

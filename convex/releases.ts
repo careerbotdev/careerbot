@@ -1,14 +1,45 @@
 import { type Infer, v } from "convex/values";
 
+// Areas a release note can belong to (matches the app's screens plus self-hosting and the public website).
+export const RELEASE_AREAS = [
+  "Today",
+  "Review",
+  "Pursuits",
+  "Companies",
+  "Resumes",
+  "Record",
+  "Goals",
+  "Reports",
+  "Chats",
+  "Settings",
+  "Self-hosting",
+  "Website",
+] as const;
+export type ReleaseArea = (typeof RELEASE_AREAS)[number];
+
+export const releaseItem = v.object({
+  kind: v.union(v.literal("new"), v.literal("better"), v.literal("fixed")),
+  area: v.string(),
+  note: v.string(),
+  where: v.optional(v.string()),
+  guide: v.optional(v.string()),
+});
+export type ReleaseItem = Infer<typeof releaseItem>;
+
 // A release's notes, as src/app/changelog/releases.json keeps them (written by `pnpm release:prepare` from .changes/)
-// and careerbot.dev/releases.json serves them: the version (0.7.0, no v), its date (YYYY-MM-DD), two sentences on it,
-// what's new, better and fixed, what someone who runs their own copy has to do when updating (Markdown), whether that
-// has to be read before updating, and docs screenshots of what changed (src/app/docs/shots.json). Shared with the
-// browser: nothing here touches the server.
+// and careerbot.dev/releases.json serves them: the version (0.7.0, no v), its date (YYYY-MM-DD), an optional headline
+// (title), optional quiet flag for maintenance-only releases, a short summary, optional structured items with area and
+// typed links (where/guide), the legacy plain-string new/better/fixed arrays (kept so older self-hosted copies always
+// parse the feed), what someone who runs their own copy has to do when updating (Markdown), whether that has to be read
+// before updating, and docs screenshots of what changed (src/app/docs/shots.json). Shared with the browser: nothing
+// here touches the server.
 export const release = v.object({
   version: v.string(),
   date: v.string(),
+  title: v.optional(v.string()),
+  quiet: v.optional(v.boolean()),
   summary: v.string(),
+  items: v.optional(v.array(releaseItem)),
   new: v.array(v.string()),
   better: v.array(v.string()),
   fixed: v.array(v.string()),
