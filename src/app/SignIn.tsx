@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuthActions } from "@convex-dev/auth/react";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { usePathname } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { api } from "../../convex/_generated/api";
@@ -60,6 +60,7 @@ export function SignIn() {
   // careerbot.dev's invite links (/invite/<token>) show the invite instead.
   const token = !SELF_HOSTED && !DEMO && path.startsWith("/invite/") ? path.slice("/invite/".length) : null;
   const invite = useQuery(api.invites.lookup, token ? { token } : "skip");
+  const claimInvite = useMutation(api.invites.claim);
   const signups = useQuery(api.platform.signupMode, SELF_HOSTED || DEMO ? "skip" : {});
   // Signing up from the pricing page: the plan chosen (?plan=), while it's on offer.
   const [planId] = useState(() => (typeof location === "undefined" ? null : new URLSearchParams(location.search).get("plan")));
@@ -78,7 +79,21 @@ export function SignIn() {
   };
   if (SELF_HOSTED) return <SelfHostedSignIn methods={methods} notAllowed={notAllowed} failed={failed} going={going} onOAuth={go} onTryAnother={() => setRefused(null)} />;
   if (DEMO) return <DemoEntry />;
-  if (token) return <InviteScreen invite={invite} notAllowed={notAllowed} methods={methods} failed={failed} going={going} onSignIn={go} onTryAnother={() => setRefused(null)} />;
+  if (token)
+    return (
+      <InviteScreen
+        invite={invite}
+        notAllowed={notAllowed}
+        methods={methods}
+        failed={failed}
+        going={going}
+        onClaim={async (email) => {
+          await claimInvite({ token, email });
+        }}
+        onSignIn={go}
+        onTryAnother={() => setRefused(null)}
+      />
+    );
   return (
     <>
       <SignInScreen

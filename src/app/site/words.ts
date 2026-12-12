@@ -519,6 +519,7 @@ export const SIGN_IN = {
 export const INVITE = {
   heading: "You’re invited",
   body: (email: string) => `CareerBot’s hosted version is invite-only while we test it. Sign in with the Google or GitHub account for ${email}.`,
+  claimBody: "CareerBot’s hosted version is invite-only while we test it. Enter the email you use with Google or GitHub, then sign in below.",
   // Without AI included (no CareerBot AI here, or a plan where they bring their own key), it runs on their own OpenRouter
   // key and OpenRouter bills them for it. price: the plan's ("$19 a month"), paid through Stripe once they're in; null:
   // free.

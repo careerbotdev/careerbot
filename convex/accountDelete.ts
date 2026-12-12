@@ -142,13 +142,23 @@ export const start = mutation({
   },
 });
 
+// Shared helper for removing another person (self-hosted owner or careerbot.dev operator): ends their sessions and
+// sign-in accounts right away, then cancels billing and deletes their workspace in the background.
+export async function removePerson(ctx: MutationCtx, userId: Id<"users">) {
+  for (const session of await ctx.db.query("authSessions").withIndex("userId", (q) => q.eq("userId", userId)).collect()) {
+    for (const token of await ctx.db.query("authRefreshTokens").withIndex("sessionId", (q) => q.eq("sessionId", session._id)).collect()) await ctx.db.delete(token._id);
+    await ctx.db.delete(session._id);
+  }
+  await forgetAccounts(ctx, userId);
+  await begin(ctx, userId, "owner");
+}
+
 // A self-hosted copy's owner removing someone (account.removePerson, which has checked who's asking and ended their
 // sessions): they can't sign in again from now, and the rest follows in the background.
 export const remove = internalMutation({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId }) => {
-    await forgetAccounts(ctx, userId);
-    await begin(ctx, userId, "owner");
+    await removePerson(ctx, userId);
   },
 });
 

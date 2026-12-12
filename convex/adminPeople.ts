@@ -3,15 +3,16 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalAction, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
+import { removePerson } from "./accountDelete";
 import { money } from "./adminTotals";
 import { monthStart } from "./budgets";
 import { stillToCancel } from "./billingCancels";
 import { sendEmail, siteUrl } from "./email";
 import { inviteEmail } from "./emailMessages";
 import { action, mutation } from "./functions";
-import { hasAccount, INVITE_DAYS, inviteFor, normalEmail, offerOf, openInvite, stateOf } from "./invites";
+import { hasAccount, INVITE_DAYS, inviteFor, newInviteToken, normalEmail, offerOf, openInvite, openLinkInvite, stateOf } from "./invites";
 import { requireOperator } from "./operators";
-import { allowanceOf, platformMonth, setAllowance as savePlanAllowance, setPlan as savePlan } from "./plan";
+import { allowanceOf, platformMonth, platformRow, setAllowance as savePlanAllowance, setPlan as savePlan } from "./plan";
 import { FUNNEL_STEPS } from "./schema";
 import { suspended } from "./suspensions";
 import { failedLabel } from "./activity";
@@ -58,6 +59,74 @@ async function lastActive(ctx: QueryCtx, user: Doc<"users">, workspaceId: Id<"wo
 
 export type Margin = { paidCents: number; aiCents: number; feeCents: number; marginCents: number };
 
+const suspensionOf = (ctx: QueryCtx, userId: Id<"users">) =>
+  ctx.db.query("suspensions").withIndex("by_user", (q) => q.eq("userId", userId)).first();
+
+async function inviteRow(ctx: QueryCtx, row: Doc<"invites">) {
+  const state = stateOf(row);
+  let accountExists = false;
+  if (state !== "accepted" && row.email) {
+    try { accountExists = await hasAccount(ctx, row.email); } catch { accountExists = false; }
+  }
+  if (state === "accepted" || accountExists) return null;
+  return {
+    key: row._id as string,
+    userId: null as Id<"users"> | null,
+    inviteId: row._id as Id<"invites"> | null,
+    name: row.label ?? null,
+    email: row.email ?? null,
+    claimable: !!row.claimable,
+    note: row.note ?? null,
+    status: (state === "open" ? "invited" : state) as PersonStatus,
+    invitedAt: row._creationTime as number | null,
+    expiresAt: row.expiresAt as number | null,
+    joinedAt: null as number | null,
+    link: state === "open" ? `/invite/${row.token}` : null,
+    lastActive: null as number | null,
+    spentUsd: null as number | null,
+    platformUsd: null as number | null,
+    margin: null as Margin | null,
+    plan: null as Awaited<ReturnType<typeof allowanceOf>> | null,
+    invitePlan: (await offerOf(ctx, row)).planName as string | null,
+    invitePlanId: (row.planId ?? null) as Id<"plans"> | null,
+    inviteAllowanceUsd: (row.allowanceUsd ?? null) as number | null,
+    suspensionReason: null as string | null,
+  };
+}
+
+async function memberRow(ctx: QueryCtx, row: Doc<"workspaces">, month: number) {
+  const user = await owner(ctx, row);
+  if (!user) return null;
+  const invite =
+    (await ctx.db.query("invites").withIndex("by_accepted_user", (q) => q.eq("acceptedUserId", user._id)).first()) ??
+    (user.email ? await inviteFor(ctx, user.email) : null);
+  const info = await account(ctx, row._id, month);
+  const susp = await suspensionOf(ctx, user._id);
+  return {
+    key: user._id as string,
+    userId: user._id as Id<"users"> | null,
+    inviteId: null as Id<"invites"> | null,
+    name: user.name ?? null,
+    email: user.email ?? null,
+    claimable: false,
+    note: invite?.note ?? null,
+    status: (susp ? "suspended" : "active") as PersonStatus,
+    invitedAt: invite?._creationTime ?? null,
+    expiresAt: null as number | null,
+    joinedAt: user._creationTime as number | null,
+    link: null as string | null,
+    lastActive: await lastActive(ctx, user, row._id),
+    spentUsd: info?.spentUsd ?? null,
+    platformUsd: info?.platformUsd ?? null,
+    margin: info?.margin ?? null,
+    plan: info?.plan ?? null,
+    invitePlan: null as string | null,
+    invitePlanId: null as Id<"plans"> | null,
+    inviteAllowanceUsd: null as number | null,
+    suspensionReason: susp?.reason ?? null,
+  };
+}
+
 // Members and invitations have independent cursors. An accepted invite is history, and an account supersedes
 // any unused invite for its email, even if the account hasn't been loaded yet.
 export const people = query({
@@ -71,33 +140,109 @@ export const people = query({
     const month = monthStart();
     const rows = [];
     for (const row of page.page) {
-      if ("token" in row) {
-        const state = stateOf(row);
-        let accountExists = false;
-        if (state !== "accepted") {
-          try { accountExists = await hasAccount(ctx, row.email); } catch { accountExists = false; }
-        }
-        if (state === "accepted" || accountExists) continue;
-        rows.push({
-          key: row._id as string, userId: null, name: null, email: row.email,
-          status: (state === "open" ? "invited" : state) as PersonStatus,
-          invitedAt: row._creationTime, expiresAt: row.expiresAt, link: state === "open" ? `/invite/${row.token}` : null,
-          lastActive: null, spentUsd: null, platformUsd: null, margin: null, plan: null, invitePlan: (await offerOf(ctx, row)).planName,
-        });
-      } else {
-        const user = await owner(ctx, row);
-        if (!user) continue;
-        const invite = user.email ? await inviteFor(ctx, user.email) : null;
-        const info = await account(ctx, row._id, month);
-        rows.push({
-          key: user._id as string, userId: user._id, name: user.name ?? null, email: user.email ?? null,
-          status: ((await suspended(ctx, user._id)) ? "suspended" : "active") as PersonStatus,
-          invitedAt: invite?._creationTime ?? null, expiresAt: null, link: null, lastActive: await lastActive(ctx, user, row._id),
-          spentUsd: info?.spentUsd ?? null, platformUsd: info?.platformUsd ?? null, margin: info?.margin ?? null, plan: info?.plan ?? null, invitePlan: null,
-        });
-      }
+      const built = "token" in row ? await inviteRow(ctx, row) : await memberRow(ctx, row, month);
+      if (built) rows.push(built);
     }
     return { ...page, page: rows };
+  },
+});
+
+const FILTER_SCAN = 200;
+
+// Bounded operator search & filter across accounts and invitations (never reads workspace contents).
+export const findPeople = query({
+  args: {
+    search: v.optional(v.string()),
+    status: v.optional(v.union(v.literal("all"), v.literal("active"), v.literal("suspended"), v.literal("payment"), v.literal("invited"), v.literal("expired"), v.literal("revoked"))),
+    planId: v.optional(v.id("plans")),
+  },
+  handler: async (ctx, { search, status = "all", planId }) => {
+    await requireOperator(ctx);
+    const q = search?.trim().toLowerCase() ?? "";
+    const month = monthStart();
+    const matchesText = (p: { name: string | null; email: string | null; note: string | null }) =>
+      !q || [p.name, p.email, p.note].some((s) => s?.toLowerCase().includes(q));
+    const wantAccounts = status === "all" || status === "active" || status === "suspended" || status === "payment";
+    const wantInvites = status === "all" || status === "invited" || status === "expired" || status === "revoked";
+
+    const accounts = [];
+    let accountsCapped = false;
+    if (wantAccounts) {
+      const raw = await ctx.db.query("workspaces").order("desc").take(FILTER_SCAN + 1);
+      accountsCapped = raw.length > FILTER_SCAN;
+      for (const row of raw.slice(0, FILTER_SCAN)) {
+        const built = await memberRow(ctx, row, month);
+        if (!built || !matchesText(built)) continue;
+        if (status === "active" && built.status !== "active") continue;
+        if (status === "suspended" && built.status !== "suspended") continue;
+        if (status === "payment" && !built.plan?.needsPayment) continue;
+        if (planId && built.plan?.planId !== planId) continue;
+        accounts.push(built);
+      }
+    }
+
+    const invites = [];
+    let invitesCapped = false;
+    if (wantInvites) {
+      const raw = await ctx.db.query("invites").order("desc").take(FILTER_SCAN + 1);
+      invitesCapped = raw.length > FILTER_SCAN;
+      for (const row of raw.slice(0, FILTER_SCAN)) {
+        const built = await inviteRow(ctx, row);
+        if (!built || !matchesText(built)) continue;
+        if (status !== "all" && built.status !== status) continue;
+        if (planId && built.invitePlanId !== planId) continue;
+        invites.push(built);
+      }
+    }
+    return { accounts, invites, capped: accountsCapped || invitesCapped };
+  },
+});
+
+// Privacy-safe support details for one person: account metadata, auth providers, invite note, suspension reason,
+// Stripe customer link, and up to 5 recent failed job labels/timestamps — never any workspace content.
+export const personDetails = query({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId: person }) => {
+    await requireOperator(ctx);
+    const { user, workspaceId } = await personOf(ctx, person);
+    const month = monthStart();
+    const [info, susp, sub, platform, authAccounts, invite, recentJobs] = await Promise.all([
+      account(ctx, workspaceId, month),
+      suspensionOf(ctx, person),
+      ctx.db.query("subscriptions").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique(),
+      platformRow(ctx),
+      ctx.db.query("authAccounts").withIndex("userIdAndProvider", (q) => q.eq("userId", person)).collect(),
+      ctx.db
+        .query("invites")
+        .withIndex("by_accepted_user", (q) => q.eq("acceptedUserId", person))
+        .first()
+        .then((row) => row ?? (user.email ? inviteFor(ctx, user.email) : null)),
+      ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(40),
+    ]);
+    const recentFailures = recentJobs
+      .filter((j) => j.status === "failed")
+      .slice(0, 5)
+      .map((j) => ({ id: j._id, label: failedLabel(j.kind), at: j._creationTime }));
+    const providers = [...new Set(authAccounts.map((a) => a.provider))];
+    return {
+      userId: user._id,
+      name: user.name ?? null,
+      email: user.email ?? null,
+      joinedAt: user._creationTime,
+      lastActive: await lastActive(ctx, user, workspaceId),
+      providers,
+      status: (susp ? "suspended" : "active") as PersonStatus,
+      suspendedAt: susp?.at ?? null,
+      suspensionReason: susp?.reason ?? null,
+      invite: invite ? { invitedAt: invite._creationTime, acceptedAt: invite.acceptedAt ?? null, label: invite.label ?? null, note: invite.note ?? null } : null,
+      plan: info?.plan ?? null,
+      spentUsd: info?.spentUsd ?? null,
+      platformUsd: info?.platformUsd ?? null,
+      margin: info?.margin ?? null,
+      stripeCustomerId: sub?.stripe?.customerId ?? null,
+      stripeLive: platform?.stripe?.live ?? false,
+      recentFailures,
+    };
   },
 });
 
@@ -347,22 +492,38 @@ export const spending = action({
 });
 
 type Action = Doc<"adminLog">["action"];
-const record = (ctx: MutationCtx, by: Id<"users">, action: Action, email: string, extra: { userId?: Id<"users">; amountUsd?: number | null } = {}) =>
+const record = (ctx: MutationCtx, by: Id<"users">, action: Action, email: string, extra: { userId?: Id<"users">; amountUsd?: number | null; detail?: string } = {}) =>
   ctx.db.insert("adminLog", { at: Date.now(), by, action, email, ...extra });
 
-// Invites an email on a plan (unset: the one new people start on), maybe with an allowance for them alone: a link good
-// for 14 days, emailed to them when `send`. Inviting an email again (not used yet) makes a new link.
+// Invites an email on a plan (unset: the one new people start on), or creates a single-use shareable link invite
+// (claimable: true, no email required up front), maybe with an allowance for them alone and an operator note.
 export const invite = mutation({
-  args: { email: v.string(), planId: v.optional(v.id("plans")), allowanceUsd: v.optional(v.number()), send: v.optional(v.boolean()) },
-  handler: async (ctx, { email, planId, allowanceUsd, send }) => {
+  args: {
+    email: v.optional(v.string()),
+    claimable: v.optional(v.boolean()),
+    label: v.optional(v.string()),
+    note: v.optional(v.string()),
+    planId: v.optional(v.id("plans")),
+    allowanceUsd: v.optional(v.number()),
+    send: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { email, claimable, label, note, planId, allowanceUsd, send }) => {
     const { userId } = await requireOperator(ctx);
+    if (planId && (await ctx.db.get(planId))?.archived) throw new ConvexError("That plan is no longer on offer.");
+    const trimmedNote = note?.trim() || undefined;
+    if (claimable) {
+      const trimmedLabel = label?.trim() || undefined;
+      const { id, token } = await openLinkInvite(ctx, userId, { label: trimmedLabel, note: trimmedNote, planId, allowanceUsd });
+      await record(ctx, userId, "invited", trimmedLabel ?? "Shareable link", trimmedNote ? { detail: trimmedNote } : {});
+      return { link: `/invite/${token}`, inviteId: id };
+    }
+    if (!email?.trim()) throw new ConvexError("Type their email first.");
     const address = normalEmail(email);
     if (await hasAccount(ctx, address)) throw new ConvexError(`${address} already has an account.`);
-    if (planId && (await ctx.db.get(planId))?.archived) throw new ConvexError("That plan is no longer on offer.");
-    const { token, again } = await openInvite(ctx, address, userId, { planId, allowanceUsd });
-    await record(ctx, userId, again ? "inviteResent" : "invited", address);
+    const { id, token, again } = await openInvite(ctx, address, userId, { planId, allowanceUsd, note: trimmedNote });
+    await record(ctx, userId, again ? "inviteResent" : "invited", address, trimmedNote ? { detail: trimmedNote } : {});
     if (send) await ctx.scheduler.runAfter(0, internal.adminPeople.emailInvite, { email: address, token, by: userId });
-    return { link: `/invite/${token}` };
+    return { link: `/invite/${token}`, inviteId: id };
   },
 });
 
@@ -386,33 +547,64 @@ export const emailInvite = internalAction({
   },
 });
 
-async function openInviteOf(ctx: QueryCtx, email: string) {
-  const found = await inviteFor(ctx, email);
-  if (!found) throw new ConvexError("No invite for that email.");
+async function openInviteOf(ctx: QueryCtx, lookup: { inviteId?: Id<"invites">; email?: string }) {
+  const found = lookup.inviteId ? await ctx.db.get(lookup.inviteId) : lookup.email ? await inviteFor(ctx, lookup.email) : null;
+  if (!found) throw new ConvexError("No invite found.");
   if (found.status === "accepted") throw new ConvexError("That invite was already used.");
   return found;
 }
 
-// A new link for an invite not used yet (open, expired or withdrawn), good for 14 more days; the old link stops working.
-export const resendInvite = mutation({
-  args: { email: v.string() },
-  handler: async (ctx, { email }) => {
+// Updates a pending/expired/revoked invite's plan, allowance, label, or operator note without rotating its link.
+export const updateInvite = mutation({
+  args: {
+    inviteId: v.id("invites"),
+    planId: v.optional(v.union(v.id("plans"), v.null())),
+    allowanceUsd: v.optional(v.union(v.number(), v.null())),
+    label: v.optional(v.union(v.string(), v.null())),
+    note: v.optional(v.union(v.string(), v.null())),
+  },
+  handler: async (ctx, { inviteId, planId, allowanceUsd, label, note }) => {
     const { userId } = await requireOperator(ctx);
-    const found = await openInviteOf(ctx, email);
-    const { token } = await openInvite(ctx, found.email, found.invitedBy ?? userId);
-    await record(ctx, userId, "inviteResent", found.email);
-    return { link: `/invite/${token}` };
+    const found = await openInviteOf(ctx, { inviteId });
+    if (planId && (await ctx.db.get(planId))?.archived) throw new ConvexError("That plan is no longer on offer.");
+    if (allowanceUsd !== undefined && allowanceUsd !== null && !(Number.isFinite(allowanceUsd) && allowanceUsd >= 0))
+      throw new ConvexError("An allowance is a dollar amount, 0 or more.");
+    await ctx.db.patch(found._id, {
+      ...(planId !== undefined ? { planId: planId ?? undefined } : {}),
+      ...(allowanceUsd !== undefined ? { allowanceUsd: allowanceUsd ?? undefined } : {}),
+      ...(label !== undefined ? { label: label?.trim() || undefined } : {}),
+      ...(note !== undefined ? { note: note?.trim() || undefined } : {}),
+    });
+    const who = found.email ?? label?.trim() ?? found.label ?? "Shareable link";
+    await record(ctx, userId, "inviteUpdated", who, note?.trim() ? { detail: note.trim() } : {});
+  },
+});
+
+// A new link for an invite not used yet (open, expired or withdrawn), good for 14 more days; the old link stops working.
+// Optionally emails the new link when the invite has an email address.
+export const resendInvite = mutation({
+  args: { email: v.optional(v.string()), inviteId: v.optional(v.id("invites")), send: v.optional(v.boolean()) },
+  handler: async (ctx, { email, inviteId, send }) => {
+    const { userId } = await requireOperator(ctx);
+    const found = await openInviteOf(ctx, { inviteId, email });
+    const token = newInviteToken();
+    await ctx.db.patch(found._id, { token, status: "open", expiresAt: Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000 });
+    const who = found.email ?? found.label ?? "Shareable link";
+    await record(ctx, userId, "inviteResent", who);
+    const emailed = !!(send && found.email);
+    if (emailed && found.email) await ctx.scheduler.runAfter(0, internal.adminPeople.emailInvite, { email: found.email, token, by: userId });
+    return { link: `/invite/${token}`, emailed };
   },
 });
 
 // Withdraws an invite not used yet: its link no longer lets anyone sign up.
 export const revokeInvite = mutation({
-  args: { email: v.string() },
-  handler: async (ctx, { email }) => {
+  args: { email: v.optional(v.string()), inviteId: v.optional(v.id("invites")) },
+  handler: async (ctx, { email, inviteId }) => {
     const { userId } = await requireOperator(ctx);
-    const found = await openInviteOf(ctx, email);
+    const found = await openInviteOf(ctx, { inviteId, email });
     await ctx.db.patch(found._id, { status: "revoked" });
-    await record(ctx, userId, "inviteRevoked", found.email);
+    await record(ctx, userId, "inviteRevoked", found.email ?? found.label ?? "Shareable link");
   },
 });
 
@@ -451,21 +643,28 @@ export const setAllowance = mutation({
 // Suspends someone: they're signed out everywhere, can't sign in until restored, and their allowance on CareerBot's AI
 // is 0 meanwhile, so background work stops spending too. Their workspace is kept as it is.
 export const suspend = mutation({
-  args: { userId: v.id("users") },
-  handler: async (ctx, { userId: person }) => {
+  args: { userId: v.id("users"), reason: v.optional(v.string()) },
+  handler: async (ctx, { userId: person, reason }) => {
     const { userId } = await requireOperator(ctx);
     if (person === userId) throw new ConvexError("You can’t suspend yourself.");
     const { workspaceId, email } = await personOf(ctx, person);
     if (await suspended(ctx, person)) return;
     const plan = await allowanceOf(ctx, workspaceId);
-    await ctx.db.insert("suspensions", { userId: person, at: Date.now(), by: userId, allowanceBefore: plan?.override ? plan.allowanceUsd : null });
+    const trimmedReason = reason?.trim() || undefined;
+    await ctx.db.insert("suspensions", {
+      userId: person,
+      at: Date.now(),
+      by: userId,
+      allowanceBefore: plan?.override ? plan.allowanceUsd : null,
+      ...(trimmedReason ? { reason: trimmedReason } : {}),
+    });
     if (plan) await savePlanAllowance(ctx, workspaceId, 0);
     // Signed out everywhere: their sessions go, with the refresh tokens that would renew them.
     for (const session of await ctx.db.query("authSessions").withIndex("userId", (q) => q.eq("userId", person)).collect()) {
       for (const token of await ctx.db.query("authRefreshTokens").withIndex("sessionId", (q) => q.eq("sessionId", session._id)).collect()) await ctx.db.delete(token._id);
       await ctx.db.delete(session._id);
     }
-    await record(ctx, userId, "suspended", email, { userId: person });
+    await record(ctx, userId, "suspended", email, { userId: person, ...(trimmedReason ? { detail: trimmedReason } : {}) });
   },
 });
 
@@ -480,5 +679,22 @@ export const restore = mutation({
     for (const r of rows) await ctx.db.delete(r._id);
     if (await allowanceOf(ctx, workspaceId)) await savePlanAllowance(ctx, workspaceId, rows[0].allowanceBefore);
     await record(ctx, userId, "restored", email, { userId: person });
+  },
+});
+
+// Guarded operator account deletion: refuses self or another operator, requires typing the account's email, cancels
+// Stripe billing, ends sessions immediately, and deletes the workspace in the background.
+export const deletePerson = mutation({
+  args: { userId: v.id("users"), confirm: v.string() },
+  handler: async (ctx, { userId: person, confirm }) => {
+    const { userId } = await requireOperator(ctx);
+    if (person === userId) throw new ConvexError("You can’t delete your own account from People.");
+    if (await ctx.db.query("operators").withIndex("by_user", (q) => q.eq("userId", person)).unique())
+      throw new ConvexError("Revoke operator access from the Convex CLI before deleting this account.");
+    const { email } = await personOf(ctx, person);
+    if (!email || confirm.trim().toLowerCase() !== email.trim().toLowerCase())
+      throw new ConvexError(`Type ${email || "their email"} to confirm.`);
+    await removePerson(ctx, person);
+    await record(ctx, userId, "accountDeleted", email, { userId: person });
   },
 });

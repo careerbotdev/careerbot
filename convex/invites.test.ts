@@ -5,7 +5,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import type { NotAllowed } from "./allowlist";
-import { admit, applyInvite, applySignup, hasWorkspace, openInvite } from "./invites";
+import { admit, applyInvite, applySignup, hasWorkspace, openInvite, openLinkInvite } from "./invites";
 import { allowanceOf } from "./plan";
 import schema from "./schema";
 import { ensureWorkspace } from "./workspaces";
@@ -122,7 +122,7 @@ test("the invite page reads open, expired, withdrawn, used and unknown links, sh
   const t = convexTest(schema, modules);
   const first = await t.run(async (ctx) => (await openInvite(ctx, "priya@example.com", undefined)).token);
   const look = (token: string) => t.query(api.invites.lookup, { token });
-  expect(await look(first)).toEqual({ state: "open", email: "priya@example.com", expiresAt: NOW + 14 * DAY, allowanceUsd: null, offer: { planName: "Beta", allowanceUsd: null, price: null } });
+  expect(await look(first)).toEqual({ state: "open", email: "priya@example.com", claimable: false, expiresAt: NOW + 14 * DAY, allowanceUsd: null, offer: { planName: "Beta", allowanceUsd: null, price: null } });
   process.env.PLATFORM_OPENROUTER_API_KEY = "sk-or-platform";
   process.env.PLATFORM_AI_LIMIT_USD = "100";
   expect((await look(first)).allowanceUsd).toBe(10);
@@ -216,4 +216,28 @@ test("with sign-ups open, someone signing up on their own starts on the first pu
     delete process.env.PLATFORM_OPENROUTER_API_KEY;
     delete process.env.PLATFORM_AI_LIMIT_USD;
   }
+});
+
+test("a shareable link invite lets its recipient bind their sign-in email once, then locks after acceptance", async () => {
+  const t = convexTest(schema, modules);
+  const { token } = await t.run((ctx) => openLinkInvite(ctx, undefined, { label: "Alex via iMessage", note: "Design partner" }));
+  const before = await t.query(api.invites.lookup, { token });
+  expect(before).toMatchObject({ state: "open", email: null, claimable: true });
+
+  await t.mutation(api.invites.claim, { token, email: "Alex@Example.com" });
+  const bound = await t.query(api.invites.lookup, { token });
+  expect(bound).toMatchObject({ state: "open", email: "alex@example.com", claimable: true });
+
+  // Signing in with the claimed email accepts the invite and locks the link permanently.
+  await t.run(async (ctx) => {
+    const alex = await person(ctx, "alex@example.com");
+    expect(await outcome(ctx, alex)).toBe("admitted");
+    await ensureWorkspace(ctx, alex);
+  });
+  expect(await t.query(api.invites.lookup, { token })).toMatchObject({ state: "accepted", email: null });
+  await expect(t.mutation(api.invites.claim, { token, email: "other@example.com" })).rejects.toThrow(/no longer open/);
+
+  // An email-locked invite cannot be reassigned via claim.
+  const locked = await t.run((ctx) => openInvite(ctx, "locked@example.com", undefined));
+  await expect(t.mutation(api.invites.claim, { token: locked.token, email: "someoneelse@example.com" })).rejects.toThrow(/different email/);
 });

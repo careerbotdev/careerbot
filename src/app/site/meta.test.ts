@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { robotsFile, rootMetadata, sitemapFile } from "./meta";
+import { inviteMetadata, robotsFile, rootMetadata, sitemapFile } from "./meta";
 
-const PREVIEW_BOTS = ["facebookexternalhit", "Twitterbot", "LinkedInBot", "Slackbot", "Discordbot", "WhatsApp"];
+const PREVIEW_BOTS = ["Applebot", "facebookexternalhit", "Twitterbot", "LinkedInBot", "Slackbot", "Discordbot", "WhatsApp"];
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -50,4 +50,13 @@ test("dev is kept out of search engines but still draws link previews", () => {
   for (const bot of PREVIEW_BOTS) expect(rulesFor(bot)).toMatchObject({ allow: "/" });
   expect(robotsFile().sitemap).toBeUndefined();
   expect(sitemapFile()).toEqual([]);
+});
+
+test("invite pages carry a privacy-safe invitation preview card and stay out of search engines", () => {
+  const meta = inviteMetadata();
+  expect(meta.title).toEqual({ absolute: "You’re invited to CareerBot" });
+  expect(meta.robots).toEqual({ index: false, follow: false });
+  expect(meta.openGraph?.title).toBe("You’re invited to CareerBot");
+  expect(meta.openGraph?.images).toEqual([expect.objectContaining({ url: "/invite-share.png", width: 1200, height: 630 })]);
+  expect(meta.twitter?.images).toEqual([expect.objectContaining({ url: "/invite-share.png" })]);
 });

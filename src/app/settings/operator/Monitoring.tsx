@@ -156,17 +156,21 @@ export function SpendingPane({ size }: { size: ScreenSize }) {
 export function actionWords(e: Pick<LogEntry, "action" | "amountUsd" | "detail">) {
   switch (e.action) {
     case "invited":
-      return "Invited";
+      return e.detail ? `Invited · ${e.detail}` : "Invited";
     case "inviteResent":
       return "New invite link";
     case "inviteRevoked":
       return "Invite withdrawn";
+    case "inviteUpdated":
+      return e.detail ? `Invite updated · ${e.detail}` : "Invite updated";
     case "allowanceSet":
       return e.amountUsd === null ? "Allowance back to the plan’s" : `Allowance set to ${usd(e.amountUsd)}`;
     case "suspended":
-      return "Suspended";
+      return e.detail ? `Suspended · ${e.detail}` : "Suspended";
     case "restored":
       return "Restored";
+    case "accountDeleted":
+      return "Account deleted";
     case "allowlistCarried":
       return "Carried over from the allowlist";
     case "planChanged":

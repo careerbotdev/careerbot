@@ -11,6 +11,7 @@ import { HEADLINE, HEADLINE_LEAD, HEADLINE_MARK, HERO } from "./words";
 
 export const SHARE_SIZE = { width: 1200, height: 630 };
 export const SHARE_ALT = `${HEADLINE} ${HERO.cta} at careerbot.dev. CareerBot: envelopes drifting into a grey void beside a resume with one line lit amber, a thread from that line to a person, and their reply with a green check.`;
+export const INVITE_SHARE_ALT = "You’re invited to CareerBot. Accept your invitation to turn your career story into tailored resumes, outreach and interview prep at careerbot.dev.";
 
 const { colors: c, typography: t, rounded: r } = tokens;
 // The soft card shadow (globals.css, shadow-site-card): ink at 4% and 6%.
@@ -148,6 +149,45 @@ export function ShareCard({ wordmark }: { wordmark: string }) {
           <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
             <div style={{ display: "flex", alignItems: "center", height: 56, padding: "0 24px", background: c.primary, borderRadius: r["site-field"], color: c.ink, fontSize: cta.fontSize, fontWeight: cta.fontWeight }}>{HERO.cta}</div>
             <div style={{ color: c.muted, fontSize: address.fontSize, fontWeight: address.fontWeight }}>careerbot.dev</div>
+          </div>
+        </div>
+      </div>
+      <HeroStill />
+    </div>
+  );
+}
+
+// The card shown when an invite link (/invite/<token>) is shared in iMessage, Slack, WhatsApp or Discord:
+// strictly static and privacy-safe (never includes an email, token or plan).
+export function InviteShareCard({ wordmark }: { wordmark: string }) {
+  const headline = t["site-section"];
+  const body = t["site-lead"];
+  const cta = t["site-subheading"];
+  const tag = t["site-tag"];
+  return (
+    <div style={{ display: "flex", width: SHARE_SIZE.width, height: SHARE_SIZE.height, padding: 64, gap: 48, background: c.paper, fontFamily: "Inter" }}>
+      <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", flex: 1 }}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- rendered to a PNG by Takumi, not served as a page */}
+        <img src={wordmark} alt="CareerBot" width={194} height={34} />
+        <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+          <div style={{ display: "flex", alignSelf: "flex-start", alignItems: "center", height: 34, padding: "0 14px", borderRadius: 999, background: c.subtle, border: `1px solid ${c.border}`, color: c.ink, fontSize: tag.fontSize, fontWeight: 600 }}>
+            Personal invitation
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div style={{ display: "flex", flexDirection: "column", color: c.ink, fontSize: headline.fontSize, lineHeight: headline.lineHeight, letterSpacing: headline.letterSpacing, fontWeight: headline.fontWeight }}>
+              <div>You’re invited to</div>
+              <div style={{ display: "flex", alignSelf: "flex-start", position: "relative", padding: "0 6px", margin: "0 -6px" }}>
+                <div style={{ position: "absolute", left: 0, right: 0, top: "46%", bottom: "12%", background: c.primary, borderRadius: 2 }} />
+                <div style={{ position: "relative" }}>CareerBot.</div>
+              </div>
+            </div>
+            <div style={{ color: c.muted, fontSize: body.fontSize, lineHeight: body.lineHeight, fontWeight: body.fontWeight }}>
+              Turn your career story into tailored resumes, outreach and interview prep.
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
+            <div style={{ display: "flex", alignItems: "center", height: 56, padding: "0 24px", background: c.primary, borderRadius: r["site-field"], color: c.ink, fontSize: cta.fontSize, fontWeight: cta.fontWeight }}>Accept invitation</div>
+            <div style={{ color: c.muted, fontSize: body.fontSize, fontWeight: body.fontWeight }}>careerbot.dev</div>
           </div>
         </div>
       </div>

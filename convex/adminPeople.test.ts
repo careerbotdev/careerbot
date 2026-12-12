@@ -64,20 +64,24 @@ const paginationOpts = { numItems: 25, cursor: null };
 type Caller = Pick<T, "query" | "mutation" | "action">;
 
 // Every public admin function, called with arguments it would accept. A new one without a line here fails the first test.
-function calls(target: Id<"users">, planId: Id<"plans">): Record<string, (c: Caller) => Promise<unknown>> {
+function calls(target: Id<"users">, planId: Id<"plans">, inviteId: Id<"invites">): Record<string, (c: Caller) => Promise<unknown>> {
   return {
     people: (c) => c.query(api.adminPeople.people, { invites: false, paginationOpts }),
+    findPeople: (c) => c.query(api.adminPeople.findPeople, { search: "priya" }),
+    personDetails: (c) => c.query(api.adminPeople.personDetails, { userId: target }),
     costByStep: (c) => c.action(api.adminPeople.costByStep, {}),
     funnel: (c) => c.action(api.adminPeople.funnel, {}),
     spending: (c) => c.action(api.adminPeople.spending, {}),
     log: (c) => c.query(api.adminPeople.log, { paginationOpts }),
     invite: (c) => c.mutation(api.adminPeople.invite, { email: "new@example.com" }),
+    updateInvite: (c) => c.mutation(api.adminPeople.updateInvite, { inviteId, note: "x" }),
     resendInvite: (c) => c.mutation(api.adminPeople.resendInvite, { email: "new@example.com" }),
     revokeInvite: (c) => c.mutation(api.adminPeople.revokeInvite, { email: "new@example.com" }),
     setAllowance: (c) => c.mutation(api.adminPeople.setAllowance, { userId: target, allowanceUsd: 50 }),
     setPlan: (c) => c.mutation(api.adminPeople.setPlan, { userId: target, planId }),
     suspend: (c) => c.mutation(api.adminPeople.suspend, { userId: target }),
     restore: (c) => c.mutation(api.adminPeople.restore, { userId: target }),
+    deletePerson: (c) => c.mutation(api.adminPeople.deletePerson, { userId: target, confirm: "priya@example.com" }),
   };
 }
 
@@ -95,10 +99,13 @@ async function refusal(run: Promise<unknown>) {
 test("every admin function refuses anyone who isn't an operator, signed in or not, and refuses operators on a self-hosted copy", async () => {
   const t = convexTest(schema, modules);
   const { op, priya, stranger } = await setup(t);
-  const planId = await t.run((ctx) =>
-    ctx.db.insert("plans", { ...builtInPlan(), visibility: "private", order: 1, at: 0 }),
-  );
-  const all = calls(priya, planId);
+  const { planId, inviteId } = await t.run(async (ctx) => {
+    const planId = await ctx.db.insert("plans", { ...builtInPlan(), visibility: "private", order: 1, at: 0 });
+    const inviteId = await ctx.db.insert("invites", { token: "tmp", status: "open", expiresAt: NOW + 86_400_000 });
+    await ctx.db.delete(inviteId);
+    return { planId, inviteId };
+  });
+  const all = calls(priya, planId, inviteId);
   const registered = Object.entries(adminPeople)
     .filter(([, f]) => typeof f === "function" && ("isQuery" in f || "isMutation" in f || "isAction" in f) && "isPublic" in f)
     .map(([name]) => name);
@@ -235,4 +242,56 @@ test("percentile is the nearest rank", () => {
   expect(adminPeople.percentile([1, 2, 3, 4], 0.5)).toBe(2);
   expect(adminPeople.percentile([1, 2, 3, 4], 0.95)).toBe(4);
   expect(adminPeople.percentile([7], 0.95)).toBe(7);
+});
+
+test("operator invite management, search/filters, suspension reasons, support details and guarded deletion", async () => {
+  const t = convexTest(schema, modules);
+  const { op, priya, w } = await setup(t);
+  const asOp = as(t, op);
+  const pro = await t.run((ctx) =>
+    ctx.db.insert("plans", { ...builtInPlan(), name: "Pro", visibility: "public", price: { cents: 1900, interval: "month", trialDays: 0 }, order: 1, at: 0 }),
+  );
+
+  // Shareable single-use link invite + edit + resend + revoke by inviteId
+  const created = await asOp.mutation(api.adminPeople.invite, { claimable: true, label: "Alex via iMessage", note: "Friend from Austin", planId: pro, allowanceUsd: 15 });
+  expect(created.link).toMatch(/^\/invite\//);
+  await asOp.mutation(api.adminPeople.updateInvite, { inviteId: created.inviteId, note: "Updated note", allowanceUsd: 20 });
+  const resent = await asOp.mutation(api.adminPeople.resendInvite, { inviteId: created.inviteId });
+  expect(resent.link).not.toBe(created.link);
+  expect(resent.emailed).toBe(false);
+
+  // Search & filter across accounts and invites
+  const foundNote = await asOp.query(api.adminPeople.findPeople, { search: "Updated note" });
+  expect(foundNote.invites).toHaveLength(1);
+  expect(foundNote.invites[0]).toMatchObject({ name: "Alex via iMessage", claimable: true, inviteAllowanceUsd: 20 });
+
+  await asOp.mutation(api.adminPeople.revokeInvite, { inviteId: created.inviteId });
+  const revoked = await asOp.query(api.adminPeople.findPeople, { status: "revoked" });
+  expect(revoked.invites.map((i) => i.inviteId)).toContain(created.inviteId);
+
+  // Suspension reason + privacy-safe personDetails (with Stripe customer & failed job label)
+  await t.mutation(internal.stripe.saveCustomer, { workspaceId: w, customerId: "cus_priya_support" });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("jobs", { workspaceId: w, kind: "extract", args: {}, status: "failed", error: "boom" });
+  });
+  await asOp.mutation(api.adminPeople.suspend, { userId: priya, reason: "Duplicate test account" });
+  const suspendedList = await asOp.query(api.adminPeople.findPeople, { status: "suspended" });
+  expect(suspendedList.accounts.map((a) => a.userId)).toEqual([priya]);
+  expect(suspendedList.accounts[0].suspensionReason).toBe("Duplicate test account");
+
+  const details = await asOp.query(api.adminPeople.personDetails, { userId: priya });
+  expect(details).toMatchObject({
+    email: "priya@example.com",
+    status: "suspended",
+    suspensionReason: "Duplicate test account",
+    stripeCustomerId: "cus_priya_support",
+  });
+  expect(details.recentFailures).toHaveLength(1);
+
+  // Guarded operator deletion: refuses self, refuses wrong email, succeeds on exact match
+  await expect(asOp.mutation(api.adminPeople.deletePerson, { userId: op, confirm: "op@example.com" })).rejects.toThrow(/own account/);
+  await expect(asOp.mutation(api.adminPeople.deletePerson, { userId: priya, confirm: "wrong@example.com" })).rejects.toThrow(/Type priya@example\.com/);
+  await asOp.mutation(api.adminPeople.deletePerson, { userId: priya, confirm: "priya@example.com" });
+  const logs = (await asOp.query(api.adminPeople.log, { paginationOpts })).page;
+  expect(logs.some((l) => l.action === "accountDeleted" && l.email === "priya@example.com")).toBe(true);
 });

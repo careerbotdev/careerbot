@@ -2,6 +2,20 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.47.0 · 2026-12-12 — Invite preview cards, shareable links and People tools
+
+Sharing an invite link in iMessage or Slack now shows a dedicated CareerBot invitation card, and operators can generate single-use links without an email up front. Settings, People also adds member search, filters, account details and guarded deletion.
+
+### New
+
+- **Settings:** Settings, People adds search by name, email or note plus status and plan filters. Operators can attach suspension reasons, open privacy-safe account details with billing links and recent failed jobs, or delete an account with email confirmation. ([Guide](https://careerbot.dev/docs/using/settings#account))
+
+### Better
+
+- **Settings:** Shared invite links now display a dedicated CareerBot invitation preview card in iMessage, Slack and WhatsApp. Operators can create single-use shareable invite links without knowing the recipient's email up front, and edit or re-email pending invites. ([Guide](https://careerbot.dev/docs/using/settings#account))
+
+All releases: https://careerbot.dev/changelog#v0.47.0
+
 ## 0.46.0 · 2026-12-12 — Clearer changelog and streamlined workspace controls
 
 CareerBot's changelog now shows plain titles, monthly grouping and direct links to the docs and screens you use. Across the app, controls and navigation are cleaner and more consistent.

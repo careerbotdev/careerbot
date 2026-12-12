@@ -6,7 +6,7 @@
 // card is drawn at build time rather than on request.
 import { readFile, writeFile } from "node:fs/promises";
 import { render } from "takumi-js";
-import { SHARE_ALT, SHARE_SIZE, ShareCard } from "../src/app/site/ShareCard";
+import { InviteShareCard, SHARE_ALT, SHARE_SIZE, ShareCard } from "../src/app/site/ShareCard";
 
 // A CommonJS script (the package isn't an ES module), so no top-level await.
 async function main() {
@@ -15,20 +15,26 @@ async function main() {
     readFile("node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2"),
     readFile("node_modules/@fontsource/inter/files/inter-latin-600-normal.woff2"),
   ]);
-  const png = await render(<ShareCard wordmark={`data:image/svg+xml;base64,${wordmark.toString("base64")}`} />, {
+  const dataUrl = `data:image/svg+xml;base64,${wordmark.toString("base64")}`;
+  const opts = {
     ...SHARE_SIZE,
-    format: "png",
+    format: "png" as const,
     fonts: [
       { name: "Inter", data: regular, weight: 400 },
       { name: "Inter", data: semibold, weight: 600 },
     ],
-  });
+  };
+  const [png, invitePng] = await Promise.all([
+    render(<ShareCard wordmark={dataUrl} />, opts),
+    render(<InviteShareCard wordmark={dataUrl} />, opts),
+  ]);
   for (const name of ["opengraph-image", "twitter-image"]) {
     await writeFile(`src/app/${name}.png`, png);
     // No newline at the end: Next puts the file's text in the alt attribute as it is.
     await writeFile(`src/app/${name}.alt.txt`, SHARE_ALT);
   }
-  console.log(`src/app/opengraph-image.png, twitter-image.png  ${SHARE_SIZE.width}x${SHARE_SIZE.height}`);
+  await writeFile("public/invite-share.png", invitePng);
+  console.log(`src/app/opengraph-image.png, twitter-image.png, public/invite-share.png  ${SHARE_SIZE.width}x${SHARE_SIZE.height}`);
 }
 
 main().catch((error: unknown) => {

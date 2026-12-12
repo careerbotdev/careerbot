@@ -2181,9 +2181,33 @@
     },
     {
       "screen": "settings",
-      "label": "Invite",
-      "detail": "Invites someone by email, on a plan you choose.",
+      "label": "Edit invite",
+      "detail": "Changes the plan, custom allowance, label or note on this invite.",
       "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Invite",
+      "detail": "Invites someone by email or creates a single-use shareable link on a plan you choose.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Save invite",
+      "detail": "Updates the invite without changing its link.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Suspend",
+      "detail": "Signs them out everywhere and pauses CareerBot AI until restored.",
+      "note": "Free · Restore to undo"
+    },
+    {
+      "screen": "settings",
+      "label": "Delete account",
+      "detail": "Cancels Stripe billing, signs them out and deletes their workspace permanently.",
+      "note": "Free · Can’t be undone"
     },
     {
       "screen": "settings",

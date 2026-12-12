@@ -802,7 +802,7 @@ model {
       invites = service 'Invites' {
         description 'careerbot.dev\u2019s invites, in place of an allowlist: one per email (lowercased), its link (/invite/<token>, a random token) good for 14 days. admit, on every Google or GitHub sign-in: refused when suspended; let in when they already have a workspace; else their account\u2019s email needs an open invite not expired, which this sign-in uses up (accepted, by this account); expired, withdrawn, used by another account or not invited are each refused with why. lookup: what the invite page shows for a link (where it stands, the email, the monthly AI included); a replaced token reads as unknown. fromAllowlist (operator, internal, once): carries SIGNUP_ALLOWLIST over, an email already signed in with as a used invite of theirs, any other as an open invite with its link printed, each logged.'
         metadata {
-          functions 'invites:lookup, invites:fromAllowlist'
+          functions 'invites:lookup, invites:claim, invites:fromAllowlist'
           files 'convex/invites.ts, convex/suspensions.ts'
         }
       }
@@ -816,7 +816,7 @@ model {
         #operatorOnly
         description 'Operator-only People, Spending and Log. People load by page. Bounded actions combine account, funnel, failure and cost pages. Sharded monthly totals keep corrections and charges once per workspace; older rows are counted by an idempotent backfill. Operator changes are logged.'
         metadata {
-          functions 'adminPeople:people, adminPeople:costByStep, adminPeople:spending, adminPeople:funnel, adminPeople:log, adminPeople:invite, adminPeople:inviteMail, adminPeople:emailInvite, adminPeople:resendInvite, adminPeople:revokeInvite, adminPeople:setPlan, adminPeople:setAllowance, adminPeople:suspend, adminPeople:restore, adminPeople:accountsPage, adminPeople:stepsPage, adminPeople:failedPage, adminPeople:overview, adminPeople:funnelPage, adminTotals:backfill, adminTotals:backfillOne'
+          functions 'adminPeople:people, adminPeople:findPeople, adminPeople:personDetails, adminPeople:costByStep, adminPeople:spending, adminPeople:funnel, adminPeople:log, adminPeople:invite, adminPeople:updateInvite, adminPeople:inviteMail, adminPeople:emailInvite, adminPeople:resendInvite, adminPeople:revokeInvite, adminPeople:setPlan, adminPeople:setAllowance, adminPeople:suspend, adminPeople:restore, adminPeople:deletePerson, adminPeople:accountsPage, adminPeople:stepsPage, adminPeople:failedPage, adminPeople:overview, adminPeople:funnelPage, adminTotals:backfill, adminTotals:backfillOne'
           files 'convex/adminPeople.ts, convex/adminTotals.ts'
         }
       }

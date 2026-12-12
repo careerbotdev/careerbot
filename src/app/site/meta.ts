@@ -1,7 +1,7 @@
 import type { Metadata, MetadataRoute, Viewport } from "next";
 import tokens from "../tokens.json";
 import { PUBLIC_PAGES } from "./nav";
-import { SHARE_ALT, SHARE_SIZE } from "./ShareCard";
+import { INVITE_SHARE_ALT, SHARE_ALT, SHARE_SIZE } from "./ShareCard";
 import { DESCRIPTION, HERO, PAGE_TITLE, SHARE_DESCRIPTION, SHARE_TITLE } from "./words";
 
 // What the site says about itself to search engines, link previews and browsers: the head's metadata (layout.tsx and
@@ -16,9 +16,9 @@ const PRODUCTION_URL = "https://careerbot.dev";
 const LOCAL_URL = "http://localhost:3000";
 const TITLE = PAGE_TITLE;
 
-// The crawlers that draw link previews (Facebook, X, LinkedIn, Slack, Discord, WhatsApp), allowed even where search
-// engines aren't. Slack's announces itself as Slackbot-LinkExpanding.
-const LINK_PREVIEW_BOTS = ["facebookexternalhit", "Twitterbot", "LinkedInBot", "Slackbot", "Slackbot-LinkExpanding", "Discordbot", "WhatsApp"];
+// The crawlers that draw link previews (Apple iMessage, Facebook, X, LinkedIn, Slack, Discord, WhatsApp), allowed even
+// where search engines aren't. Slack's announces itself as Slackbot-LinkExpanding.
+const LINK_PREVIEW_BOTS = ["Applebot", "facebookexternalhit", "Twitterbot", "LinkedInBot", "Slackbot", "Slackbot-LinkExpanding", "Discordbot", "WhatsApp"];
 
 // The public pages, for the sitemap: Home, then the others (nav.ts), then the docs' pages (sitemap.ts passes them in).
 const PUBLIC_PATHS = ["/", ...PUBLIC_PAGES];
@@ -56,6 +56,21 @@ export function pageMetadata(path: string, page: { title?: string; description: 
     alternates: { canonical: path },
     openGraph: { ...OPEN_GRAPH, title, description: shared, url: path, images: card("/opengraph-image.png") },
     twitter: { card: "summary_large_image", title, description: shared, images: card("/twitter-image.png") },
+  };
+}
+
+// Privacy-safe link preview for /invite/<token>: unmistakable invitation card in iMessage/Slack/WhatsApp, never indexed
+// by search engines, and never exposing an invitee's email, token or plan.
+export function inviteMetadata(): Metadata {
+  const title = "You’re invited to CareerBot";
+  const description = "Accept your invitation to set up your CareerBot workspace.";
+  const images = [{ url: "/invite-share.png", ...SHARE_SIZE, alt: INVITE_SHARE_ALT, type: "image/png" }];
+  return {
+    title: { absolute: title },
+    description,
+    robots: { index: false, follow: false },
+    openGraph: { ...OPEN_GRAPH, title, description, images },
+    twitter: { card: "summary_large_image", title, description, images },
   };
 }
 

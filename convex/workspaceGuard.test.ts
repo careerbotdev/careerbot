@@ -34,6 +34,8 @@ const WITHOUT_A_WORKSPACE: Record<string, string> = {
   "auth:signInMethods": "which sign-ins this copy offers, from its settings: for the sign-in screen, signed out",
   "invites:lookup":
     "the invite page, signed out, by the link's token (48 random hex digits): where that invite stands, the email it was sent to (which whoever has the link was sent), its expiry and the default allowance; nothing of a workspace",
+  "invites:claim":
+    "the invite page, signed out, by the link's token (48 random hex digits): binds an open single-use shareable invite to the email the recipient will sign in with right before OAuth; refuses accepted, expired, revoked or email-locked invites and touches no workspace",
   "operators:isOperator": "whether the caller is an operator, from their own user, so the app can offer Admin",
   "plans:offered": "careerbot.dev's public plans, for the pricing page and sign-up, signed out: names, prices and what they include; nothing of a workspace",
   "platform:signupMode": "who can join careerbot.dev (invite only, waitlist or open), for the sign-in screen, signed out",

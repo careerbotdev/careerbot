@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import type { NotAllowed } from "./allowlist";
+import { mutation } from "./functions";
 import { builtInPlan, platformAiOn, platformRow } from "./plan";
 import { suspended } from "./suspensions";
 
@@ -19,28 +20,39 @@ const EMAIL = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 
 export const normalEmail = (email: string) => email.trim().toLowerCase();
 
-const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
+export const newInviteToken = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
+const newToken = newInviteToken;
 
 // Where an invite stands now: an open one past its date has expired.
 export type InviteState = "open" | "expired" | "accepted" | "revoked";
 export const stateOf = (invite: Doc<"invites">, now = Date.now()): InviteState => (invite.status === "open" && invite.expiresAt <= now ? "expired" : invite.status);
 
-export const inviteFor = (ctx: QueryCtx, email: string) => ctx.db.query("invites").withIndex("by_email", (q) => q.eq("email", normalEmail(email))).unique();
+export const inviteFor = (ctx: QueryCtx, email: string) => {
+  const address = normalEmail(email);
+  return address ? ctx.db.query("invites").withIndex("by_email", (q) => q.eq("email", address)).unique() : Promise.resolve(null);
+};
 
 // Invites an email, or invites it again (a new link and 14 more days) when it was invited before and isn't used yet.
 // Refused for an email already used to sign up.
-export async function openInvite(ctx: MutationCtx, email: string, invitedBy: Id<"users"> | undefined, offer: { planId?: Id<"plans">; allowanceUsd?: number } = {}) {
+export async function openInvite(
+  ctx: MutationCtx,
+  email: string,
+  invitedBy: Id<"users"> | undefined,
+  offer: { planId?: Id<"plans">; allowanceUsd?: number; note?: string } = {},
+) {
   const address = normalEmail(email);
   if (!EMAIL.test(address)) throw new ConvexError("That doesn’t look like an email address.");
   const existing = await inviteFor(ctx, address);
   if (existing?.status === "accepted") throw new ConvexError(`${address} already has an account.`);
   if (offer.allowanceUsd !== undefined && !(Number.isFinite(offer.allowanceUsd) && offer.allowanceUsd >= 0)) throw new ConvexError("An allowance is a dollar amount, 0 or more.");
+  const note = offer.note?.trim() || undefined;
   const fields = {
     token: newToken(),
     status: "open" as const,
     expiresAt: Date.now() + INVITE_MS,
     ...("planId" in offer ? { planId: offer.planId } : {}),
     ...("allowanceUsd" in offer ? { allowanceUsd: offer.allowanceUsd } : {}),
+    ...("note" in offer ? { note } : {}),
   };
   if (existing) {
     await ctx.db.patch(existing._id, fields);
@@ -48,6 +60,31 @@ export async function openInvite(ctx: MutationCtx, email: string, invitedBy: Id<
   }
   const id = await ctx.db.insert("invites", { email: address, invitedBy, ...fields });
   return { id, token: fields.token, again: false };
+}
+
+// Single-use shareable link invite (no email required up front; recipient enters the email they'll sign in with
+// before OAuth, locking the link once accepted).
+export async function openLinkInvite(
+  ctx: MutationCtx,
+  invitedBy: Id<"users"> | undefined,
+  offer: { label?: string; note?: string; planId?: Id<"plans">; allowanceUsd?: number } = {},
+) {
+  if (offer.allowanceUsd !== undefined && !(Number.isFinite(offer.allowanceUsd) && offer.allowanceUsd >= 0)) throw new ConvexError("An allowance is a dollar amount, 0 or more.");
+  const token = newToken();
+  const label = offer.label?.trim() || undefined;
+  const note = offer.note?.trim() || undefined;
+  const id = await ctx.db.insert("invites", {
+    claimable: true,
+    ...(label ? { label } : {}),
+    ...(note ? { note } : {}),
+    token,
+    status: "open",
+    expiresAt: Date.now() + INVITE_MS,
+    invitedBy,
+    ...(offer.planId ? { planId: offer.planId } : {}),
+    ...(offer.allowanceUsd !== undefined ? { allowanceUsd: offer.allowanceUsd } : {}),
+  });
+  return { id, token };
 }
 
 // Who may sign in on careerbot.dev: someone not suspended who already has a workspace, or whose email has an open
@@ -132,10 +169,37 @@ export const lookup = query({
     const invite = token ? await ctx.db.query("invites").withIndex("by_token", (q) => q.eq("token", token)).unique() : null;
     const offer = await offerOf(ctx, invite);
     const allowanceUsd = offer.allowanceUsd;
-    if (!invite) return { state: "unknown" as const, email: null, expiresAt: null, allowanceUsd, offer };
+    if (!invite) return { state: "unknown" as const, email: null, claimable: false, expiresAt: null, allowanceUsd, offer };
     // The email only while the invite is open, for the page's greeting: a link that leaks later shows no address.
     const state = stateOf(invite);
-    return { state, email: state === "open" ? invite.email : null, expiresAt: invite.expiresAt, allowanceUsd, offer };
+    return { state, email: state === "open" ? (invite.email ?? null) : null, claimable: !!invite.claimable, expiresAt: invite.expiresAt, allowanceUsd, offer };
+  },
+});
+
+// Claims an open shareable link invite for the email the recipient is about to sign in with, right before OAuth starts.
+// Once OAuth finishes, admit() marks the invite accepted so the link cannot be claimed or reused again.
+export const claim = mutation({
+  args: { token: v.string(), email: v.string() },
+  handler: async (ctx, { token, email }) => {
+    const address = normalEmail(email);
+    if (!EMAIL.test(address)) throw new ConvexError("That doesn’t look like an email address.");
+    const invite = token ? await ctx.db.query("invites").withIndex("by_token", (q) => q.eq("token", token)).unique() : null;
+    if (!invite || stateOf(invite) !== "open") throw new ConvexError("This invite link is no longer open.");
+    if (!invite.claimable) {
+      if (invite.email && normalEmail(invite.email) !== address) throw new ConvexError("This invite is for a different email address.");
+      return { email: invite.email ?? address };
+    }
+    if (await hasAccount(ctx, address)) throw new ConvexError("That email already has an account. Sign in directly instead.");
+    const clash = await inviteFor(ctx, address);
+    if (clash && clash._id !== invite._id) {
+      const clashState = stateOf(clash);
+      if (clashState === "accepted") throw new ConvexError("That email already has an account. Sign in directly instead.");
+      if (clashState === "open") throw new ConvexError("That email already has an open invite. Sign in with Google or GitHub directly.");
+      // Expired or withdrawn invite for the same address: remove it so the unique email index stays clean.
+      await ctx.db.delete(clash._id);
+    }
+    await ctx.db.patch(invite._id, { email: address });
+    return { email: address };
   },
 });
 

@@ -1656,7 +1656,10 @@ export default defineSchema({
   // acceptedUserId) or withdrawn (revoked); an open invite past expiresAt has expired. invitedBy: the operator, unset
   // for invites carried over from the old allowlist.
   invites: defineTable({
-    email: v.string(),
+    email: v.optional(v.string()),
+    claimable: v.optional(v.boolean()),
+    label: v.optional(v.string()),
+    note: v.optional(v.string()),
     token: v.string(),
     status: v.union(v.literal("open"), v.literal("accepted"), v.literal("revoked")),
     expiresAt: v.number(),
@@ -1686,6 +1689,7 @@ export default defineSchema({
     at: v.number(),
     by: v.id("users"),
     allowanceBefore: v.union(v.number(), v.null()),
+    reason: v.optional(v.string()),
   }).index("by_user", ["userId"]),
 
   // Every operator action (admin*.ts, invites.ts), newest read first. by: the operator, unset for the Convex CLI.
@@ -1695,8 +1699,8 @@ export default defineSchema({
     at: v.number(),
     by: v.optional(v.id("users")),
     action: v.union(
-      v.literal("invited"), v.literal("inviteResent"), v.literal("inviteRevoked"), v.literal("allowanceSet"),
-      v.literal("suspended"), v.literal("restored"), v.literal("allowlistCarried"),
+      v.literal("invited"), v.literal("inviteResent"), v.literal("inviteRevoked"), v.literal("inviteUpdated"), v.literal("allowanceSet"),
+      v.literal("suspended"), v.literal("restored"), v.literal("accountDeleted"), v.literal("allowlistCarried"),
       v.literal("planChanged"), v.literal("planSaved"), v.literal("planArchived"), v.literal("platformSet"), v.literal("signupsSet"), v.literal("waitlistInvited"),
       v.literal("billingCancelFailed"), v.literal("topUpUnmatched"), v.literal("waitlistEmailed"), v.literal("noticeSent"),
     ),
