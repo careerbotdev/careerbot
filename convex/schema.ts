@@ -1027,6 +1027,11 @@ export default defineSchema({
     // Update fit as roles change: a company whose matching roles change in a roles pass has its fit judged again
     // (automated AI work in their budget). Unset or true: on.
     fitRefresh: v.optional(v.boolean()),
+    // Auto-update scores & rules when goals change: small stale-role refreshes (<= 500 roles for an edited direction)
+    // and reworded limit rule updates run quietly in the background. Unset or true: on.
+    autoAdapt: v.optional(v.boolean()),
+    // Directions whose stale-roles banner the user dismissed for that exact changedAt timestamp.
+    staleDismissed: v.optional(v.array(v.object({ directionId: v.id("items"), changedAt: v.number() }))),
     // How goals shape the company search (BUILD.md "Goals are explicit"). Unset: steer and rank.
     lens: v.optional(v.object({ industries: v.union(v.literal("steer"), v.literal("only"), v.literal("ignore")), judge: v.union(v.literal("off"), v.literal("rank"), v.literal("hide")) })),
     // Seeds looked up in Apollo: its id and name, or null when Apollo has no such company.

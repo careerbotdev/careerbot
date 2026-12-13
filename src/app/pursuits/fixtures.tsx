@@ -1266,8 +1266,10 @@ export function pursuitsFixtures({
     directions: empty ? [] : DIRECTIONS,
     ranked: !empty,
     stale: directionId === dir.solutions,
+    staleDirections: directionId === dir.solutions ? [{ id: dir.solutions, name: "Solutions Consulting", changedAt: now - 2 * DAY, count: 14, more: false }] : [],
     stretch: true,
     fitRefresh: true,
+    autoAdapt: true,
     sortedOut: { count: 212, more: false },
     against: { count: against(directionId).length, more: false },
     companies: COMPANIES.map((c) => ({
@@ -1901,5 +1903,7 @@ export function pursuitsFixtures({
       consumed: 12,
     })),
     ...answer(api.roles.setStretch, () => undefined),
+    ...answer(api.roles.dismissStale, () => undefined),
+    ...answer(api.discovery.setAutoAdapt, () => undefined),
   };
 }

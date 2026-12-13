@@ -181,8 +181,8 @@ function Source({ c, onPaste }: { c: Coverage; onPaste: () => void }) {
             icon="tryAgain"
             loading={c.checking}
             loadingLabel="Checking"
-            detail={`Reads ${c.name}’s roles again${apollo ? " from Apollo" : " from its board"}.`}
-            note={apollo ? "About 1 Apollo credit" : "Free"}
+            detail={`Reads ${c.name}’s roles again${apollo ? " from Apollo" : " from its board"}, and scores any new or queued roles.`}
+            note={apollo ? "About 1 Apollo credit · Scoring new roles uses your AI budget" : "Board read is free · Scoring new roles uses your AI budget"}
             onClick={() => void check({ companyId: c.id }).catch(failed)}
           >
             Check again

@@ -9,7 +9,8 @@ import { chatJson } from "./metering";
 import { clashKey, clashOf, CONDITIONS, cleanRule, cleanWhen, invalidFields, LIMIT_BUCKETS, type LimitBucket, limitLabel, type LimitLike, RULE_FIELDS, RULE_SPEC, type RuleField, ruleRows, sameRule } from "./limitBuckets";
 import { boolean, listOf, orNull, type ReplySchema, strictObject, string, strings } from "./replyJson";
 import { type ItemOf, type ItemStatus, itemsOf, pickDirection, pickLimit, STATUSES } from "./itemShapes";
-import { roleChoices } from "./roles";
+import { autoAdapts } from "./discovery";
+import { roleChoices, scheduleAutoAdapt } from "./roles";
 import type { LimitResult } from "./jobLimits";
 import { backgroundNarratives, counted, sourceCheck } from "./recordContext";
 import { factsOn } from "./factsSwitch";
@@ -266,7 +267,8 @@ export const edit = mutation({
     if (path !== undefined && !isPath(path)) throw new ConvexError("Choose Current, Adjacent or Stretch.");
     // Ranking roles reads the name and summary.
     const changed = (fields.name !== undefined && fields.name !== item.data.name) || (fields.summary !== undefined && fields.summary !== item.data.summary);
-    await ctx.db.patch(id, { data: { ...item.data, ...fields, path: path ?? item.data.path, edited: true, ...(changed ? { changedAt: Date.now() } : {}) }, status: "approved" });
+    const changedAt = changed ? Date.now() : undefined;
+    await ctx.db.patch(id, { data: { ...item.data, ...fields, path: path ?? item.data.path, edited: true, ...(changedAt !== undefined ? { changedAt } : {}) }, status: "approved" });
     if (fields.name !== undefined && fields.name !== item.data.name) {
       // Scope is stored by name. Renaming the direction must not silently erase its overrides.
       const name = fields.name;
@@ -281,6 +283,7 @@ export const edit = mutation({
     }
     if (item.status !== "approved") await fillWhenApproved(ctx, item);
     if (changed || item.status !== "approved") await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
+    if (changedAt !== undefined) await scheduleAutoAdapt(ctx, workspaceId, id, changedAt);
     await syncSoon(ctx, workspaceId);
   },
 });
@@ -922,6 +925,9 @@ export const updateLimit = mutation({
     const clean = cleanRule(item.data.kind, rule);
     // Filters changed by hand are set after the wording; unchanged filters still follow the wording they were read from.
     const sentenceChanged = sameRule(clean, item.data.rule) && (value.trim() !== item.data.value || item.data.sentenceChanged);
+    const settings = sentenceChanged ? await ctx.db.query("discovery").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique() : null;
+    const autoUpdate = !!(sentenceChanged && autoAdapts(settings));
+    const rev = (item.data.rev ?? 0) + 1;
     await ctx.db.patch(id, {
       status: "approved",
       data: {
@@ -930,16 +936,17 @@ export const updateLimit = mutation({
         firm,
         rule: clean,
         ruleAsRead: undefined,
-        ruleStale: false,
-        sentenceChanged: sentenceChanged || undefined,
+        ruleStale: autoUpdate,
+        sentenceChanged: sentenceChanged && !autoUpdate ? true : undefined,
         ...scope,
         label: limitLabel(item.data.kind, scope.appliesTo, scope.when),
         // Kept from the first read, so rereads still recognise it.
         readKey: item.data.readKey ?? String(item.data.label ?? "").trim().toLowerCase(),
-        rev: (item.data.rev ?? 0) + 1,
+        rev,
         edited: true,
       },
     });
+    if (autoUpdate) await queueLimitRule(ctx, workspaceId, id, rev);
     await syncClashes(ctx, workspaceId);
     await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
   },

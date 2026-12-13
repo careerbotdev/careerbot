@@ -1436,6 +1436,12 @@
       "note": "Free"
     },
     {
+      "screen": "pursuits",
+      "label": "Dismiss notice",
+      "detail": "Hides this notice until the direction changes again.",
+      "note": "Free"
+    },
+    {
       "screen": "companies",
       "label": "Edit website and job board",
       "detail": "Opens its website or job board for editing.",

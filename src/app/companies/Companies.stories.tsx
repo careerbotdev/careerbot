@@ -222,6 +222,7 @@ const base: CompaniesData = {
   lens: { industries: "steer", judge: "hide" },
   learn: true,
   fitRefresh: true,
+  autoAdapt: true,
   filledIn: 112,
   companyGoals: [
     { id: did("g1"), text: "Works on food, freight or the software behind them" },
@@ -354,6 +355,11 @@ function createStore(initial: CompaniesData, initialParams: Params, writeDelay =
     },
     setFitRefresh: async ({ on }: { on: boolean }) => {
       data = { ...data, fitRefresh: on };
+      emit();
+      return null;
+    },
+    setAutoAdapt: async ({ on }: { on: boolean }) => {
+      data = { ...data, autoAdapt: on };
       emit();
       return null;
     },

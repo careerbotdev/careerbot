@@ -50,6 +50,7 @@ export const MUTATIONS = {
   setLens: api.discovery.setLens,
   setLearn: api.discovery.setLearn,
   setFitRefresh: api.discovery.setFitRefresh,
+  setAutoAdapt: api.discovery.setAutoAdapt,
   addNote: api.notes.add,
   editNote: api.notes.edit,
   removeNote: api.notes.remove,

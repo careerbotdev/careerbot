@@ -46,6 +46,8 @@ async function settings(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
 export const learns = (row: Doc<"discovery"> | null) => row?.learn !== false;
 // Update fit as roles change: on unless they turned it off.
 export const refreshesFit = (row: Doc<"discovery"> | null) => row?.fitRefresh !== false;
+// Auto-update scores and rules when goals change: on unless they turned it off.
+export const autoAdapts = (row: Doc<"discovery"> | null) => row?.autoAdapt !== false;
 
 // Targets that seed lookalike searches: places to work Apollo knows, each for the directions it fits (strong or some).
 function targetSeeds(companies: Doc<"companies">[]) {
@@ -418,6 +420,8 @@ export const list = query({
       learn,
       // Update fit as roles change: whether a company whose matching roles changed has its fit judged again.
       fitRefresh: refreshesFit(row),
+      // Auto-update scores and rules when goals change: small direction edits and reworded limits refresh quietly.
+      autoAdapt: autoAdapts(row),
       // How many companies are filled in: what Check all again goes over.
       filledIn: companies.filter((c) => c.fitAt !== undefined).length,
       companyGoals,
@@ -538,5 +542,17 @@ export const setFitRefresh = mutation({
     const row = await settings(ctx, workspaceId);
     if (row) await ctx.db.patch(row._id, { fitRefresh: on });
     else await ctx.db.insert("discovery", { workspaceId, resolved: [], fitRefresh: on });
+  },
+});
+
+// Auto-update scores and rules when goals change, on or off. On (default): editing a direction refreshes up to 500
+// stale roles quietly after a short pause, and rewording a limit updates its structured rule automatically.
+export const setAutoAdapt = mutation({
+  args: { on: v.boolean() },
+  handler: async (ctx, { on }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const row = await settings(ctx, workspaceId);
+    if (row) await ctx.db.patch(row._id, { autoAdapt: on });
+    else await ctx.db.insert("discovery", { workspaceId, resolved: [], autoAdapt: on });
   },
 });

@@ -95,8 +95,10 @@ export function Pursuits() {
   const [want, setWant] = useState(PAGE);
   const rate = useMutation(api.roles.rate);
   const rankAgain = useMutation(api.roles.rankAgain);
+  const dismissStale = useMutation(api.roles.dismissStale);
   const checkAll = useMutation(api.roles.start);
   const setStretch = useMutation(api.roles.setStretch);
+  const setAutoAdapt = useMutation(api.discovery.setAutoAdapt);
   const setRule = useMutation(api.pursuits.setReminderRule);
   const costs = useQuery(api.estimates.costs, {});
 
@@ -214,13 +216,25 @@ export function Pursuits() {
     {
       label: "Check roles again",
       icon: "search",
-      hint: apolloBoards ? `${apolloBoards} Apollo ${apolloBoards === 1 ? "credit" : "credits"}` : "Free",
-      detail: `Reads the job boards of the companies you watch again, for new roles.${overview?.fitRefresh ? " A company whose roles matching your titles opened or closed has its fit checked again." : ""}`,
-      note: `${apolloBoards ? `About ${apolloBoards} Apollo ${apolloBoards === 1 ? "credit" : "credits"}` : "Free"}${overview?.fitRefresh ? " · Fit checked again: about a cent for every 40 companies, from your AI budget" : ""}`,
+      hint: apolloBoards ? `${apolloBoards} Apollo ${apolloBoards === 1 ? "credit" : "credits"} + AI` : "Uses AI budget",
+      detail: `Reads the job boards of the companies you watch again, and scores any new or queued roles.${overview?.fitRefresh ? " A company whose roles matching your titles opened or closed has its fit checked again." : ""}`,
+      note: `${apolloBoards ? `About ${apolloBoards} Apollo ${apolloBoards === 1 ? "credit" : "credits"} for board reads` : "Board reads are free"} · Scoring new or queued roles uses your AI budget${overview?.fitRefresh ? " · Company fit if refreshed: under $0.01" : ""}`,
       onSelect: () => void checkAll({}).then(() => toast({ message: "Checking roles again", icon: "running" }), (e: unknown) => failed(e, "Couldn’t start.")),
       ...(busy ? { disabled: true, reason: "Checking now" } : !overview?.coverage.length ? { disabled: true, reason: "No companies watched" } : {}),
     },
     "separator",
+    {
+      label: "Auto-update scores when directions change",
+      checked: overview?.autoAdapt ?? true,
+      detail: "When you edit a direction (up to 500 stale roles) or reword a limit, CareerBot quietly refreshes affected scores and rules in the background while keeping your list live. Larger updates still ask first.",
+      note: "Uses your AI budget when triggered · Undo with U",
+      onSelect: () => {
+        const on = !(overview?.autoAdapt ?? true);
+        void setAutoAdapt({ on })
+          .then(() => toast({ message: on ? "Auto-updating scores when directions change" : "Not auto-updating scores when directions change", action: { label: "Undo", key: "U", run: () => void setAutoAdapt({ on: !on }) } }))
+          .catch((e: unknown) => failed(e, "Couldn’t save that."));
+      },
+    },
     {
       label: "Count how big a stretch a role is",
       checked: overview?.stretch ?? true,
@@ -453,18 +467,55 @@ export function Pursuits() {
         matches={tab === "all" && count && total ? { shown: count.count, total: total.count } : undefined}
         onClearAll={isRoles && JSON.stringify(toFilters(form)) !== JSON.stringify(toFilters(start)) ? () => setForm(start) : undefined}
         menu={menu}
-        banner={
-          isRoles && overview.stale ? (
+        banner={(() => {
+          const staleDirs = overview.staleDirections ?? [];
+          if (!isRoles || !staleDirs.length) return undefined;
+          const staleCount = staleDirs.reduce((sum, d) => sum + d.count, 0);
+          const staleMore = staleDirs.some((d) => d.more);
+          const staleIds = staleDirs.map((d) => d.id);
+          const staleCost = costs?.rankPerRole != null ? aboutUsd(costs.rankPerRole * staleCount) : null;
+          const dayFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+          const who =
+            staleDirs.length === 1
+              ? `${staleDirs[0].name} changed ${dayFmt.format(staleDirs[0].changedAt)}`
+              : staleDirs.length === 2
+                ? `${staleDirs[0].name} and ${staleDirs[1].name} changed`
+                : `${staleDirs.length} directions changed`;
+          const countWord = `${staleCount.toLocaleString("en-US")}${staleMore ? "+" : ""} ${staleCount === 1 ? "role" : "roles"}`;
+          const text = `${who} — ${countWord} ${staleCount === 1 ? "has" : "have"} older scores${staleCost ? ` (${staleCost} to update only those)` : ""}.`;
+          const updateStale = () =>
+            void rankAgain({ directionIds: staleIds, staleOnly: true }).then(
+              () => toast({ message: `Updating ${countWord}`, icon: "running" }),
+              (e: unknown) => failed(e, "Couldn’t start."),
+            );
+          const dismiss = () =>
+            void dismissStale({ directionIds: staleIds }).then(
+              () => toast({ message: "Notice dismissed", icon: "done" }),
+              (e: unknown) => failed(e, "Couldn’t dismiss that."),
+            );
+          return (
             <StaleBanner
-              text={directionName ? `Ranked before you changed ${directionName}` : "Ranked before you changed a direction"}
+              text={text}
               action={
-                <Button size="sm" variant="outline" loading={busy} loadingLabel="Ranking" {...rankWords} onClick={rank}>
-                  Rank again
-                </Button>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={busy}
+                    loadingLabel="Updating"
+                    detail="Updates only the roles scored before this direction changed. Existing scores stay visible while they refresh."
+                    note={staleCost ?? "Uses your AI budget"}
+                    onClick={updateStale}
+                  >
+                    Update {staleCount.toLocaleString("en-US")}
+                    {staleMore ? "+" : ""}
+                  </Button>
+                  <Button size="sm" variant="ghost" iconOnly icon="close" aria-label="Dismiss notice" detail="Hides this notice until the direction changes again." note="Free" onClick={dismiss} />
+                </span>
               }
             />
-          ) : undefined
-        }
+          );
+        })()}
       >
         {body}
       </PursuitsList>

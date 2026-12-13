@@ -133,7 +133,16 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
 
   const label = limit ? "Save and approve" : "Add and approve";
   const detail = limit ? "Saves your changes and approves the limit as it reads now." : "Adds the limit, approved, and filters roles by it from now on.";
-  const note = limit ? "Free" : "Free · Undo by deleting it";
+  const ruleUnchanged = !!limit && JSON.stringify(draft.rule ?? null) === JSON.stringify(limit.data.rule ?? null);
+  const sentenceEdited = !!limit && ruleUnchanged && value.trim() !== limit.data.value;
+  const parsesFromWords = !limit && Object.keys(built).length === 0;
+  const note = limit
+    ? sentenceEdited
+      ? "Under $0.01 from your AI budget if auto-update is on"
+      : "Free"
+    : parsesFromWords
+      ? "Under $0.01 from your AI budget to read the rule · Undo by deleting it"
+      : "Free · Undo by deleting it";
   useBar(
     small
       ? {

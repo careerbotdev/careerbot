@@ -97,6 +97,10 @@ export function coverageText(cv: Omit<Coverage, "rating">): { text: string; caut
 // board asks Apollo for its postings.
 export const checkCost = (c: Company, apolloJobs: boolean) => (apolloJobs && !c.details?.board ? "About 1 Apollo credit" : "Free");
 
+// What checking a watched company's roles spends: reading its board is free (or 1 Apollo credit), and scoring new or
+// queued roles uses their AI budget.
+export const watchedCheckCost = (c: Company, apolloJobs: boolean) => (apolloJobs && !c.details?.board ? "About 1 Apollo credit + AI" : "Uses AI budget");
+
 // What checking companies again spends, for its explainer: reading is free, what's written about them uses their AI
 // budget, and with Ask Apollo on each one with no public board may ask Apollo for its postings.
 export const checkNote = (companies: Company[], apolloJobs: boolean) => {
@@ -235,13 +239,13 @@ export function CompanyItem({
                 icon="tryAgain"
                 loading={coverage.checking}
                 loadingLabel="Checking"
-                detail={`Reads its job board again and looks up roles that had no description.${data.fitRefresh ? " If roles matching your titles opened or closed, its fit is checked again." : ""}`}
-                note={data.fitRefresh ? `${checkCost(c, data.apolloJobs)} · Its fit, if checked again: under $0.01 from your AI budget` : checkCost(c, data.apolloJobs)}
+                detail={`Reads its job board again, looks up roles that had no description, and scores any new or queued roles.${data.fitRefresh ? " If roles matching your titles opened or closed, its fit is checked again." : ""}`}
+                note={`${data.apolloJobs && !c.details?.board ? "About 1 Apollo credit for the board" : "Board read is free"} · Scoring new roles uses your AI budget${data.fitRefresh ? " · Company fit if refreshed: under $0.01" : ""}`}
                 onClick={() => void act.checkRoles({ companyId: c.id }).catch(failed)}
               >
                 Check roles again
               </Button>
-              <CostEstimate amount={checkCost(c, data.apolloJobs)} />
+              <CostEstimate amount={watchedCheckCost(c, data.apolloJobs)} />
             </span>
           </span>
         </Property>

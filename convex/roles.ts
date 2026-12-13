@@ -15,7 +15,7 @@ import { refuseCancelled, stopIfCancelled, wasCancelled } from "./cancel";
 import { allowanceOf, HELD_BY_PLATFORM } from "./plan";
 import { suspended } from "./suspensions";
 import { AI_WAITING } from "./rateLimits";
-import { learns, normName, refreshesFit } from "./discovery";
+import { autoAdapts, learns, normName, refreshesFit } from "./discovery";
 import { currentEmployers } from "./internalMove";
 import { type Board, careerSite, completeListing, interleave, type Read, readBoard, readDescription } from "./boards";
 import { type ApolloJobs, apolloJobsFor, freshenJobs, startPass as startFill } from "./enrich";
@@ -88,6 +88,10 @@ const TEXT_PAGE = 200;
 // Safety cap for unattended daily crons: if an automatic pass suddenly queues more than this many roles for AI work
 // (e.g. after a limit or rule change), pause before spending any credits so the person can review or resume it.
 export const AUTO_AI_CAP = 1000;
+// Auto-adapt ceiling: when a direction changes and autoAdapt is on, quietly refresh up to this many stale roles after a
+// short debounce so rapid edits collapse into one run. Larger stale counts stay manual via the informative banner.
+export const AUTO_ADAPT_MAX = 500;
+export const AUTO_ADAPT_DEBOUNCE_MS = 5 * 60 * 1000;
 const AUTO_CAP_PREFIX = "Paused before AI scoring:";
 export const autoCapMessage = (count: number) =>
   `${AUTO_CAP_PREFIX} ${count.toLocaleString("en-US")} roles are queued, above the automatic daily limit of ${AUTO_AI_CAP.toLocaleString("en-US")}. Check your Location limit or resume from Activity to run it.`;
@@ -1880,20 +1884,30 @@ export const overview = query({
     const { workspaceId } = await requireWorkspace(ctx);
     const directions = await scopeOf(ctx, workspaceId, directionId);
     const companies = (await ctx.db.query("companies").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect()).filter(watched);
-    let stale = false;
-    for (const d of directions.filter((x) => !directionId || x._id === directionId))
-      stale ||= !!(await ctx.db.query("roleRanks").withIndex("by_ranked", (q) => q.eq("workspaceId", workspaceId).eq("directionId", d._id).lt("at", d.data.changedAt ?? d.at)).first());
+    const settings = await settingsOf(ctx, workspaceId);
+    const dismissed = new Map((settings?.staleDismissed ?? []).map((x) => [String(x.directionId), x.changedAt]));
+    const staleDirections: { id: Id<"items">; name: string; changedAt: number; count: number; more: boolean }[] = [];
+    for (const d of directions.filter((x) => !directionId || x._id === directionId)) {
+      const changedAt = d.data.changedAt ?? d.at;
+      if (dismissed.get(String(d._id)) === changedAt) continue;
+      const rows = await ctx.db
+        .query("roleRanks")
+        .withIndex("by_ranked", (q) => q.eq("workspaceId", workspaceId).eq("directionId", d._id).lt("at", changedAt))
+        .take(COUNT_CAP + 1);
+      if (rows.length) staleDirections.push({ id: d._id, name: d.data.name, changedAt, count: Math.min(COUNT_CAP, rows.length), more: rows.length > COUNT_CAP });
+    }
     const out = await ctx.db.query("roleRanks").withIndex("by_newest", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "sortedOut")).take(COUNT_CAP + 1);
     const against = await ctx.db.query("roleRanks").withIndex("by_newest", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "against")).take(COUNT_CAP + 1);
     const last = await jobsOfKind(ctx, workspaceId, "roles").first();
     const now = await clockOf(ctx, workspaceId);
-    const settings = await settingsOf(ctx, workspaceId);
     return {
       directions: directions.map((x) => ({ id: x._id, name: x.data.name })),
       ranked: !!(await ctx.db.query("roleRanks").withIndex("by_ranked", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId)).first()),
-      stale,
+      stale: staleDirections.length > 0,
+      staleDirections,
       stretch: rubricOf(settings) === "v2",
       fitRefresh: refreshesFit(settings),
+      autoAdapt: autoAdapts(settings),
       sortedOut: { count: Math.min(COUNT_CAP, out.length), more: out.length > COUNT_CAP },
       against: { count: Math.min(COUNT_CAP, against.length), more: against.length > COUNT_CAP },
       companies: companies.map((c) => ({ id: c._id, name: c.name, rating: watched(c)! })).sort((a, b) => a.name.localeCompare(b.name)),
@@ -1978,8 +1992,8 @@ export const refreshRanks = internalMutation({
 // wipes existing rankings. The next page follows; the last starts a pass that reads no boards, or leaves the roles to
 // the pass already running, whose workers take them from the queue.
 export const rankAgainPage = internalMutation({
-  args: { workspaceId: v.id("workspaces"), directionIds: v.array(v.id("items")), cursor: v.union(v.string(), v.null()), origin: v.optional(origin) },
-  handler: async (ctx, { workspaceId, directionIds, cursor, origin }) => {
+  args: { workspaceId: v.id("workspaces"), directionIds: v.array(v.id("items")), cursor: v.union(v.string(), v.null()), origin: v.optional(origin), staleOnly: v.optional(v.boolean()) },
+  handler: async (ctx, { workspaceId, directionIds, cursor, origin, staleOnly }) => {
     const ratings = await watchedRatings(ctx, workspaceId);
     const rank = await ranker(ctx, workspaceId, ratings);
     const { approved } = rank;
@@ -1989,32 +2003,97 @@ export const rankAgainPage = internalMutation({
     for (const p of page.page) {
       // Not ranked yet: the pass ranks it for every direction anyway.
       if (!p.sort && p.fitAt === undefined) continue;
-      const rerank = [...new Set([...(p.rerank ?? []), ...(asked as Set<Id<"items">>)])];
+      const targets = staleOnly
+        ? ([...asked] as Id<"items">[]).filter((d) => {
+            const at = standing(p, d).at;
+            return at !== null && at < approved.get(d)!;
+          })
+        : ([...asked] as Id<"items">[]);
+      if (!targets.length) continue;
+      const rerank = [...new Set([...(p.rerank ?? []), ...targets])];
       const next = { ...p, rerank };
       const queue = ratings.has(p.companyId) ? await rank.step(next) : undefined;
       await ctx.db.patch(p._id, { rerank, queue, claimedAt: undefined, claimedBy: undefined, failed: undefined });
     }
-    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.roles.rankAgainPage, { workspaceId, directionIds, cursor: page.continueCursor, origin });
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.roles.rankAgainPage, { workspaceId, directionIds, cursor: page.continueCursor, origin, ...(staleOnly ? { staleOnly: true } : {}) });
     else await startPass(ctx, workspaceId, origin, false);
   },
 });
 
-// Rank every open role again for one direction (or every approved direction), after it changed: their verdicts and
-// sort for it are cleared, a page at a time (rankAgainPage), and a pass sorts and judges them for it alone. Nothing is
-// ranked again without this.
-export async function rankAgainFor(ctx: MutationCtx, workspaceId: Id<"workspaces">, origin: "you" | "automatic", directionId?: Id<"items">) {
+// Rank every open role (or only stale roles when `staleOnly` is set) again for one direction, several directions, or
+// every approved direction. Existing verdicts stay intact until new ones replace them.
+export async function rankAgainFor(
+  ctx: MutationCtx,
+  workspaceId: Id<"workspaces">,
+  origin: "you" | "automatic",
+  directionId?: Id<"items"> | Id<"items">[],
+  staleOnly?: boolean,
+) {
   const approved = await directionTimes(ctx, workspaceId);
-  if (directionId && !approved.has(directionId)) throw new ConvexError("Not found.");
-  const directionIds = directionId ? [directionId] : ([...approved.keys()] as Id<"items">[]);
-  await ctx.scheduler.runAfter(0, internal.roles.rankAgainPage, { workspaceId, directionIds, cursor: null, origin });
+  const requested = Array.isArray(directionId) ? directionId : directionId ? [directionId] : null;
+  if (requested) {
+    if (!requested.length || requested.some((d) => !approved.has(d))) throw new ConvexError("Not found.");
+  }
+  const directionIds = requested ?? ([...approved.keys()] as Id<"items">[]);
+  await ctx.scheduler.runAfter(0, internal.roles.rankAgainPage, { workspaceId, directionIds, cursor: null, origin, ...(staleOnly ? { staleOnly: true } : {}) });
 }
 
 export const rankAgain = mutation({
-  args: { directionId: v.optional(v.id("items")) },
-  handler: async (ctx, { directionId }) => {
+  args: { directionId: v.optional(v.id("items")), directionIds: v.optional(v.array(v.id("items"))), staleOnly: v.optional(v.boolean()) },
+  handler: async (ctx, { directionId, directionIds, staleOnly }) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    await refuseWhileMerging(ctx, workspaceId, directionId ? [directionId] : undefined);
-    return rankAgainFor(ctx, workspaceId, "you", directionId);
+    const chosen = directionIds ?? (directionId ? [directionId] : undefined);
+    await refuseWhileMerging(ctx, workspaceId, chosen);
+    return rankAgainFor(ctx, workspaceId, "you", chosen, staleOnly);
+  },
+});
+
+// Schedule a debounced background refresh after a direction changes, when autoAdapt is enabled.
+export async function scheduleAutoAdapt(ctx: MutationCtx, workspaceId: Id<"workspaces">, directionId: Id<"items">, changedAt: number) {
+  const settings = await settingsOf(ctx, workspaceId);
+  if (!autoAdapts(settings)) return;
+  await ctx.scheduler.runAfter(AUTO_ADAPT_DEBOUNCE_MS, internal.roles.autoAdaptDirection, { workspaceId, directionId, changedAt });
+}
+
+// Runs after AUTO_ADAPT_DEBOUNCE_MS when a direction changes. If the direction is still approved at that exact changedAt
+// (no newer edit or undo superseded it), autoAdapt is still on, and the number of stale roles is within AUTO_ADAPT_MAX,
+// quietly re-ranks only those stale roles for that direction while keeping existing scores visible.
+export const autoAdaptDirection = internalMutation({
+  args: { workspaceId: v.id("workspaces"), directionId: v.id("items"), changedAt: v.number() },
+  handler: async (ctx, { workspaceId, directionId, changedAt }) => {
+    const settings = await settingsOf(ctx, workspaceId);
+    if (!autoAdapts(settings)) return { skipped: "off" as const };
+    const d = await ctx.db.get(directionId);
+    if (!d || d.workspaceId !== workspaceId || d.kind !== "direction" || d.status !== "approved") return { skipped: "missing" as const };
+    if ((d.data.changedAt ?? d.at) !== changedAt) return { skipped: "superseded" as const };
+    const staleRows = await ctx.db
+      .query("roleRanks")
+      .withIndex("by_ranked", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).lt("at", changedAt))
+      .take(AUTO_ADAPT_MAX + 1);
+    if (!staleRows.length) return { skipped: "fresh" as const };
+    if (staleRows.length > AUTO_ADAPT_MAX) return { skipped: "overCap" as const, count: staleRows.length };
+    await rankAgainFor(ctx, workspaceId, "automatic", directionId, true);
+    return { queued: staleRows.length };
+  },
+});
+
+// Dismiss the stale-roles banner for these directions at their current changedAt (reappears only if edited again later).
+export const dismissStale = mutation({
+  args: { directionIds: v.array(v.id("items")) },
+  handler: async (ctx, { directionIds }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const approved = await directionTimes(ctx, workspaceId);
+    const row = await settingsOf(ctx, workspaceId);
+    const kept = new Map((row?.staleDismissed ?? []).map((x) => [String(x.directionId), x.changedAt]));
+    for (const id of directionIds) {
+      const at = approved.get(String(id));
+      if (at !== undefined) kept.set(String(id), at);
+    }
+    const staleDismissed = [...kept.entries()]
+      .filter(([id]) => approved.has(id))
+      .map(([id, changedAt]) => ({ directionId: id as Id<"items">, changedAt }));
+    if (row) await ctx.db.patch(row._id, { staleDismissed });
+    else await ctx.db.insert("discovery", { workspaceId, resolved: [], staleDismissed });
   },
 });
 

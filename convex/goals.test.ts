@@ -202,13 +202,16 @@ test("a reread offers new titles for an approved banner as an addition, not a se
   expect(after.find((i) => i.kind === "direction")?.data.includes).toEqual(["Product Management", "Planning Software"]);
 });
 
-test("rewording a limit keeps its rule until they update it from the new wording or keep it, and a reread changes neither", async () => {
+test("rewording a limit auto-updates its rule when autoAdapt is on, and keeps sentenceChanged for manual review when autoAdapt is off", async () => {
   const { t, asA, read, limit } = await setup();
   const pay135 = { kind: "pay", value: "At least $135,000 base", rule: { min: 135000, currency: "USD", period: "year", basis: "base" } };
   await read({ directions: [], limits: [pay135] });
   const { id } = await limit();
   const ruleJobs = async () => (await t.run((ctx) => ctx.db.query("jobs").collect())).filter((j) => j.kind === "limitRule");
   const reword = (value: string) => asA.mutation(api.goals.updateLimit, { id, value, firm: true, rule: pay135.rule, appliesTo: [], when: [] });
+
+  // With autoAdapt turned off: rewording marks sentenceChanged without queuing a job until Update rule is clicked.
+  await asA.mutation(api.discovery.setAutoAdapt, { on: false });
   await reword("At least $200,000 base");
   expect(await ruleJobs()).toHaveLength(0);
   expect((await limit()).data).toMatchObject({ value: "At least $200,000 base", rule: { min: 135000 }, sentenceChanged: true });
@@ -226,10 +229,21 @@ test("rewording a limit keeps its rule until they update it from the new wording
   expect((await limit()).data.sentenceChanged).toBeUndefined();
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect((await limit()).data).toMatchObject({ rule: { min: 210000 }, ruleStale: false });
+
+  // With autoAdapt back on (the default): rewording immediately queues limitRule without leaving sentenceChanged behind.
+  await asA.mutation(api.discovery.setAutoAdapt, { on: true });
+  vi.stubGlobal("fetch", vi.fn(async () => reply({ rule: { min: 225000, currency: "USD", period: "year", basis: "base" } })));
+  await asA.mutation(api.goals.updateLimit, { id, value: "At least $225,000 base", firm: true, rule: { min: 210000, currency: "USD", period: "year", basis: "base" }, appliesTo: [], when: [] });
+  expect(await ruleJobs()).toHaveLength(2);
+  expect((await limit()).data.sentenceChanged).toBeUndefined();
+  expect((await limit()).data.ruleStale).toBe(true);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await limit()).data).toMatchObject({ rule: { min: 225000 }, ruleStale: false });
+
   await read({ directions: [], limits: [pay135] });
   const limits = (await asA.query(api.goals.items, {})).filter((i) => i.kind === "limit");
   expect(limits).toHaveLength(1);
-  expect(limits[0].data).toMatchObject({ value: "At least $210,000 base", rule: { min: 210000 } });
+  expect(limits[0].data).toMatchObject({ value: "At least $225,000 base", rule: { min: 225000 } });
 });
 
 test("limits sort into the fixed buckets: labels come from the bucket, invented kinds are dropped, scope shows in the label", async () => {

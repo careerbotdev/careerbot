@@ -2,6 +2,24 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.49.0 · 2026-12-13 — Auto-updating scores and honest cost notes
+
+CareerBot now quietly refreshes small direction edits and reworded limits in the background by default, shows exact stale counts and costs on the Pursuits banner with targeted updates and dismiss, and fixes misleading Free labels on role checks and limit forms.
+
+### New
+
+- **Goals:** Add an auto-update setting (on by default) that quietly refreshes up to 500 stale role scores after a 5-minute pause when you edit a direction, and updates a limit’s structured rule when you reword it.
+
+### Better
+
+- **Pursuits:** The stale-roles banner now names the changed direction and affected role count with estimated cost. Update refreshes only those stale roles, or dismiss the notice until the next edit.
+
+### Fixed
+
+- **Pursuits:** Replace misleading Free labels on Check roles again, Check again, and plain-text Limit creation with accurate notes explaining when AI budget or Apollo credits are used.
+
+All releases: https://careerbot.dev/changelog#v0.49.0
+
 ## 0.48.2 · 2026-12-13 — Safeguards for role ranking and AI credit spend
 
 Keep overseas jobs out of AI scoring whenever your Location limit names work countries, pause automatic daily checks if more than 1,000 roles queue at once, and ask for confirmation before Rank again while keeping existing scores visible.

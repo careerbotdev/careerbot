@@ -17,6 +17,7 @@ import { refuseCancelled } from "./cancel";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
 import { activeDirectionJobs, fillIn, fillingNow, fillProgress, passDone, passIds, refuseWhileMerging } from "./directionFill";
 import { jobsOfKind } from "./jobQueries";
+import { scheduleAutoAdapt } from "./roles";
 import { syncSoon } from "./driveSoon";
 
 // Deepens each direction: how to position the record for it, the titles and vocabulary its market uses, which stories
@@ -374,7 +375,9 @@ export const approvePart = mutation({
     const key = part === "detail" ? "detailStatus" : "criteriaStatus";
     // Ranking roles reads only approved detail and criteria, so approving one changes what roles are ranked against.
     if (d.data[key] !== "approved") {
-      await ctx.db.patch(id, { data: { ...d.data, [key]: "approved" as const, changedAt: Date.now() } });
+      const changedAt = Date.now();
+      await ctx.db.patch(id, { data: { ...d.data, [key]: "approved" as const, changedAt } });
+      if (d.status === "approved") await scheduleAutoAdapt(ctx, workspaceId, id, changedAt);
       await syncSoon(ctx, workspaceId);
     }
   },
@@ -408,7 +411,9 @@ export const editDetail = mutation({
     if (!d || d.kind !== "direction" || !d.data.detail) throw new Error("Not found.");
     if (!fields.positioning.trim()) throw new ConvexError("Say how to position this direction.");
     const tidy = (x: string[]) => [...new Set(x.map((i) => i.trim()).filter(Boolean))];
-    await ctx.db.patch(id, { data: { ...d.data, detail: { ...d.data.detail, positioning: fields.positioning.trim(), targetTitles: tidy(fields.targetTitles), vocabulary: tidy(fields.vocabulary) }, detailStatus: "approved", changedAt: Date.now() } });
+    const changedAt = Date.now();
+    await ctx.db.patch(id, { data: { ...d.data, detail: { ...d.data.detail, positioning: fields.positioning.trim(), targetTitles: tidy(fields.targetTitles), vocabulary: tidy(fields.vocabulary) }, detailStatus: "approved", changedAt } });
+    if (d.status === "approved") await scheduleAutoAdapt(ctx, workspaceId, id, changedAt);
     await syncSoon(ctx, workspaceId);
   },
 });
@@ -428,7 +433,9 @@ export const editCriteria = mutation({
     // Its own companies to find more like are kept; they change on its Criteria (discovery.setDirectionSeeds).
     const seeds = d.data.criteria?.seeds;
     const tidy = (x: string[]) => [...new Set(x.map((i) => i.trim()).filter(Boolean))];
-    await ctx.db.patch(id, { data: { ...d.data, criteria: { ...(seeds?.length ? { seeds } : {}), industries: c.industries, sizes: c.sizes, stages: c.stages, titles: tidy(c.titles), keywords: tidy(c.keywords) }, criteriaStatus: "approved", changedAt: Date.now() } });
+    const changedAt = Date.now();
+    await ctx.db.patch(id, { data: { ...d.data, criteria: { ...(seeds?.length ? { seeds } : {}), industries: c.industries, sizes: c.sizes, stages: c.stages, titles: tidy(c.titles), keywords: tidy(c.keywords) }, criteriaStatus: "approved", changedAt } });
+    if (d.status === "approved") await scheduleAutoAdapt(ctx, workspaceId, id, changedAt);
     await syncSoon(ctx, workspaceId);
   },
 });
@@ -454,7 +461,9 @@ export const addTitle = mutation({
     if (c?.titles.some((x) => sameTitle(x, t))) return null;
     const approved = d.data.criteriaStatus === "approved";
     const criteria = c ? { ...c, titles: [...c.titles, t] } : { industries: [], sizes: [], stages: [], titles: [t], keywords: [] };
-    await ctx.db.patch(id, { data: { ...d.data, criteria, criteriaStatus: approved ? "approved" : "proposed", ...(approved ? { changedAt: Date.now() } : {}) } });
+    const changedAt = approved ? Date.now() : undefined;
+    await ctx.db.patch(id, { data: { ...d.data, criteria, criteriaStatus: approved ? "approved" : "proposed", ...(changedAt !== undefined ? { changedAt } : {}) } });
+    if (changedAt !== undefined) await scheduleAutoAdapt(ctx, workspaceId, id, changedAt);
     await syncSoon(ctx, workspaceId);
     return { approved, created: !c, changedAt: d.data.changedAt ?? null };
   },

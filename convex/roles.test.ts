@@ -7,7 +7,7 @@ import { HELD_BY_UNSETTLED } from "./budgets";
 import type { Id } from "./_generated/dataModel";
 import { PROBLEM_LABELS } from "./limitBuckets";
 import { seedModelPrices } from "./modelPrices.testing";
-import { AUTO_AI_CAP, matches, postedSince, type RoleFilters, saveRubricRun } from "./roles";
+import { AUTO_ADAPT_MAX, AUTO_AI_CAP, matches, postedSince, type RoleFilters, saveRubricRun } from "./roles";
 import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
@@ -742,8 +742,9 @@ test("a pass sorts each role to the directions it could be, judges it only for t
   expect([sorted.length, judged.length]).toEqual([2, 1]);
 });
 
-test("a direction changed after its roles were ranked is marked, never ranked again by itself, and rankAgain ranks only that direction", async () => {
+test("with autoAdapt off, a direction changed after its roles were ranked is marked, never ranked again by itself, and rankAgain ranks only that direction", async () => {
   const s = await setup({ design: true });
+  await s.asA.mutation(api.discovery.setAutoAdapt, { on: false });
   const { sorted, judged } = stubWorld({ jobs: [{ id: 1, title: "Account Executive", location: "New York, NY" }] }, (_, names) => names.filter((n) => n === "Sales"));
   await s.pass("2026-09-20T09:00:00Z");
   const stale = async () => ({ Sales: (await view(s, s.direction)).stale, Design: (await view(s, s.design)).stale });
@@ -2011,3 +2012,95 @@ test("an automatic daily pass pauses before spending AI credits when queued role
   expect(sorted).toHaveLength(1);
   expect(judged).toHaveLength(1);
 }, 30_000);
+
+test("editing a direction with autoAdapt on quietly refreshes stale roles after the debounce, collapses rapid edits, and skips over AUTO_ADAPT_MAX", async () => {
+  const s = await setup({ design: true });
+  const { sorted, judged } = stubWorld({ jobs: [{ id: 1, title: "Account Executive", location: "New York, NY" }] }, (_, names) => names.filter((n) => n === "Sales"));
+  await s.pass("2026-09-20T09:00:00Z");
+  expect([sorted.length, judged.length]).toEqual([1, 1]);
+
+  // Two rapid edits within 5 minutes: only the latest changedAt fires an automatic stale-only refresh for Sales.
+  vi.setSystemTime(Date.parse("2026-09-20T12:00:00Z"));
+  await s.asA.mutation(api.goals.edit, { id: s.direction, fields: { summary: "First edit." } });
+  vi.setSystemTime(Date.parse("2026-09-20T12:01:00Z"));
+  await s.asA.mutation(api.goals.edit, { id: s.direction, fields: { summary: "Second edit." } });
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(sorted.slice(1)).toEqual([{ title: "Account Executive", directions: ["Sales"] }]);
+  expect(judged.slice(1).map((j) => j.directionIds)).toEqual([[s.direction]]);
+  expect((await s.asA.query(api.roles.overview, {})).staleDirections).toEqual([]);
+
+  // Over AUTO_ADAPT_MAX stale rows: autoAdaptDirection skips without queuing AI work so the banner asks first.
+  const changedAt = Date.parse("2026-09-21T12:00:00Z");
+  await s.t.run(async (ctx) => {
+    const d = (await ctx.db.get(s.direction))!;
+    if (d.kind === "direction") await ctx.db.patch(s.direction, { data: { ...d.data, changedAt } });
+    const [p] = await ctx.db.query("postings").collect();
+    for (let i = 0; i <= AUTO_ADAPT_MAX; i++) {
+      await ctx.db.insert("roleRanks", {
+        workspaceId: s.a.w,
+        postingId: p._id,
+        companyId: s.company,
+        directionId: s.direction,
+        companyRating: "excited",
+        state: "judged",
+        meetsPreferences: true,
+        hasUnknowns: false,
+        level: "strong",
+        score: 85,
+        newest: 1,
+        at: 1,
+      });
+    }
+  });
+  const res = await s.t.mutation(internal.roles.autoAdaptDirection, { workspaceId: s.a.w, directionId: s.direction, changedAt });
+  expect(res).toMatchObject({ skipped: "overCap" });
+});
+
+test("rankAgain with staleOnly updates only stale roles for changed directions, and dismissStale hides the banner until edited again", async () => {
+  const s = await setup({ design: true });
+  const board = { jobs: [{ id: 1, title: "Old AE", location: "New York, NY" }] };
+  const { sorted, judged } = stubWorld(board);
+  await s.pass("2026-09-20T09:00:00Z");
+  // Turn autoAdapt off so we can inspect the stale banner, dismiss it, and run targeted staleOnly update.
+  await s.asA.mutation(api.discovery.setAutoAdapt, { on: false });
+
+  // Edit Sales, then add a brand-new role that gets scored AFTER the edit (so Old AE is stale for Sales, New AE is fresh).
+  vi.setSystemTime(Date.parse("2026-09-20T12:00:00Z"));
+  await s.asA.mutation(api.goals.edit, { id: s.direction, fields: { summary: "Updated enterprise sales." } });
+  board.jobs.push({ id: 2, title: "New AE", location: "New York, NY" });
+  await s.pass("2026-09-20T15:00:00Z");
+
+  const ov1 = await s.asA.query(api.roles.overview, {});
+  expect(ov1.stale).toBe(true);
+  expect(ov1.staleDirections).toEqual([
+    expect.objectContaining({ id: s.direction, name: "Sales", count: 1, more: false }),
+  ]);
+
+  // Dismissing hides the banner for this changedAt; editing again brings it back.
+  await s.asA.mutation(api.roles.dismissStale, { directionIds: [s.direction] });
+  const ovDismissed = await s.asA.query(api.roles.overview, {});
+  expect(ovDismissed.stale).toBe(false);
+  expect(ovDismissed.staleDirections).toEqual([]);
+
+  vi.setSystemTime(Date.parse("2026-09-20T16:00:00Z"));
+  await s.asA.mutation(api.goals.edit, { id: s.direction, fields: { summary: "Updated enterprise sales again." } });
+  const ovAgain = await s.asA.query(api.roles.overview, {});
+  expect(ovAgain.staleDirections).toEqual([
+    expect.objectContaining({ id: s.direction, name: "Sales", count: 2, more: false }),
+  ]);
+
+  // Targeted staleOnly update on Sales ranks only Sales (not Design), and skips any role already fresh for Sales.
+  // First mark New AE as fresh at 16:00 so only Old AE is stale.
+  await s.t.run(async (ctx) => {
+    const newAe = (await ctx.db.query("postings").collect()).find((p) => p.title === "New AE")!;
+    await ctx.db.patch(newAe._id, {
+      fit: newAe.fit!.map((f) => (f.directionId === s.direction ? { ...f, directionAt: Date.parse("2026-09-20T16:00:00Z") } : f)),
+    });
+  });
+  const beforeSorted = sorted.length;
+  const beforeJudged = judged.length;
+  await s.asA.mutation(api.roles.rankAgain, { directionIds: [s.direction], staleOnly: true });
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(sorted.slice(beforeSorted)).toEqual([{ title: "Old AE", directions: ["Sales"] }]);
+  expect(judged.slice(beforeJudged).map((j) => j.directionIds)).toEqual([[s.direction]]);
+});

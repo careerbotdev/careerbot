@@ -97,11 +97,11 @@ export function PursuitsList({
   );
 }
 
-// "Ranked before you changed …", with Rank again, above the rows.
+// Informative stale-roles notice with targeted Update and Dismiss actions, above the rows.
 export function StaleBanner({ text, action }: { text: string; action: ReactNode }) {
   return (
-    <div role="status" className="mx-2 mt-2 flex items-center gap-3 rounded-sm bg-caution-subtle px-3 py-2.5">
-      <Text size="sm" className="flex-1 text-caution-text">
+    <div role="status" className="mx-2 mt-2 flex flex-wrap items-center gap-2 rounded-sm bg-caution-subtle px-3 py-2.5">
+      <Text size="sm" className="min-w-48 flex-1 text-caution-text">
         {text}
       </Text>
       {action}
