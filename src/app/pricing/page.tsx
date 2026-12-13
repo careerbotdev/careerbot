@@ -6,6 +6,7 @@ import { PricingPage } from "../site/Pricing";
 import { fetchSiteData } from "../site/serverData";
 import { HEADS } from "../site/words";
 
+export const revalidate = 300;
 export const metadata: Metadata = pageMetadata("/pricing", HEADS.pricing);
 
 // Public to everyone, signed in or not, outside the app's frame (Shell). Part of careerbot.dev only: not on a

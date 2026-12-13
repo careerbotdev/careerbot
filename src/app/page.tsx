@@ -5,6 +5,7 @@ import { pageMetadata, structuredData } from "./site/meta";
 import { fetchSiteData } from "./site/serverData";
 import { DESCRIPTION, SHARE_DESCRIPTION } from "./site/words";
 
+export const revalidate = 300;
 export const metadata: Metadata = pageMetadata("/", { description: DESCRIPTION, share: SHARE_DESCRIPTION });
 
 // The home page, with its structured data for search engines (JSON-LD; `<` escaped so the text can't close the tag);

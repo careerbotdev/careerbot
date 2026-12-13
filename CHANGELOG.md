@@ -2,6 +2,16 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.48.1 · 2026-12-13 — Static ISR prerendering for home and pricing
+
+Home and Pricing now use cacheable 5-minute ISR fetches instead of dynamic no-store queries, keeping prerendered HTML intact for deploy checks and crawlers.
+
+### Fixed
+
+- **Website:** Keep the home and pricing pages statically prerendered with 5-minute ISR revalidation so deploy head checks and search engine HTML stay intact alongside server-fetched pricing.
+
+All releases: https://careerbot.dev/changelog#v0.48.1
+
 ## 0.48.0 · 2026-12-13 — Launch billing safeguards, live site and People tools
 
 CareerBot closes its paid-plan billing gaps and switches the public website to live sign-up links and dynamic pricing when sign-ups open. Operators also gain a unified Waitlist tab, tiered roles and a full account detail panel in Settings, People.

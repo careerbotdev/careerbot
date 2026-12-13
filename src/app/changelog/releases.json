@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.48.1",
+    "date": "2026-12-13",
+    "title": "Static ISR prerendering for home and pricing",
+    "summary": "Home and Pricing now use cacheable 5-minute ISR fetches instead of dynamic no-store queries, keeping prerendered HTML intact for deploy checks and crawlers.",
+    "items": [
+      {
+        "kind": "fixed",
+        "area": "Website",
+        "note": "Keep the home and pricing pages statically prerendered with 5-minute ISR revalidation so deploy head checks and search engine HTML stay intact alongside server-fetched pricing.",
+        "where": "/pricing"
+      }
+    ],
+    "new": [],
+    "better": [],
+    "fixed": [
+      "Keep the home and pricing pages statically prerendered with 5-minute ISR revalidation so deploy head checks and search engine HTML stay intact alongside server-fetched pricing."
+    ],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.48.0",
     "date": "2026-12-13",
     "title": "Launch billing safeguards, live site and People tools",
