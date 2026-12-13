@@ -443,7 +443,7 @@ export const FAQ = [
   },
   {
     q: "What does it cost?",
-    a: "The hosted version is $19 a month with its AI included, or $9 a month on your own OpenRouter key; AI pauses at your allowance, so there’s never a surprise bill, and you can top up. The open-source version is free to run: you pay for the AI and company data you use, and for Convex beyond its free plan.",
+    a: "Hosted plans include AI or let you bring your own OpenRouter key — see Pricing for current plans; AI pauses at your allowance so there’s never a surprise bill, and you can top up. The open-source version is free to run: you pay for the AI and company data you use, and for Convex beyond its free plan.",
   },
   {
     q: "What happens to my data?",

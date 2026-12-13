@@ -64,7 +64,13 @@ function usePageState(form: SiteForm | undefined): HeaderState {
 const menuNotify = "h-13! w-full rounded-site-field! text-site-control! leading-site-control! font-semibold!";
 const barNotify = "h-9! rounded-site-pill! px-4! text-site-nav! leading-site-nav! font-semibold!";
 
-function GetNotified({ form, className, onGo }: { form: SiteForm | undefined; className: string; onGo?: () => void }) {
+function GetNotified({ form, open = false, className, onGo }: { form: SiteForm | undefined; open?: boolean; className: string; onGo?: () => void }) {
+  if (open)
+    return (
+      <a href="/pricing" className={buttonLook("primary", className, "lg")}>
+        Sign up
+      </a>
+    );
   if (!form)
     return (
       <a href={`/#${WAITLIST_ID}`} className={buttonLook("primary", className, "lg")}>
@@ -95,12 +101,14 @@ function GetNotified({ form, className, onGo }: { form: SiteForm | undefined; cl
 export function SiteHeader({
   form,
   joined = false,
+  open: signupsOpen = false,
   state,
   defaultOpen = false,
   solid: alwaysSolid = false,
 }: {
   form?: SiteForm;
   joined?: boolean;
+  open?: boolean;
   state?: HeaderState;
   defaultOpen?: boolean;
   solid?: boolean;
@@ -109,7 +117,7 @@ export function SiteHeader({
   const { scrolled, notify } = state ?? page;
   const pathname = usePathname();
   const current = PAGES.findIndex((p) => p.href === pathname || (p.href !== "/" && pathname.startsWith(`${p.href}/`)));
-  const waitlist = !joined && WEBSITE;
+  const waitlist = (signupsOpen || !joined) && WEBSITE;
   const [open, setOpen] = useState(defaultOpen);
   const menuId = useId();
   const header = useRef<HTMLElement>(null);
@@ -207,7 +215,7 @@ export function SiteHeader({
               </a>
               {notify && waitlist && (
                 <span className="hidden transition-opacity duration-200 ease-out motion-reduce:transition-none starting:opacity-0 lg:flex">
-                  <GetNotified form={form} className={barNotify} />
+                  <GetNotified form={form} open={signupsOpen} className={barNotify} />
                 </span>
               )}
               <button
@@ -240,7 +248,7 @@ export function SiteHeader({
               </li>
             ))}
           </ul>
-          {waitlist && <GetNotified form={form} className={menuNotify} onGo={() => flushSync(() => setOpen(false))} />}
+          {waitlist && <GetNotified form={form} open={signupsOpen} className={menuNotify} onGo={() => flushSync(() => setOpen(false))} />}
         </div>
       </nav>
     </header>

@@ -7,7 +7,7 @@ import { admit } from "./invites";
 import { chat } from "./metering";
 import { seedModelPrices } from "./modelPrices.testing";
 import { NOT_OPERATOR } from "./operators";
-import { allowanceOf, MODELS_SET_BY_PLAN, NOT_ON_PLATFORM, platformAiOn, START_DAYS } from "./plan";
+import { allowanceOf, MODELS_SET_BY_PLAN, NOT_ON_PLATFORM, PAYMENT_REQUIRED, platformAiOn, START_DAYS } from "./plan";
 import schema from "./schema";
 import { seal } from "./secretBox";
 import { signed } from "./stripe";
@@ -263,9 +263,9 @@ test("Stripe: a webhook is believed only with a recent, matching signature, and 
   expect(await t.run((ctx) => allowanceOf(ctx, w))).toMatchObject({ planName: "Pro", needsPayment: false, allowanceUsd: 5 });
   await apply("pastDue");
   expect(await t.run((ctx) => allowanceOf(ctx, w))).toMatchObject({ needsPayment: true, allowanceUsd: 0 });
-  // Cancelled: back to the plan new people start on.
+  // Cancelled: stays on its paid plan with status canceled (needsPayment: true, no fallback to free Beta AI).
   await apply("canceled", true);
-  expect(await t.run((ctx) => allowanceOf(ctx, w))).toMatchObject({ planName: "Beta", needsPayment: false, allowanceUsd: 20 });
+  expect(await t.run((ctx) => allowanceOf(ctx, w))).toMatchObject({ planName: "Pro", needsPayment: true, allowanceUsd: 0 });
 });
 
 async function checkoutFixture() {
@@ -377,6 +377,9 @@ test("one free trial per person: a new account with the same email or the same G
   expect(JSON.stringify(uses)).not.toMatch(/ben|okafor|gmail|google/i);
   const plain = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("benokafor@gmail.com"));
   expect(uses.map((u) => u.hash)).not.toContain(Array.from(new Uint8Array(plain), (b) => b.toString(16).padStart(2, "0")).join(""));
+  // While trialing, a duplicate subscription checkout is refused. After canceling, re-checkout gets no second trial.
+  await expect(ben.as.mutation(internal.stripe.checkoutInput, { planId: pro })).rejects.toThrow(/already have an active subscription/);
+  await t.mutation(internal.stripe.applySubscription, { customerId: "cus_ben", subscriptionId: "sub_ben", status: "canceled", planId: pro, ended: true });
   expect(await ben.as.mutation(internal.stripe.checkoutInput, { planId: pro })).toMatchObject({ trialDays: 0 });
 
   await ben.as.mutation(api.accountDelete.start, { confirm: "Ben.Okafor+jobs@gmail.com" });
@@ -423,6 +426,8 @@ test("a free trial is held by the checkout that offers it: a second checkout mea
   await t.mutation(internal.stripe.applySubscription, { customerId: "cus_ana", subscriptionId: "sub_ana", status: "trialing", planId: pro, periodEnd: NOW + 15 * DAY });
   expect((await t.run((ctx) => ctx.db.query("trialUses").collect())).map((u) => u.claimedAt)).toEqual([undefined, undefined]);
   vi.setSystemTime(NOW + 60 * DAY);
+  await expect(ana.as.mutation(internal.stripe.checkoutInput, { planId: pro })).rejects.toThrow(/already have an active subscription/);
+  await t.mutation(internal.stripe.applySubscription, { customerId: "cus_ana", subscriptionId: "sub_ana", status: "canceled", planId: pro, ended: true });
   expect(await ana.as.mutation(internal.stripe.checkoutInput, { planId: pro })).toMatchObject({ trialDays: 0 });
 });
 
@@ -526,4 +531,116 @@ test("Manage payment opens the portal under CareerBot's settings: cancelling kee
   await as.action(api.stripe.portal, {});
   expect(sent.filter((s) => s.method === "POST").map((s) => s.url)).toEqual(["https://api.stripe.com/v1/billing_portal/sessions"]);
   expect(new URLSearchParams(sent.at(-1)!.body).get("configuration")).toBe("bpc_careerbot");
+});
+
+test("unpaid paid-plan accounts cannot bypass payment with their own OpenRouter key and are skipped by daily roles cron", async () => {
+  const { t, asOp } = await setup();
+  const ownKeyPlan = await makePlan(asOp, {
+    name: "Own key",
+    visibility: "public",
+    price: { cents: 900, interval: "month", trialDays: 0 },
+    ai: { monthlyUsd: 0, startUsd: 0, ownKey: "required" },
+  });
+  const { u, w, as } = await person(t, "bypass@example.com");
+  await asOp.mutation(api.adminPeople.setPlan, { userId: u, planId: ownKeyPlan });
+  // Cannot save own OpenRouter key while unpaid.
+  await expect(as.mutation(internal.openrouterKey.store, { sealed: await seal("sk-or-own"), last4: "-own" })).rejects.toThrow(PAYMENT_REQUIRED);
+  // Even if a key already existed before switching to an unpaid plan, AI calls are blocked by PAYMENT_REQUIRED.
+  await t.run(async (ctx) => {
+    await ctx.db.insert("apiKeys", { workspaceId: w, service: "openrouter", sealed: await seal("sk-or-own"), last4: "-own", setAt: NOW });
+    await ctx.db.insert("budgets", { workspaceId: w, aiMonthlyUsd: 25, apolloMonthlyCredits: 0, apolloMode: "paused" });
+    await ctx.db.insert("companies", { workspaceId: w, name: "Acme", rating: { value: "excited", at: NOW }, found: [], at: NOW });
+  });
+  await expect(t.action((ctx) => chat(ctx, { workspaceId: w, purpose: "x", model: MAIN, messages: [{ role: "user", content: "hi" }] }))).rejects.toThrow(PAYMENT_REQUIRED);
+  // Daily roles cron skips unpaid workspaces.
+  expect(await t.mutation(internal.roles.startOne, { workspaceId: w })).toBeNull();
+  // Once Stripe confirms payment, AI runs cleanly on their own key.
+  await t.mutation(internal.stripe.saveCustomer, { workspaceId: w, customerId: "cus_bypass" });
+  await t.mutation(internal.stripe.applySubscription, { customerId: "cus_bypass", subscriptionId: "sub_bypass", status: "active", planId: ownKeyPlan, periodEnd: NOW + 30 * DAY });
+  await t.action((ctx) => chat(ctx, { workspaceId: w, purpose: "x", model: MAIN, messages: [{ role: "user", content: "hi" }] }));
+});
+
+test("Stripe test-to-live switch clears old IDs cleanly, automatic tax passes to checkout, and refund/dispute/grandfathered-price/downgrade work", async () => {
+  const { t, asOp } = await setup();
+  const small = await soldPlan(t, asOp, "Starter", 5);
+  const big = await soldPlan(t, asOp, "Plus", 20);
+  const { w, as } = await person(t, "sam@example.com");
+  await t.run(async (ctx) => {
+    const p = await ctx.db.query("platform").first();
+    const stripe = { sealed: await seal("sk_test_old"), webhookSealed: await seal(secret), webhookId: "we_old", last4: "_old", live: false, accountId: "acct_old", setAt: NOW };
+    if (p) await ctx.db.patch(p._id, { stripe });
+    else await ctx.db.insert("platform", { signups: "open", stripe, at: NOW });
+  });
+  await t.mutation(internal.stripe.saveCustomer, { workspaceId: w, customerId: "cus_old" });
+
+  // Switch from test to live: old product/customer IDs must be cleared so syncPlan creates fresh live products instead of 404ing.
+  const calls: { url: string; method?: string; body?: string }[] = [];
+  let prodSeq = 0;
+  let priceSeq = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method, body: init?.body as string | undefined });
+      if (url.endsWith("/account")) return Response.json({ id: "acct_live", business_profile: { name: "CareerBot LLC" } });
+      if (url.includes("/webhook_endpoints")) return Response.json({ id: "we_live", secret });
+      if (url.endsWith("/products")) return Response.json({ id: `prod_live_${++prodSeq}` });
+      if (url.endsWith("/prices")) return Response.json({ id: `price_live_${++priceSeq}` });
+      if (url.includes("/billing_portal/configurations") && init?.method === "GET") return Response.json({ data: [] });
+      if (url.endsWith("/billing_portal/configurations")) return Response.json({ id: "bpc_live" });
+      if (url.endsWith("/customers")) return Response.json({ id: "cus_live" });
+      if (url.endsWith("/checkout/sessions")) return Response.json({ url: "https://checkout.stripe.com/c/live" });
+      if (url.includes("/subscriptions/sub_live") && init?.method === "GET")
+        return Response.json({ id: "sub_live", customer: "cus_live", status: "active", items: { data: [{ id: "si_1", price: { unit_amount: 3900, recurring: { interval: "month" } } }] }, metadata: { planId: big } });
+      if (url.includes("/subscriptions/sub_live") && init?.method === "POST")
+        return Response.json({ id: "sub_live", customer: "cus_live", status: "active", items: { data: [{ id: "si_1", price: { unit_amount: 2400, recurring: { interval: "month" } } }] }, metadata: { planId: small }, current_period_end: (NOW + 30 * DAY) / 1000 });
+      return Response.json({ id: "ok" });
+    }),
+  );
+  expect(await asOp.action(api.stripe.connect, { key: "sk_live_x" })).toEqual({ ok: true });
+  expect(calls.some((c) => c.url.includes("/products/prod_Starter"))).toBe(false);
+  expect((await t.run((ctx) => ctx.db.get(small)))?.stripe?.productId).toMatch(/^prod_live_/);
+
+  // Automatic tax toggle flows through to Stripe Checkout.
+  await asOp.mutation(api.platform.setStripeAutomaticTax, { enabled: true });
+  await as.action(api.stripe.checkout, { planId: big });
+  const checkoutBody = new URLSearchParams(calls.find((c) => c.url.endsWith("/checkout/sessions"))!.body);
+  expect(checkoutBody.get("automatic_tax[enabled]")).toBe("true");
+  expect(checkoutBody.get("customer_update[address]")).toBe("auto");
+
+  // Grandfathered billed price + cancelAt + self-serve downgrade via changePlan.
+  await t.mutation(internal.stripe.applySubscription, {
+    customerId: "cus_live",
+    subscriptionId: "sub_live",
+    status: "active",
+    planId: big,
+    periodEnd: NOW + 30 * DAY,
+    cancelAt: NOW + 30 * DAY,
+    billedCents: 3500,
+    billedInterval: "month",
+  });
+  const mine = await as.query(api.plans.mine, {});
+  expect(mine?.price).toEqual({ cents: 3500, interval: "month" });
+  expect(mine?.cancelAt).toBe(NOW + 30 * DAY);
+  expect(mine?.switchable.map((s) => s.id)).toContain(small);
+  expect(await as.action(api.stripe.changePlan, { planId: small })).toEqual({ changed: true });
+  const downgradeBody = new URLSearchParams(calls.filter((c) => c.url.includes("/subscriptions/sub_live") && c.method === "POST").at(-1)!.body);
+  expect(downgradeBody.get("proration_behavior")).toBe("create_prorations");
+
+  // Refund & dispute webhooks.
+  await t.mutation(internal.stripe.recordInvoice, { customerId: "cus_live", invoiceId: "in_live", cents: 2400 });
+  const postEvent = async (type: string, object: Record<string, unknown>) => {
+    const body = JSON.stringify({ type, data: { object } });
+    const ts = Math.floor(Date.now() / 1000);
+    return (await t.fetch("/stripe/webhook", { method: "POST", body, headers: { "stripe-signature": `t=${ts},v1=${await stripeSignature(body, ts)}` } })).status;
+  };
+  expect(await postEvent("charge.refunded", { id: "ch_1", customer: "cus_live", amount_refunded: 1000, refunds: { data: [{ id: "re_1", amount: 1000 }] } })).toBe(200);
+  expect(await postEvent("charge.dispute.created", { id: "dp_1", customer: "cus_live", amount: 2400, reason: "fraudulent" })).toBe(200);
+  expect(await t.run((ctx) => allowanceOf(ctx, w))).toMatchObject({ needsPayment: true, allowanceUsd: 0 });
+  const logs = await t.run((ctx) => ctx.db.query("adminLog").collect());
+  expect(logs.map((l) => l.action)).toEqual(expect.arrayContaining(["chargeRefunded", "paymentDisputed"]));
+
+  // Terms acceptance tracking on users.me / acceptTerms.
+  expect((await as.query(api.users.me, {}))?.needsTermsAcceptance).toBe(true);
+  await as.mutation(api.users.acceptTerms, {});
+  expect((await as.query(api.users.me, {}))?.needsTermsAcceptance).toBe(false);
 });

@@ -1,7 +1,9 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
+import { mutation } from "./functions";
+import { requireOperator } from "./operators";
 import { cancelSubscription } from "./stripe";
 
 // Cancelling the Stripe subscription of an account being deleted (accountDelete.ts), so Stripe stops charging it. The
@@ -119,3 +121,39 @@ export async function stillToCancel(ctx: QueryCtx) {
   if (!rows.length) return null;
   return { count: Math.min(rows.length, 100), more: rows.length > 100, since: Math.min(...rows.map((r) => r.at)), error: rows.find((r) => r.lastError)?.lastError ?? null };
 }
+
+// Operator view of individual pending Stripe subscription cancellations (deleted accounts awaiting Stripe cancel).
+export const listPending = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireOperator(ctx, "support");
+    const rows = await ctx.db.query("billingCancels").withIndex("by_open", (q) => q.eq("doneAt", undefined)).take(50);
+    return rows.map((r) => ({
+      id: r._id,
+      subscriptionId: r.subscriptionId,
+      customerId: r.customerId,
+      tries: r.tries,
+      lastError: r.lastError ?? null,
+      at: r.at,
+      nextAt: r.nextAt,
+    }));
+  },
+});
+
+// Operator-triggered immediate retry for a stuck billing cancellation.
+export const retryNow = mutation({
+  args: { id: v.id("billingCancels") },
+  handler: async (ctx, { id }) => {
+    const { userId } = await requireOperator(ctx, "admin");
+    const row = await ctx.db.get(id);
+    if (!row || row.doneAt !== undefined) throw new ConvexError("That cancellation is already finished.");
+    await start(ctx, row);
+    await ctx.db.insert("adminLog", {
+      at: Date.now(),
+      by: userId,
+      action: "billingCancelRetried",
+      email: "",
+      detail: `${row.subscriptionId} (customer ${row.customerId})`,
+    });
+  },
+});

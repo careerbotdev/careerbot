@@ -6,7 +6,7 @@ import { sendOnce, siteUrl, workspaceEmail } from "./email";
 import { allowanceEmail } from "./emailMessages";
 import { mutation } from "./functions";
 import { refuseCancelled } from "./cancel";
-import { addPlatformSpend, aiMonth, allowanceOf, EMAIL_NOT_VERIFIED, heldUsd, largerPlans, type Plan, platformMonth, platformRefusal, PLATFORM_USED_UP, resumePlatformHeld, rollCredit } from "./plan";
+import { addPlatformSpend, aiMonth, allowanceOf, EMAIL_NOT_VERIFIED, heldUsd, largerPlans, PAYMENT_REQUIRED, type Plan, platformMonth, platformRefusal, PLATFORM_USED_UP, resumePlatformHeld, rollCredit } from "./plan";
 import { AI_WAITING, rateWindow, take } from "./rateLimits";
 import { origin } from "./schema";
 import { clockOf, requireWorkspace } from "./workspaces";
@@ -194,6 +194,7 @@ export type BudgetReached = { code: typeof BUDGET_REACHED; service: "openrouter"
 // checks it while it runs, so it pauses as a whole.
 export async function aiBudgetReached(ctx: QueryCtx, workspaceId: Id<"workspaces">, platform?: boolean) {
   const { capUsd, byPlan, plan, room } = await aiCap(ctx, workspaceId, platform);
+  if (plan?.needsPayment) return PAYMENT_REQUIRED;
   if (capUsd <= 0) return noBudget(byPlan, plan);
   if (room <= 0) return usedUp(byPlan);
   if (platform) {
@@ -249,6 +250,7 @@ export const reserve = internalMutation({
     let leaseId: Id<"aiLeases"> | undefined;
     if (service === "openrouter") {
       const cap = await aiCap(ctx, workspaceId, platform, month, ctx);
+      if (cap.plan?.needsPayment) throw new ConvexError(reached(PAYMENT_REQUIRED));
       if (platform && cap.plan?.source !== "platform") throw new ConvexError(reached(PLATFORM_USED_UP));
       if (cap.capUsd <= 0) throw new ConvexError(reached(noBudget(cap.byPlan, cap.plan)));
       if (platform) await rollCredit(ctx, workspaceId, cap.plan);

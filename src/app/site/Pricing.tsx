@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { dollars, topUpCents } from "../../../convex/prices";
@@ -10,6 +9,7 @@ import { Icons } from "@/components/icons";
 import { Closing } from "./Closing";
 import { Section } from "./Section";
 import { SiteFrame } from "./SiteFrame";
+import type { OfferedPlans, SignupMode } from "./serverData";
 import { PRICING } from "./words";
 
 // Pricing (Website v4 — Pages, Pricing — large, and Home's Pricing band): careerbot.dev's public plans as an operator
@@ -20,11 +20,27 @@ import { PRICING } from "./words";
 // same plans side by side, the first marked by a dark rule, with See pricing. Nothing shows until the plans are read,
 // so the page never shows plans that aren't on offer.
 
-type Offered = FunctionReturnType<typeof api.plans.offered>;
+type Offered = OfferedPlans;
 type Row = { id?: string; name: string; price: string; per: string | null; summary: string; features: string[] };
 
 const price = (p: Offered[number]["price"]) => (p ? `$${(p.cents / 100).toFixed(p.cents % 100 ? 2 : 0)}` : PRICING.free);
 const per = (p: Offered[number]["price"]) => (p ? PRICING.per[p.interval] : null);
+
+// Builds the "What does it cost?" FAQ answer dynamically from the current public plans so it never drifts from Plans.
+export function costAnswer(offered: Offered | undefined) {
+  if (!offered?.length) {
+    return "Hosted plans include AI or let you bring your own OpenRouter key — see Pricing for current plans; AI pauses at your allowance so there’s never a surprise bill, and you can top up. The open-source version is free to run: you pay for the AI and company data you use, and for Convex beyond its free plan.";
+  }
+  const describe = (p: Offered[number]) => {
+    const cost = p.price ? `${price(p.price)} ${PRICING.per[p.price.interval]}` : "free";
+    if (p.ownKey === "required") return `${cost} on your own OpenRouter key (${p.name})`;
+    if (p.aiMonthlyUsd > 0) return `${cost} with $${p.aiMonthlyUsd}/month of AI included (${p.name})`;
+    return `${cost} (${p.name})`;
+  };
+  const parts = offered.map(describe);
+  const summary = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} or ${parts.at(-1)}`;
+  return `The hosted version is ${summary}; AI pauses at your allowance so there’s never a surprise bill, and you can top up. The open-source version is free to run: you pay for the AI and company data you use, and for Convex beyond its free plan.`;
+}
 
 // The plans on offer, then running it yourself.
 function rows(offered: Offered): Row[] {
@@ -35,25 +51,29 @@ function rows(offered: Offered): Row[] {
 }
 
 // The top-up amounts the plans sell, in words ("$5, $10 or $20 of AI"), with what each costs when that's more than the AI
-// it buys and every plan selling top-ups prices them alike ("$5 of AI for $6.25, …"); null when none sells any.
-function topUpWords(offered: Offered) {
+// it buys and every plan selling top-ups prices them alike ("$5 of AI for $6.25, …"); notes when margins differ across plans.
+export function topUpWords(offered: Offered) {
   const selling = offered.filter((p) => p.topUps.length);
   const amounts = [...new Set(selling.flatMap((p) => p.topUps))].sort((a, b) => a - b);
   if (!amounts.length) return null;
   const margins = new Set(selling.map((p) => p.topUpMarginPct));
-  const margin = margins.size === 1 ? [...margins][0] : 0;
   const list = (words: string[]) => (words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);
+  if (margins.size > 1) return `${list(amounts.map((n) => `$${n}`))} of AI (price varies by plan)`;
+  const margin = [...margins][0] ?? 0;
   if (!margin) return `${list(amounts.map((n) => `$${n}`))} of AI`;
   return list(amounts.map((n, i) => `$${n}${i === 0 ? " of AI" : ""} for ${dollars(topUpCents(n, margin))}`));
 }
 
-export function PricingPage() {
+export function PricingPage({ initialOffered, initialSignups }: { initialOffered?: Offered; initialSignups?: SignupMode }) {
   const [joined, setJoined] = useState(false);
-  const offered = useQuery(api.plans.offered);
-  const signups = useQuery(api.platform.signupMode);
+  const liveOffered = useQuery(api.plans.offered);
+  const liveSignups = useQuery(api.platform.signupMode);
+  const offered = liveOffered ?? initialOffered;
+  const signups = liveSignups ?? initialSignups;
+  const open = signups === "open";
   const topUps = offered ? topUpWords(offered) : null;
   return (
-    <SiteFrame form="closing" joined={joined}>
+    <SiteFrame form="closing" joined={joined} open={open}>
       <Section className="pt-12 pb-22 md:pt-18 md:pb-30 lg:pt-26 lg:pb-36" inner="flex flex-col gap-8 md:gap-10 lg:flex-row lg:justify-between">
         <h1 className="text-site-hero-sm leading-site-hero-sm tracking-site-hero-sm font-semibold lg:w-100 lg:shrink-0 lg:text-site-hero lg:leading-site-hero lg:tracking-site-hero">
           {PRICING.heading}
@@ -81,7 +101,7 @@ export function PricingPage() {
                     ))}
                   </ul>
                 )}
-                {signups === "open" && r.id && (
+                {open && r.id && (
                   <a href={`/sign-in?plan=${r.id}`} className={buttonLook("primary", "h-13! self-start rounded-site-field! px-6! text-site-control! leading-site-control! font-semibold!", "lg")}>
                     {PRICING.choose(r.name)}
                   </a>
@@ -91,12 +111,12 @@ export function PricingPage() {
           {offered && (
             <div className="flex flex-col gap-2 border-t border-border pt-6 text-site-note leading-site-note text-muted md:pt-7">
               {topUps && <p>{PRICING.topUps(topUps)}</p>}
-              {signups && <p>{signups === "open" ? PRICING.open : PRICING.invite}</p>}
+              {signups && <p>{open ? PRICING.open : PRICING.invite}</p>}
             </div>
           )}
         </div>
       </Section>
-      <Closing own source="pricing-closing" joined={joined} onJoined={() => setJoined(true)} />
+      <Closing own source="pricing-closing" joined={joined} onJoined={() => setJoined(true)} open={open} />
     </SiteFrame>
   );
 }
@@ -114,8 +134,9 @@ function Price({ price, per }: { price: string; per: string | null }) {
 
 // Home's Pricing band: the plans side by side (stacked on a phone), each its price, name and line, then See pricing.
 // Shows nothing while there's no plan on offer.
-export function HomePricing() {
-  const offered = useQuery(api.plans.offered);
+export function HomePricing({ initialOffered, open = false }: { initialOffered?: Offered; open?: boolean }) {
+  const liveOffered = useQuery(api.plans.offered);
+  const offered = liveOffered ?? initialOffered;
   if (!offered?.length) return null;
   return (
     <Section className="pb-14 md:pb-24 lg:pb-30" inner="flex flex-col gap-6 md:gap-10 lg:gap-14">
@@ -129,6 +150,15 @@ export function HomePricing() {
             <Price price={r.price} per={r.per} />
             <h3 className="text-site-card-heading leading-site-card-heading tracking-site-card-heading font-semibold">{r.name}</h3>
             {r.summary && <p className="text-site-body-sm leading-site-body-sm text-muted md:text-site-body-lg-sm md:leading-site-body-lg-sm">{r.summary}</p>}
+            {open && r.id && (
+              <a
+                href={`/sign-in?plan=${r.id}`}
+                className="mt-2 inline-flex h-11 items-center gap-1.5 self-start text-site-point leading-site-point font-semibold text-text md:h-auto md:text-site-nav md:leading-site-nav"
+              >
+                {PRICING.choose(r.name)}
+                <Icons.onward aria-hidden="true" className="shrink-0" />
+              </a>
+            )}
           </div>
         ))}
       </div>

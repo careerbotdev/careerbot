@@ -10,6 +10,7 @@ import { DEMO } from "../mode";
 import { SignIn } from "../SignIn";
 import { isPublic } from "../site/nav";
 import { ShellProvider } from "./ShellContext";
+import { TermsGate } from "./TermsGate";
 
 const Frame = dynamic(() => import("./Frame").then((m) => m.Frame));
 
@@ -37,5 +38,20 @@ export function Shell({ children }: { children: ReactNode }) {
   if (isPublic(path)) return children;
   const signedOut = !isAuthenticated && !isLoading && path !== "/";
   const ready = !DEMO || !!current;
-  return <ShellProvider>{isAuthenticated ? ready && <Frame>{children}</Frame> : signedOut ? <SignIn /> : children}</ShellProvider>;
+  return (
+    <ShellProvider>
+      {isAuthenticated ? (
+        ready && (
+          <>
+            <Frame>{children}</Frame>
+            <TermsGate />
+          </>
+        )
+      ) : signedOut ? (
+        <SignIn />
+      ) : (
+        children
+      )}
+    </ShellProvider>
+  );
 }

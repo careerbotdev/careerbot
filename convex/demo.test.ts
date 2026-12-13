@@ -6,7 +6,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { DEMO_BUSY, type DemoSignInRefusal, isDemoRefusal, NO_DEMO } from "./demoRefusal";
 import { SIGN_INS_PER_MINUTE } from "./demo";
-import { functionsInSource, jsonOf, publicFunctions, type PublicFunction, valueFor } from "./publicFunctions.testing";
+import { functionsInSource, jsonOf, OPERATOR_ONLY, publicFunctions, type PublicFunction, valueFor } from "./publicFunctions.testing";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -137,8 +137,9 @@ test("in an ordinary workspace, the same calls are never refused as the demo", a
   expect(refused).toEqual([]);
   // The arguments are valid, so the demo refusal above came from the check, not from the arguments.
   expect(invalid).toEqual([]);
-  // Many run through; others refuse for their own reasons (no key, nothing to work on).
-  expect(ran).toBeGreaterThan(writes.length / 3);
+  // Many non-operator writes run through; others refuse for their own reasons (no key, nothing to work on).
+  const ordinary = writes.filter((w) => !OPERATOR_ONLY[w.path]);
+  expect(ran).toBeGreaterThan(ordinary.length / 3);
 });
 
 test("in the demo, reading still works and says it's the demo", async () => {

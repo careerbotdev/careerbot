@@ -13,6 +13,7 @@ import { sendOnce, siteUrl } from "./email";
 import { welcomeEmail } from "./emailMessages";
 import { reach } from "./funnel";
 import { admit, applyInvite, applySignup, hasWorkspace } from "./invites";
+import { TERMS_VERSION } from "./terms";
 import { ensureWorkspace } from "./workspaces";
 
 // Where sign-in may send someone back to: a path on the site (SITE_URL), the site itself, or another origin listed in
@@ -114,7 +115,14 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
       // A new workspace's person is welcomed once (where email is set up: careerbot.dev, or a copy that set it up).
       const to = isNew ? (await ctx.db.get(userId))?.email : undefined;
       if (to) await sendOnce(ctx, `welcome:${workspaceId}`, { to, kind: "welcome", ...welcomeEmail(siteUrl()) });
-      await ctx.db.patch(userId, { lastSignInAt: Date.now() });
+      const now = Date.now();
+      const workspace = await ctx.db.get(workspaceId);
+      const user = await ctx.db.get(userId);
+      const recordTerms = !selfHosted() && !workspace?.demo && user?.termsAcceptedVersion !== TERMS_VERSION;
+      await ctx.db.patch(userId, {
+        lastSignInAt: now,
+        ...(recordTerms ? { termsAcceptedVersion: TERMS_VERSION, termsAcceptedAt: now } : {}),
+      });
     },
   },
 });

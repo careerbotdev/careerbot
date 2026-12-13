@@ -6,7 +6,7 @@ import { internalQuery, type MutationCtx, query } from "./_generated/server";
 import { aiTask, reasoningLevel } from "./aiTasks";
 import { mutation } from "./functions";
 import { requireOperator } from "./operators";
-import { allowanceOf, builtInPlan, largerPlans, planOf, platformRow } from "./plan";
+import { allowanceOf, builtInPlan, largerPlans, planOf, platformRow, switchablePlans } from "./plan";
 import { MAX_MARGIN_PCT, MAX_TOP_UP } from "./prices";
 import { requireWorkspace } from "./workspaces";
 
@@ -104,11 +104,14 @@ export const counts = query({
 export const save = mutation({
   args: { id: v.optional(v.id("plans")), ...planFields },
   handler: async (ctx, { id, ...fields }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "admin");
     const plan = checked(fields);
     let planId = id;
+    let hadStripe = false;
     if (planId) {
-      if (!(await ctx.db.get(planId))) throw new ConvexError("That plan is gone.");
+      const existing = await ctx.db.get(planId);
+      if (!existing) throw new ConvexError("That plan is gone.");
+      hadStripe = !!existing.stripe?.productId;
       await ctx.db.patch(planId, { ...plan, at: Date.now() });
     } else {
       const last = await ctx.db.query("plans").withIndex("by_order").order("desc").first();
@@ -119,7 +122,7 @@ export const save = mutation({
       else if (!platform.defaultPlanId) await ctx.db.patch(platform._id, { defaultPlanId: planId });
     }
     await record(ctx, userId, "planSaved", plan.name);
-    if (plan.price && (await platformRow(ctx))?.stripe) await ctx.scheduler.runAfter(0, internal.stripe.syncPlan, { planId });
+    if ((plan.price || hadStripe) && (await platformRow(ctx))?.stripe) await ctx.scheduler.runAfter(0, internal.stripe.syncPlan, { planId });
     return planId;
   },
 });
@@ -128,12 +131,30 @@ export const save = mutation({
 export const archive = mutation({
   args: { id: v.id("plans"), archived: v.boolean() },
   handler: async (ctx, { id, archived }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "admin");
     const plan = await ctx.db.get(id);
     if (!plan) throw new ConvexError("That plan is gone.");
     if (archived && (await platformRow(ctx))?.defaultPlanId === id) throw new ConvexError("New people start on this plan. Choose another for them first.");
     await ctx.db.patch(id, { archived: archived || undefined, at: Date.now() });
     await record(ctx, userId, "planArchived", `${plan.name}${archived ? "" : " (restored)"}`);
+    if ((plan.price || plan.stripe?.productId) && (await platformRow(ctx))?.stripe) await ctx.scheduler.runAfter(0, internal.stripe.syncPlan, { planId: id });
+  },
+});
+
+// Sets the display and open-signup priority order of plans.
+export const reorder = mutation({
+  args: { ids: v.array(v.id("plans")) },
+  handler: async (ctx, { ids }) => {
+    const { userId } = await requireOperator(ctx, "admin");
+    const seen = new Set<string>();
+    let order = 1;
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const doc = await ctx.db.get(id);
+      if (doc) await ctx.db.patch(id, { order: order++, at: Date.now() });
+    }
+    await record(ctx, userId, "plansReordered", `${seen.size} plans`);
   },
 });
 
@@ -141,7 +162,7 @@ export const archive = mutation({
 export const setDefault = mutation({
   args: { id: v.id("plans") },
   handler: async (ctx, { id }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "admin");
     const plan = await ctx.db.get(id);
     if (!plan || plan.archived) throw new ConvexError("Choose a plan that’s on offer.");
     const platform = await platformRow(ctx);
@@ -169,10 +190,15 @@ export const mine = query({
     const allowance = await allowanceOf(ctx, workspaceId);
     if (!allowance) return null;
     const { plan, planId, subscription } = await planOf(ctx, workspaceId);
+    const billedPrice =
+      subscription?.stripe?.billedCents && subscription?.stripe?.billedInterval
+        ? { cents: subscription.stripe.billedCents, interval: subscription.stripe.billedInterval }
+        : null;
     return {
       planId,
       name: plan.name,
-      price: plan.price,
+      price: billedPrice ?? plan.price,
+      listPrice: plan.price,
       allowanceUsd: allowance.allowanceUsd,
       // The AI the plan includes each month, paid or not (allowanceUsd is 0 until it's paid, and adds top-ups).
       includedUsd: allowance.needsPayment || allowance.needsVerifiedEmail ? (subscription?.allowanceUsd ?? plan.ai.monthlyUsd) : allowance.baseUsd,
@@ -180,6 +206,8 @@ export const mine = query({
       ownKey: plan.ai.ownKey,
       status: subscription?.status ?? "active",
       periodEnd: subscription?.stripe?.periodEnd ?? null,
+      cancelAt: subscription?.stripe?.cancelAt ?? null,
+      disputed: !!subscription?.stripe?.disputed,
       needsPayment: allowance.needsPayment,
       needsVerifiedEmail: allowance.needsVerifiedEmail,
       paid: !!subscription?.stripe?.subscriptionId,
@@ -187,6 +215,7 @@ export const mine = query({
       topUps: allowance.topUps,
       topUpMarginPct: allowance.topUpMarginPct,
       larger: await largerPlans(ctx, workspaceId),
+      switchable: await switchablePlans(ctx, workspaceId),
     };
   },
 });

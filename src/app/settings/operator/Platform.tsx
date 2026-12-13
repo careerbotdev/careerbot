@@ -2,6 +2,7 @@
 
 import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
+import Link from "next/link";
 import { useState } from "react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -56,8 +57,14 @@ export function SignupsPane({ size, settings, plans }: { size: ScreenSize; setti
             onChange={(signups) => void setSignups({ signups }).then(() => toast({ message: "Sign-ups saved" }), (e: unknown) => failed(e, "Couldn’t save it."))}
             options={[
               { value: "invite", label: "Invite only", description: "Only people you invite can sign in. Anyone else is told CareerBot is invite only, and can join the waitlist." },
-              { value: "waitlist", label: "Waitlist, let in by hand", description: "Anyone who signs in is offered the waitlist; you let people in below." },
-              { value: "open", label: "Open", description: "Anyone can sign up with Google or GitHub, and starts on the plan below. A paid plan asks for payment first." },
+              { value: "waitlist", label: "Waitlist, let in by hand", description: "Anyone who signs in is offered the waitlist; you let people in from People → Waitlist." },
+              {
+                value: "open",
+                label: "Open",
+                description: settings.openSignupPlanName
+                  ? `Anyone can sign up with Google or GitHub and starts on ${settings.openSignupPlanName}. Paid plans require payment before AI runs.`
+                  : "Anyone can sign up with Google or GitHub. Make a public plan in Plans first so sign-ups don’t fall back to Beta.",
+              },
             ]}
           />
         </section>
@@ -66,8 +73,12 @@ export function SignupsPane({ size, settings, plans }: { size: ScreenSize; setti
         <GroupHead label="New people" />
         <Rows>
           <SettingRow
-            title="Plan they start on"
-            line="Invites can choose another."
+            title="Default plan for invites"
+            line={
+              settings?.openSignupPlanName
+                ? `Invites start here unless another plan is chosen. Open sign-ups start on ${settings.openSignupPlanName}.`
+                : "Invites start here unless another plan is chosen."
+            }
             control={
               onOffer.length ? (
                 <Select
@@ -84,10 +95,25 @@ export function SignupsPane({ size, settings, plans }: { size: ScreenSize; setti
               )
             }
           />
+          {settings && (!settings.publicPlanCount || settings.unsyncedPublic.length > 0) && (
+            <SettingRow
+              title="Open sign-up check"
+              line={
+                !settings.publicPlanCount
+                  ? "No public plan is on offer yet. Create or unarchive a public plan in Plans before opening sign-ups."
+                  : `Paid public plans not synced to Stripe yet: ${settings.unsyncedPublic.join(", ")}. Sync them in Plans before opening sign-ups.`
+              }
+            />
+          )}
         </Rows>
       </section>
       <section aria-label="Waitlist" className="flex flex-col">
-        <GroupHead label="Waitlist" count={status === "Exhausted" ? waitlist.length : undefined} line={status === "Exhausted" && !waitlist.length ? "No one is waiting." : undefined} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <GroupHead label="Waitlist" count={status === "Exhausted" ? waitlist.length : undefined} line={status === "Exhausted" && !waitlist.length ? "No one is waiting." : undefined} />
+          <Link href="/settings?section=people&tab=waitlist" className="text-body-sm font-medium text-text hover:underline">
+            Manage waitlist in People →
+          </Link>
+        </div>
         {settings?.signups === "open" && <OpeningEmail canSend={settings.email.canSend} />}
         {!!waitlist.length && (
           <ul className="flex flex-col border-b">
@@ -174,6 +200,7 @@ function FunnelSection({ size }: { size: ScreenSize }) {
 export function PlatformPane({ size, settings }: { size: ScreenSize; settings: PlatformSettings | undefined }) {
   const setLimit = useMutation(api.platform.setAiLimit);
   const setEmail = useMutation(api.platform.setEmail);
+  const setAutomaticTax = useMutation(api.platform.setStripeAutomaticTax);
   const sendTest = useAction(api.platform.sendTest);
   const [keyOpen, setKeyOpen] = useState(false);
   const [stripeOpen, setStripeOpen] = useState(false);
@@ -292,10 +319,30 @@ export function PlatformPane({ size, settings }: { size: ScreenSize; settings: P
             }
           />
           {settings.stripe && (
-            <SettingRow
-              title={settings.stripe.listening ? "Payment updates arriving" : "Payment updates aren’t set up"}
-              line={`Account: ${settings.stripe.accountName ?? "Stripe"} (${settings.stripe.accountId})`}
-            />
+            <>
+              <SettingRow
+                title={settings.stripe.listening ? "Payment updates arriving" : "Payment updates aren’t set up"}
+                line={`Account: ${settings.stripe.accountName ?? "Stripe"} (${settings.stripe.accountId})`}
+              />
+              <SettingRow
+                title="Automatic tax"
+                line="Turns on Stripe Tax in Checkout for plans and top-ups. Enable Stripe Tax in your Stripe Dashboard first."
+                control={
+                  <SegmentedControl
+                    label="Automatic tax"
+                    hideLabel
+                    value={settings.stripe.automaticTax ? "on" : "off"}
+                    onChange={(v) =>
+                      void setAutomaticTax({ enabled: v === "on" }).then(
+                        () => toast({ message: v === "on" ? "Stripe automatic tax turned on" : "Stripe automatic tax turned off" }),
+                        (e: unknown) => failed(e, "Couldn’t update automatic tax."),
+                      )
+                    }
+                    options={[{ value: "off", label: "Off" }, { value: "on", label: "On" }]}
+                  />
+                }
+              />
+            </>
           )}
         </Rows>
       </section>
@@ -521,13 +568,30 @@ export const EMAIL_KIND_WORDS: Record<EmailKind, string> = {
   deleted: "Account deleted",
 };
 
-// The emails CareerBot sent lately, newest first: what each was for, to whom, when, and why one failed.
+// The emails CareerBot sent lately, newest first: filterable by address/subject and delivery status.
 function SentSection() {
-  const sent = useQuery(api.email.recent);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<"all" | "sent" | "failed">("all");
+  const sent = useQuery(api.email.recent, { ...(search.trim() ? { search: search.trim() } : {}), status });
   if (!sent) return null;
   return (
-    <section aria-label="Emails sent" className="flex flex-col">
-      <GroupHead label="Emails sent" line={sent.length ? undefined : "No emails yet."} />
+    <section aria-label="Emails sent" className="flex flex-col gap-2">
+      <GroupHead label="Emails sent" line={sent.length ? undefined : "No matching emails."} />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-44 flex-1">
+          <Input aria-label="Search emails sent" placeholder="Filter by recipient, subject or error…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <Select
+          label="Email status"
+          value={status}
+          onChange={(v) => setStatus(v as "all" | "sent" | "failed")}
+          options={[
+            { value: "all", label: "All statuses" },
+            { value: "sent", label: "Sent" },
+            { value: "failed", label: "Failed" },
+          ]}
+        />
+      </div>
       {!!sent.length && (
         <ul className="flex flex-col border-b">
           {sent.map((e) => (

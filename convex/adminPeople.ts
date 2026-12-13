@@ -11,8 +11,8 @@ import { sendEmail, siteUrl } from "./email";
 import { inviteEmail } from "./emailMessages";
 import { action, mutation } from "./functions";
 import { hasAccount, INVITE_DAYS, inviteFor, newInviteToken, normalEmail, offerOf, openInvite, openLinkInvite, stateOf } from "./invites";
-import { requireOperator } from "./operators";
-import { allowanceOf, platformMonth, platformRow, setAllowance as savePlanAllowance, setPlan as savePlan } from "./plan";
+import { operatorRow, type OperatorRole, requireOperator } from "./operators";
+import { addTopUp, allowanceOf, platformMonth, platformRow, setAllowance as savePlanAllowance, setPlan as savePlan } from "./plan";
 import { FUNNEL_STEPS } from "./schema";
 import { suspended } from "./suspensions";
 import { failedLabel } from "./activity";
@@ -91,6 +91,8 @@ async function inviteRow(ctx: QueryCtx, row: Doc<"invites">) {
     invitePlanId: (row.planId ?? null) as Id<"plans"> | null,
     inviteAllowanceUsd: (row.allowanceUsd ?? null) as number | null,
     suspensionReason: null as string | null,
+    operatorRole: null as OperatorRole | null,
+    subscriptionStatus: null as Doc<"subscriptions">["status"] | null,
   };
 }
 
@@ -100,8 +102,12 @@ async function memberRow(ctx: QueryCtx, row: Doc<"workspaces">, month: number) {
   const invite =
     (await ctx.db.query("invites").withIndex("by_accepted_user", (q) => q.eq("acceptedUserId", user._id)).first()) ??
     (user.email ? await inviteFor(ctx, user.email) : null);
-  const info = await account(ctx, row._id, month);
-  const susp = await suspensionOf(ctx, user._id);
+  const [info, susp, op, sub] = await Promise.all([
+    account(ctx, row._id, month),
+    suspensionOf(ctx, user._id),
+    operatorRow(ctx, user._id),
+    ctx.db.query("subscriptions").withIndex("by_workspace", (q) => q.eq("workspaceId", row._id)).unique(),
+  ]);
   return {
     key: user._id as string,
     userId: user._id as Id<"users"> | null,
@@ -109,7 +115,7 @@ async function memberRow(ctx: QueryCtx, row: Doc<"workspaces">, month: number) {
     name: user.name ?? null,
     email: user.email ?? null,
     claimable: false,
-    note: invite?.note ?? null,
+    note: user.operatorNote ?? invite?.note ?? null,
     status: (susp ? "suspended" : "active") as PersonStatus,
     invitedAt: invite?._creationTime ?? null,
     expiresAt: null as number | null,
@@ -124,6 +130,8 @@ async function memberRow(ctx: QueryCtx, row: Doc<"workspaces">, month: number) {
     invitePlanId: null as Id<"plans"> | null,
     inviteAllowanceUsd: null as number | null,
     suspensionReason: susp?.reason ?? null,
+    operatorRole: (op?.role ?? null) as OperatorRole | null,
+    subscriptionStatus: (sub?.status ?? null) as Doc<"subscriptions">["status"] | null,
   };
 }
 
@@ -150,10 +158,22 @@ export const people = query({
 const FILTER_SCAN = 200;
 
 // Bounded operator search & filter across accounts and invitations (never reads workspace contents).
+// Short-circuits exact email lookups via indexes before falling back to the bounded scan.
 export const findPeople = query({
   args: {
     search: v.optional(v.string()),
-    status: v.optional(v.union(v.literal("all"), v.literal("active"), v.literal("suspended"), v.literal("payment"), v.literal("invited"), v.literal("expired"), v.literal("revoked"))),
+    status: v.optional(
+      v.union(
+        v.literal("all"),
+        v.literal("active"),
+        v.literal("suspended"),
+        v.literal("payment"),
+        v.literal("operators"),
+        v.literal("invited"),
+        v.literal("expired"),
+        v.literal("revoked"),
+      ),
+    ),
     planId: v.optional(v.id("plans")),
   },
   handler: async (ctx, { search, status = "all", planId }) => {
@@ -162,35 +182,79 @@ export const findPeople = query({
     const month = monthStart();
     const matchesText = (p: { name: string | null; email: string | null; note: string | null }) =>
       !q || [p.name, p.email, p.note].some((s) => s?.toLowerCase().includes(q));
-    const wantAccounts = status === "all" || status === "active" || status === "suspended" || status === "payment";
+    const matchesAccountFilter = (built: NonNullable<Awaited<ReturnType<typeof memberRow>>>) => {
+      if (!matchesText(built)) return false;
+      if (status === "active" && built.status !== "active") return false;
+      if (status === "suspended" && built.status !== "suspended") return false;
+      if (status === "payment" && !built.plan?.needsPayment) return false;
+      if (status === "operators" && !built.operatorRole) return false;
+      if (planId && built.plan?.planId !== planId) return false;
+      return true;
+    };
+    const wantAccounts = status === "all" || status === "active" || status === "suspended" || status === "payment" || status === "operators";
     const wantInvites = status === "all" || status === "invited" || status === "expired" || status === "revoked";
 
     const accounts = [];
+    const seenAccountKeys = new Set<string>();
     let accountsCapped = false;
     if (wantAccounts) {
-      const raw = await ctx.db.query("workspaces").order("desc").take(FILTER_SCAN + 1);
-      accountsCapped = raw.length > FILTER_SCAN;
-      for (const row of raw.slice(0, FILTER_SCAN)) {
-        const built = await memberRow(ctx, row, month);
-        if (!built || !matchesText(built)) continue;
-        if (status === "active" && built.status !== "active") continue;
-        if (status === "suspended" && built.status !== "suspended") continue;
-        if (status === "payment" && !built.plan?.needsPayment) continue;
-        if (planId && built.plan?.planId !== planId) continue;
-        accounts.push(built);
+      if (q.includes("@")) {
+        for (const u of await ctx.db.query("users").withIndex("email", (idx) => idx.eq("email", q)).take(10)) {
+          const wsId = await workspaceOf(ctx, u._id);
+          const ws = wsId ? await ctx.db.get(wsId) : null;
+          if (!ws) continue;
+          const built = await memberRow(ctx, ws, month);
+          if (built && !seenAccountKeys.has(built.key) && matchesAccountFilter(built)) {
+            seenAccountKeys.add(built.key);
+            accounts.push(built);
+          }
+        }
+      }
+      if (status === "operators") {
+        for (const op of await ctx.db.query("operators").collect()) {
+          const wsId = await workspaceOf(ctx, op.userId);
+          const ws = wsId ? await ctx.db.get(wsId) : null;
+          if (!ws) continue;
+          const built = await memberRow(ctx, ws, month);
+          if (built && !seenAccountKeys.has(built.key) && matchesAccountFilter(built)) {
+            seenAccountKeys.add(built.key);
+            accounts.push(built);
+          }
+        }
+      } else {
+        const raw = await ctx.db.query("workspaces").order("desc").take(FILTER_SCAN + 1);
+        accountsCapped = raw.length > FILTER_SCAN;
+        for (const row of raw.slice(0, FILTER_SCAN)) {
+          const built = await memberRow(ctx, row, month);
+          if (!built || seenAccountKeys.has(built.key) || !matchesAccountFilter(built)) continue;
+          seenAccountKeys.add(built.key);
+          accounts.push(built);
+        }
       }
     }
 
     const invites = [];
+    const seenInviteKeys = new Set<string>();
     let invitesCapped = false;
     if (wantInvites) {
+      if (q.includes("@")) {
+        const exact = await inviteFor(ctx, q);
+        if (exact) {
+          const built = await inviteRow(ctx, exact);
+          if (built && matchesText(built) && (status === "all" || built.status === status) && (!planId || built.invitePlanId === planId)) {
+            seenInviteKeys.add(built.key);
+            invites.push(built);
+          }
+        }
+      }
       const raw = await ctx.db.query("invites").order("desc").take(FILTER_SCAN + 1);
       invitesCapped = raw.length > FILTER_SCAN;
       for (const row of raw.slice(0, FILTER_SCAN)) {
         const built = await inviteRow(ctx, row);
-        if (!built || !matchesText(built)) continue;
+        if (!built || seenInviteKeys.has(built.key) || !matchesText(built)) continue;
         if (status !== "all" && built.status !== status) continue;
         if (planId && built.invitePlanId !== planId) continue;
+        seenInviteKeys.add(built.key);
         invites.push(built);
       }
     }
@@ -198,31 +262,192 @@ export const findPeople = query({
   },
 });
 
-// Privacy-safe support details for one person: account metadata, auth providers, invite note, suspension reason,
-// Stripe customer link, and up to 5 recent failed job labels/timestamps — never any workspace content.
+export type WaitlistState = "waiting" | "emailed" | "sending" | "failed" | "invited" | "joined";
+
+// Unified operator waitlist query for Settings -> People: search, filter by delivery/conversion state or source,
+// showing emailedAt, emailOnce delivery status, and operator notes.
+export const findWaitlist = query({
+  args: {
+    search: v.optional(v.string()),
+    status: v.optional(v.union(v.literal("all"), v.literal("waiting"), v.literal("emailed"), v.literal("failed"), v.literal("invited"), v.literal("joined"))),
+    source: v.optional(v.union(v.literal("all"), v.literal("site"), v.literal("sign-in"))),
+  },
+  handler: async (ctx, { search, status = "all", source = "all" }) => {
+    await requireOperator(ctx);
+    const q = search?.trim().toLowerCase() ?? "";
+    const build = async (r: Doc<"waitlist">) => {
+      let joined = false;
+      try {
+        joined = await hasAccount(ctx, r.email);
+      } catch {
+        joined = true;
+      }
+      const inv = joined ? null : await ctx.db.query("invites").withIndex("by_email", (idx) => idx.eq("email", r.email)).first();
+      const claim = await ctx.db.query("emailOnce").withIndex("by_key", (idx) => idx.eq("key", `waitlist:${r._id}`)).unique();
+      const state: WaitlistState = joined
+        ? "joined"
+        : inv
+          ? "invited"
+          : r.emailedAt !== undefined
+            ? "emailed"
+            : claim?.status === "failed"
+              ? "failed"
+              : claim?.status === "pending"
+                ? "sending"
+                : "waiting";
+      return {
+        id: r._id,
+        email: r.email,
+        at: r.at,
+        source: r.source ?? null,
+        note: r.note ?? null,
+        emailedAt: r.emailedAt ?? null,
+        emailStatus: r.emailedAt !== undefined ? ("sent" as const) : (claim?.status ?? null),
+        state,
+      };
+    };
+    const matches = (row: Awaited<ReturnType<typeof build>>) => {
+      if (q && ![row.email, row.note, row.source].some((s) => s?.toLowerCase().includes(q))) return false;
+      if (status === "waiting" && row.state !== "waiting" && row.state !== "sending") return false;
+      if (status !== "all" && status !== "waiting" && row.state !== status) return false;
+      if (source === "sign-in" && row.source !== "sign-in") return false;
+      if (source === "site" && row.source === "sign-in") return false;
+      return true;
+    };
+
+    const rows = [];
+    const seen = new Set<string>();
+    if (q.includes("@")) {
+      const exact = await ctx.db.query("waitlist").withIndex("by_email", (idx) => idx.eq("email", q)).first();
+      if (exact) {
+        const built = await build(exact);
+        if (matches(built)) {
+          seen.add(built.id);
+          rows.push(built);
+        }
+      }
+    }
+    const raw = await ctx.db.query("waitlist").withIndex("by_at").order("desc").take(FILTER_SCAN + 1);
+    const capped = raw.length > FILTER_SCAN;
+    for (const r of raw.slice(0, FILTER_SCAN)) {
+      if (seen.has(r._id)) continue;
+      const built = await build(r);
+      if (matches(built)) {
+        seen.add(built.id);
+        rows.push(built);
+      }
+    }
+    return { rows, capped };
+  },
+});
+
+// Privacy-safe support details for one person: account metadata, operator role, verification & Terms status,
+// sessions, privacy-safe config flags, full subscription + charges/topUps history, multi-month spend history,
+// paused/failed job labels, and per-user emails & admin log — never any workspace career content.
 export const personDetails = query({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId: person }) => {
     await requireOperator(ctx);
     const { user, workspaceId } = await personOf(ctx, person);
     const month = monthStart();
-    const [info, susp, sub, platform, authAccounts, invite, recentJobs] = await Promise.all([
+    const [
+      info,
+      susp,
+      op,
+      sub,
+      platform,
+      authAccounts,
+      sessions,
+      invite,
+      recentJobs,
+      charges,
+      topUps,
+      budget,
+      apiKeys,
+      driveConn,
+      githubInstalls,
+      mcpGrants,
+    ] = await Promise.all([
       account(ctx, workspaceId, month),
       suspensionOf(ctx, person),
+      operatorRow(ctx, person),
       ctx.db.query("subscriptions").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique(),
       platformRow(ctx),
       ctx.db.query("authAccounts").withIndex("userIdAndProvider", (q) => q.eq("userId", person)).collect(),
+      ctx.db.query("authSessions").withIndex("userId", (q) => q.eq("userId", person)).collect(),
       ctx.db
         .query("invites")
         .withIndex("by_accepted_user", (q) => q.eq("acceptedUserId", person))
         .first()
         .then((row) => row ?? (user.email ? inviteFor(ctx, user.email) : null)),
       ctx.db.query("jobs").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(40),
+      ctx.db.query("charges").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(25),
+      ctx.db.query("topUps").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).order("desc").take(25),
+      ctx.db.query("budgets").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique(),
+      ctx.db.query("apiKeys").withIndex("by_workspace_service", (q) => q.eq("workspaceId", workspaceId)).collect(),
+      ctx.db.query("driveConnections").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).first(),
+      ctx.db.query("githubInstalls").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).take(5),
+      ctx.db.query("mcpGrants").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).take(20),
     ]);
+
     const recentFailures = recentJobs
       .filter((j) => j.status === "failed")
       .slice(0, 5)
       .map((j) => ({ id: j._id, label: failedLabel(j.kind), at: j._creationTime }));
+    const activeJobs = recentJobs
+      .filter((j) => j.status === "failed" || j.status === "paused" || j.status === "running" || j.status === "queued")
+      .slice(0, 10)
+      .map((j) => ({ id: j._id, label: failedLabel(j.kind), status: j.status, at: j._creationTime }));
+
+    // Last 6 UTC months from adminTotals (never reads raw usage rows or purposes).
+    const monthlyHistory = [];
+    const baseDate = new Date(month);
+    for (let i = 0; i < 6; i++) {
+      const m = Date.UTC(baseDate.getUTCFullYear(), baseDate.getUTCMonth() - i, 1);
+      const totals = await money(ctx, workspaceId, m);
+      if (totals && (totals.calls > 0 || totals.margin.paidCents !== 0 || i === 0)) {
+        monthlyHistory.push({
+          month: m,
+          spentUsd: totals.spentUsd,
+          platformUsd: totals.platformUsd,
+          calls: totals.calls,
+          margin: totals.margin,
+        });
+      }
+    }
+
+    // Per-user email history via by_to index.
+    const normalizedEmail = user.email?.trim().toLowerCase();
+    const recentEmails = normalizedEmail
+      ? (await ctx.db.query("emails").withIndex("by_to", (q) => q.eq("to", normalizedEmail)).order("desc").take(15)).map((e) => ({
+          id: e._id,
+          at: e.at,
+          kind: e.kind,
+          subject: e.subject,
+          status: e.status,
+          error: e.error ?? null,
+        }))
+      : [];
+
+    // Per-user admin audit log via by_user & by_email indexes.
+    const byUserLogs = await ctx.db.query("adminLog").withIndex("by_user", (q) => q.eq("userId", person)).order("desc").take(20);
+    const byEmailLogs = normalizedEmail
+      ? await ctx.db.query("adminLog").withIndex("by_email", (q) => q.eq("email", normalizedEmail)).order("desc").take(20)
+      : [];
+    const logMap = new Map<string, Doc<"adminLog">>();
+    for (const r of [...byUserLogs, ...byEmailLogs]) logMap.set(r._id, r);
+    const combinedLogs = [...logMap.values()].sort((a, b) => b.at - a.at).slice(0, 20);
+    const actorNames: Record<string, string | null> = {};
+    for (const r of combinedLogs) if (r.by && !(r.by in actorNames)) actorNames[r.by] = (await ctx.db.get(r.by))?.name ?? null;
+    const recentLog = combinedLogs.map((r) => ({
+      id: r._id,
+      at: r.at,
+      action: r.action,
+      detail: r.detail ?? null,
+      amountUsd: r.amountUsd ?? null,
+      by: r.by ? (actorNames[r.by] ?? "An operator") : null,
+    }));
+
     const providers = [...new Set(authAccounts.map((a) => a.provider))];
     return {
       userId: user._id,
@@ -234,6 +459,13 @@ export const personDetails = query({
       status: (susp ? "suspended" : "active") as PersonStatus,
       suspendedAt: susp?.at ?? null,
       suspensionReason: susp?.reason ?? null,
+      operatorRole: (op?.role ?? null) as OperatorRole | null,
+      operatorNote: user.operatorNote ?? null,
+      emailVerified: user.emailVerificationTime !== undefined,
+      emailVerificationTime: user.emailVerificationTime ?? null,
+      termsAcceptedVersion: user.termsAcceptedVersion ?? null,
+      termsAcceptedAt: user.termsAcceptedAt ?? null,
+      activeSessions: sessions.length,
       invite: invite ? { invitedAt: invite._creationTime, acceptedAt: invite.acceptedAt ?? null, label: invite.label ?? null, note: invite.note ?? null } : null,
       plan: info?.plan ?? null,
       spentUsd: info?.spentUsd ?? null,
@@ -241,7 +473,34 @@ export const personDetails = query({
       margin: info?.margin ?? null,
       stripeCustomerId: sub?.stripe?.customerId ?? null,
       stripeLive: platform?.stripe?.live ?? false,
+      subscription: {
+        status: sub?.status ?? "active",
+        planId: sub?.planId ?? null,
+        overrideAllowanceUsd: sub?.allowanceUsd ?? null,
+        stripeCustomerId: sub?.stripe?.customerId ?? null,
+        stripeSubscriptionId: sub?.stripe?.subscriptionId ?? null,
+        periodEnd: sub?.stripe?.periodEnd ?? null,
+        cancelAt: sub?.stripe?.cancelAt ?? null,
+        billedCents: sub?.stripe?.billedCents ?? null,
+        billedInterval: sub?.stripe?.billedInterval ?? null,
+        disputed: !!sub?.stripe?.disputed,
+      },
+      charges: charges.map((c) => ({ id: c._id, kind: c.kind, cents: c.cents, feeCents: c.feeCents, stripeId: c.stripeId, at: c.at })),
+      topUps: topUps.map((t) => ({ id: t._id, usd: t.usd, sessionId: t.sessionId, at: t.at })),
+      config: {
+        ownBudgetAiUsd: budget?.aiMonthlyUsd ?? null,
+        ownBudgetApolloCredits: budget?.apolloMonthlyCredits ?? null,
+        apolloMode: budget?.apolloMode ?? null,
+        ownKeys: apiKeys.map((k) => ({ service: k.service, last4: k.last4, setAt: k.setAt })),
+        hasDrive: !!driveConn,
+        hasGithub: githubInstalls.length > 0,
+        mcpGrantCount: mcpGrants.length,
+      },
       recentFailures,
+      activeJobs,
+      monthlyHistory,
+      recentEmails,
+      recentLog,
     };
   },
 });
@@ -364,16 +623,41 @@ export const costByStep = action({
   },
 });
 
-// The log of operator actions, newest first, with who did each.
+// The log of operator actions, newest first, with who did each and optional text/action filter.
 export const log = query({
-  args: { paginationOpts: paginationOptsValidator },
-  handler: async (ctx, { paginationOpts }) => {
+  args: {
+    paginationOpts: paginationOptsValidator,
+    search: v.optional(v.string()),
+    action: v.optional(v.string()),
+  },
+  handler: async (ctx, { paginationOpts, search, action }) => {
     await requireOperator(ctx);
     const page = await ctx.db.query("adminLog").withIndex("by_at").order("desc")
       .paginate({ ...paginationOpts, numItems: Math.min(pageSize, paginationOpts.numItems), maximumRowsRead: 100 });
     const names: Record<string, string | null> = {};
     for (const r of page.page) if (r.by && !(r.by in names)) names[r.by] = (await ctx.db.get(r.by))?.name ?? null;
-    return { ...page, page: page.page.map((r) => ({ id: r._id, at: r.at, action: r.action, email: r.email, detail: r.detail ?? null, amountUsd: r.amountUsd ?? null, by: r.by ? (names[r.by] ?? "An operator") : null })) };
+    const q = search?.trim().toLowerCase() ?? "";
+    const filtered = page.page.filter((r) => {
+      if (action && action !== "all" && r.action !== action) return false;
+      if (q) {
+        const actor = r.by ? (names[r.by] ?? "an operator") : "cli";
+        if (![r.email, r.detail, r.action, actor].some((s) => s?.toLowerCase().includes(q))) return false;
+      }
+      return true;
+    });
+    return {
+      ...page,
+      page: filtered.map((r) => ({
+        id: r._id,
+        at: r.at,
+        action: r.action,
+        email: r.email,
+        userId: r.userId ?? null,
+        detail: r.detail ?? null,
+        amountUsd: r.amountUsd ?? null,
+        by: r.by ? (names[r.by] ?? "An operator") : null,
+      })),
+    };
   },
 });
 
@@ -429,7 +713,7 @@ export type SpendingReport = {
   margin: Margin;
   byPlan: ({ plan: string; people: number } & Margin)[];
   byStep: { step: string; model: string; usd: number; calls: number }[];
-  failed: { id: Id<"jobs">; kind: Doc<"jobs">["kind"]; label: string; name: string; at: number }[];
+  failed: { id: Id<"jobs">; userId: Id<"users">; kind: Doc<"jobs">["kind"]; label: string; name: string; at: number }[];
   near: { userId: Id<"users">; name: string; spentUsd: number; allowanceUsd: number }[];
   cancels: { count: number; more: boolean; since: number; error: string | null } | null;
 };
@@ -441,9 +725,9 @@ export const spending = action({
     const byPlan = new Map<string, { plan: string; people: number } & Margin>();
     const total: Margin = { paidCents: 0, aiCents: 0, feeCents: 0, marginCents: 0 };
     const near = [];
-    const totals = new Map<Id<"workspaces">, { name: string; calls: number; usd: number; platformUsd: number }>();
+    const totals = new Map<Id<"workspaces">, { userId: Id<"users">; name: string; calls: number; usd: number; platformUsd: number }>();
     for await (const { id, userId, name, plan, margin, platformUsd, allowanceUsd, calls, spentUsd } of accounts(ctx, month)) {
-      totals.set(id, { name, calls, usd: spentUsd, platformUsd });
+      totals.set(id, { userId, name, calls, usd: spentUsd, platformUsd });
       const row = byPlan.get(plan) ?? { plan, people: 0, paidCents: 0, aiCents: 0, feeCents: 0, marginCents: 0 };
       row.people++;
       for (const k of ["paidCents", "aiCents", "feeCents", "marginCents"] as const) {
@@ -476,9 +760,9 @@ export const spending = action({
     const since = Date.now() - WEEK_MS;
     const failed = [];
     for await (const { workspaceId, ...job } of pages((cursor) => ctx.runQuery(internal.adminPeople.failedPage, { cursor, since }))) {
-      const name = totals.get(workspaceId)?.name;
-      if (name === undefined) continue;
-      failed.push({ ...job, name });
+      const entry = totals.get(workspaceId);
+      if (!entry) continue;
+      failed.push({ ...job, userId: entry.userId, name: entry.name });
       if (failed.length === FAILED_SHOWN) break;
     }
     return {
@@ -521,7 +805,8 @@ export const invite = mutation({
     const address = normalEmail(email);
     if (await hasAccount(ctx, address)) throw new ConvexError(`${address} already has an account.`);
     const { id, token, again } = await openInvite(ctx, address, userId, { planId, allowanceUsd, note: trimmedNote });
-    await record(ctx, userId, again ? "inviteResent" : "invited", address, trimmedNote ? { detail: trimmedNote } : {});
+    const fromWaitlist = !again && !!(await ctx.db.query("waitlist").withIndex("by_email", (q) => q.eq("email", address)).first());
+    await record(ctx, userId, again ? "inviteResent" : fromWaitlist ? "waitlistInvited" : "invited", address, trimmedNote ? { detail: trimmedNote } : {});
     if (send) await ctx.scheduler.runAfter(0, internal.adminPeople.emailInvite, { email: address, token, by: userId });
     return { link: `/invite/${token}`, inviteId: id };
   },
@@ -619,7 +904,7 @@ async function personOf(ctx: QueryCtx, userId: Id<"users">) {
 export const setPlan = mutation({
   args: { userId: v.id("users"), planId: v.id("plans") },
   handler: async (ctx, { userId: person, planId }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "admin");
     const plan = await ctx.db.get(planId);
     if (!plan || plan.archived) throw new ConvexError("Choose a plan that’s on offer.");
     const { workspaceId, email } = await personOf(ctx, person);
@@ -632,7 +917,7 @@ export const setPlan = mutation({
 export const setAllowance = mutation({
   args: { userId: v.id("users"), allowanceUsd: v.union(v.number(), v.null()) },
   handler: async (ctx, { userId: person, allowanceUsd }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "admin");
     if (allowanceUsd !== null && !(Number.isFinite(allowanceUsd) && allowanceUsd >= 0)) throw new ConvexError("An allowance is a dollar amount, 0 or more.");
     const { workspaceId, email } = await personOf(ctx, person);
     await savePlanAllowance(ctx, workspaceId, allowanceUsd);
@@ -640,13 +925,117 @@ export const setAllowance = mutation({
   },
 });
 
+// Updates an active user's account metadata (name, email, or persistent operator note). Admin+.
+export const updateUser = mutation({
+  args: {
+    userId: v.id("users"),
+    name: v.optional(v.union(v.string(), v.null())),
+    email: v.optional(v.string()),
+    operatorNote: v.optional(v.union(v.string(), v.null())),
+  },
+  handler: async (ctx, { userId: person, name, email, operatorNote }) => {
+    const { userId } = await requireOperator(ctx, "admin");
+    const { user, email: beforeEmail } = await personOf(ctx, person);
+    const changes: string[] = [];
+    const patch: Partial<Doc<"users">> = {};
+    if (name !== undefined) {
+      const nextName = name?.trim() || undefined;
+      if (nextName !== user.name) {
+        patch.name = nextName;
+        changes.push(`name: ${nextName ?? "(cleared)"}`);
+      }
+    }
+    if (email !== undefined) {
+      const nextEmail = normalEmail(email);
+      if (!/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(nextEmail)) throw new ConvexError("That doesn’t look like an email address.");
+      if (nextEmail !== (user.email ?? "").trim().toLowerCase()) {
+        const clash = await ctx.db.query("users").withIndex("email", (q) => q.eq("email", nextEmail)).first();
+        if (clash && clash._id !== person) throw new ConvexError(`${nextEmail} is already used by another account.`);
+        patch.email = nextEmail;
+        changes.push(`email: ${nextEmail}`);
+      }
+    }
+    if (operatorNote !== undefined) {
+      const nextNote = operatorNote?.trim() || undefined;
+      if (nextNote !== user.operatorNote) {
+        patch.operatorNote = nextNote;
+        changes.push(nextNote ? "note updated" : "note cleared");
+      }
+    }
+    if (!changes.length) return;
+    await ctx.db.patch(person, patch);
+    await record(ctx, userId, "userUpdated", patch.email ?? beforeEmail, { userId: person, detail: changes.join(", ") });
+  },
+});
+
+// Updates only the persistent operator note on an active user (Support+).
+export const updateUserNote = mutation({
+  args: { userId: v.id("users"), note: v.union(v.string(), v.null()) },
+  handler: async (ctx, { userId: person, note }) => {
+    const { userId } = await requireOperator(ctx, "support");
+    const { email } = await personOf(ctx, person);
+    const nextNote = note?.trim() || undefined;
+    await ctx.db.patch(person, { operatorNote: nextNote });
+    await record(ctx, userId, "userUpdated", email, { userId: person, detail: nextNote ? `note: ${nextNote}` : "note cleared" });
+  },
+});
+
+// Marks a person's email as verified for support (unblocks free platform AI when GitHub/OAuth didn't return verified).
+export const verifyUserEmail = mutation({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId: person }) => {
+    const { userId } = await requireOperator(ctx, "support");
+    const { user, workspaceId, email } = await personOf(ctx, person);
+    if (user.emailVerificationTime !== undefined) return;
+    await ctx.db.patch(person, { emailVerificationTime: Date.now() });
+    await ctx.runMutation(internal.jobs.resumePaused, { workspaceId });
+    await record(ctx, userId, "emailVerified", email, { userId: person });
+  },
+});
+
+// Ends all active sessions for a person without suspending their account.
+export const signOutUser = mutation({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId: person }) => {
+    const { userId } = await requireOperator(ctx, "support");
+    const { email } = await personOf(ctx, person);
+    let count = 0;
+    for (const session of await ctx.db.query("authSessions").withIndex("userId", (q) => q.eq("userId", person)).collect()) {
+      for (const token of await ctx.db.query("authRefreshTokens").withIndex("sessionId", (q) => q.eq("sessionId", session._id)).collect()) await ctx.db.delete(token._id);
+      await ctx.db.delete(session._id);
+      count++;
+    }
+    await record(ctx, userId, "sessionsRevoked", email, { userId: person, detail: `${count} ${count === 1 ? "session" : "sessions"} ended` });
+    return { count };
+  },
+});
+
+// Grants complimentary AI top-up credit (carries over like a paid top-up). Support up to $50; Admin/Owner up to $500.
+export const grantCredit = mutation({
+  args: { userId: v.id("users"), usd: v.number(), reason: v.optional(v.string()) },
+  handler: async (ctx, { userId: person, usd, reason }) => {
+    const { userId, role } = await requireOperator(ctx, "support");
+    const maxUsd = role === "support" ? 50 : 500;
+    if (!Number.isFinite(usd) || usd <= 0 || usd > maxUsd) throw new ConvexError(`Grant between $1 and $${maxUsd} of AI credit.`);
+    const rounded = Math.round(usd * 100) / 100;
+    const { workspaceId, email } = await personOf(ctx, person);
+    const sessionId = `comp:${Date.now()}:${newInviteToken().slice(0, 8)}`;
+    await addTopUp(ctx, workspaceId, rounded, sessionId);
+    const trimmed = reason?.trim() || undefined;
+    await record(ctx, userId, "creditGranted", email, { userId: person, amountUsd: rounded, ...(trimmed ? { detail: trimmed } : {}) });
+    return { sessionId, usd: rounded };
+  },
+});
+
 // Suspends someone: they're signed out everywhere, can't sign in until restored, and their allowance on CareerBot's AI
-// is 0 meanwhile, so background work stops spending too. Their workspace is kept as it is.
+// is 0 meanwhile, so background work stops spending too. Their workspace is kept as it is. Refuses suspending self or
+// any operator.
 export const suspend = mutation({
   args: { userId: v.id("users"), reason: v.optional(v.string()) },
   handler: async (ctx, { userId: person, reason }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "admin");
     if (person === userId) throw new ConvexError("You can’t suspend yourself.");
+    if (await operatorRow(ctx, person)) throw new ConvexError("Revoke operator access before suspending this account.");
     const { workspaceId, email } = await personOf(ctx, person);
     if (await suspended(ctx, person)) return;
     const plan = await allowanceOf(ctx, workspaceId);
@@ -672,7 +1061,7 @@ export const suspend = mutation({
 export const restore = mutation({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId: person }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "admin");
     const { workspaceId, email } = await personOf(ctx, person);
     const rows = await ctx.db.query("suspensions").withIndex("by_user", (q) => q.eq("userId", person)).collect();
     if (!rows.length) return;
@@ -682,15 +1071,14 @@ export const restore = mutation({
   },
 });
 
-// Guarded operator account deletion: refuses self or another operator, requires typing the account's email, cancels
-// Stripe billing, ends sessions immediately, and deletes the workspace in the background.
+// Guarded operator account deletion: owner-only, refuses self or another operator, requires typing the account's email,
+// cancels Stripe billing, ends sessions immediately, and deletes the workspace in the background.
 export const deletePerson = mutation({
   args: { userId: v.id("users"), confirm: v.string() },
   handler: async (ctx, { userId: person, confirm }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "owner");
     if (person === userId) throw new ConvexError("You can’t delete your own account from People.");
-    if (await ctx.db.query("operators").withIndex("by_user", (q) => q.eq("userId", person)).unique())
-      throw new ConvexError("Revoke operator access from the Convex CLI before deleting this account.");
+    if (await operatorRow(ctx, person)) throw new ConvexError("Revoke operator access before deleting this account.");
     const { email } = await personOf(ctx, person);
     if (!email || confirm.trim().toLowerCase() !== email.trim().toLowerCase())
       throw new ConvexError(`Type ${email || "their email"} to confirm.`);

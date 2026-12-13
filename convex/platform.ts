@@ -45,14 +45,31 @@ export const settings = query({
     const month = await platformMonth(ctx, monthStart());
     const lastEmail = await ctx.db.query("emails").withIndex("by_at").order("desc").first();
     const envKey = !!process.env.PLATFORM_OPENROUTER_API_KEY?.trim() && month.limitUsd !== null;
+    const plans = await ctx.db.query("plans").withIndex("by_order").collect();
+    const publicPlans = plans.filter((pl) => pl.visibility === "public" && !pl.archived);
+    const defaultPlan = p?.defaultPlanId ? plans.find((pl) => pl._id === p.defaultPlanId) ?? null : null;
+    const openSignupPlan = defaultPlan && defaultPlan.visibility === "public" && !defaultPlan.archived ? defaultPlan : publicPlans[0] ?? null;
+    const unsyncedPublic = publicPlans.filter((pl) => !!pl.price && !pl.stripe?.priceId).map((pl) => pl.name);
     return {
       signups: p?.signups ?? "invite",
       defaultPlanId: p?.defaultPlanId ?? null,
+      openSignupPlanName: openSignupPlan?.name ?? null,
+      publicPlanCount: publicPlans.length,
+      unsyncedPublic,
       ai: p?.ai ? { last4: p.ai.last4, limitUsd: p.ai.limitUsd, from: "settings" as const } : envKey ? { last4: null, limitUsd: month.limitUsd!, from: "environment" as const } : null,
       spentUsd: month.spentUsd,
       email: { fromAddress: p?.email?.fromAddress ?? "hello@careerbot.dev", fromName: p?.email?.fromName ?? "CareerBot", replyTo: p?.email?.replyTo ?? null, canSend: canSend() },
       lastEmail: lastEmail ? { at: lastEmail.at, status: lastEmail.status, error: lastEmail.error ?? null } : null,
-      stripe: p?.stripe ? { last4: p.stripe.last4, live: p.stripe.live, accountName: p.stripe.accountName ?? null, accountId: p.stripe.accountId, listening: !!p.stripe.webhookId } : null,
+      stripe: p?.stripe
+        ? {
+            last4: p.stripe.last4,
+            live: p.stripe.live,
+            accountName: p.stripe.accountName ?? null,
+            accountId: p.stripe.accountId,
+            listening: !!p.stripe.webhookId,
+            automaticTax: !!p.stripe.automaticTax,
+          }
+        : null,
     };
   },
 });
@@ -60,9 +77,27 @@ export const settings = query({
 export const setSignups = mutation({
   args: { signups: v.union(v.literal("invite"), v.literal("waitlist"), v.literal("open")) },
   handler: async (ctx, { signups }) => {
-    const { userId } = await requireOperator(ctx);
-    await ctx.db.patch((await row(ctx))._id, { signups, at: Date.now() });
+    const { userId } = await requireOperator(ctx, "admin");
+    const p = await row(ctx);
+    await ctx.db.patch(p._id, { signups, at: Date.now() });
     await record(ctx, userId, "signupsSet", { invite: "Invite only", waitlist: "Waitlist, let in by hand", open: "Open" }[signups]);
+    if (signups === "open" && p.stripe) {
+      for (const pl of await ctx.db.query("plans").withIndex("by_order").collect()) {
+        if (pl.visibility === "public" && !pl.archived && pl.price && !pl.stripe?.priceId)
+          await ctx.scheduler.runAfter(0, internal.stripe.syncPlan, { planId: pl._id });
+      }
+    }
+  },
+});
+
+export const setStripeAutomaticTax = mutation({
+  args: { enabled: v.boolean() },
+  handler: async (ctx, { enabled }) => {
+    const { userId } = await requireOperator(ctx, "owner");
+    const p = await row(ctx);
+    if (!p.stripe) throw new ConvexError("Connect Stripe first.");
+    await ctx.db.patch(p._id, { stripe: { ...p.stripe, automaticTax: enabled || undefined }, at: Date.now() });
+    await record(ctx, userId, "platformSet", `Stripe automatic tax: ${enabled ? "on" : "off"}`);
   },
 });
 
@@ -70,7 +105,7 @@ export const setSignups = mutation({
 export const setAiKey = action({
   args: { key: v.string(), limitUsd: v.number() },
   handler: async (ctx, { key, limitUsd }): Promise<{ ok: true } | { ok: false; message: string }> => {
-    await ctx.runQuery(internal.platform.operator, {});
+    await ctx.runQuery(internal.platform.operator, { minRole: "owner" });
     const trimmed = key.trim();
     if (!trimmed) return { ok: false, message: "Paste CareerBot’s OpenRouter key." };
     if (!(Number.isFinite(limitUsd) && limitUsd > 0)) return { ok: false, message: "Set the most it spends a month, in dollars." };
@@ -81,13 +116,16 @@ export const setAiKey = action({
   },
 });
 
-// An action's caller check: the signed-in person is an operator (their id).
-export const operator = internalQuery({ args: {}, handler: async (ctx) => (await requireOperator(ctx)).userId });
+// An action's caller check: the signed-in person is an operator with at least minRole (returns their id).
+export const operator = internalQuery({
+  args: { minRole: v.optional(v.union(v.literal("owner"), v.literal("admin"), v.literal("support"))) },
+  handler: async (ctx, { minRole }) => (await requireOperator(ctx, minRole ?? "support")).userId,
+});
 
 export const storeAiKey = internalMutation({
   args: { sealed: v.string(), last4: v.string(), limitUsd: v.number() },
   handler: async (ctx, { sealed, last4, limitUsd }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "owner");
     await ctx.db.patch((await row(ctx))._id, { ai: { sealed, last4, limitUsd, setAt: Date.now() }, at: Date.now() });
     await record(ctx, userId, "platformSet", `CareerBot’s OpenRouter key (…${last4})`);
   },
@@ -96,7 +134,7 @@ export const storeAiKey = internalMutation({
 export const setAiLimit = mutation({
   args: { limitUsd: v.number() },
   handler: async (ctx, { limitUsd }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "owner");
     if (!(Number.isFinite(limitUsd) && limitUsd > 0)) throw new ConvexError("Set the most it spends a month, in dollars.");
     const p = await row(ctx);
     if (!p.ai) throw new ConvexError("Add CareerBot’s OpenRouter key first.");
@@ -110,7 +148,7 @@ export const setAiLimit = mutation({
 export const setEmail = mutation({
   args: { fromAddress: v.string(), fromName: v.string(), replyTo: v.union(v.string(), v.null()) },
   handler: async (ctx, { fromAddress, fromName, replyTo }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "owner");
     const address = fromAddress.trim().toLowerCase();
     if (!EMAIL.test(address) || !address.endsWith("@careerbot.dev")) throw new ConvexError("Send from an address at careerbot.dev.");
     if (!fromName.trim()) throw new ConvexError("Give the sender a name.");

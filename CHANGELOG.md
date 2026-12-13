@@ -2,6 +2,25 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.48.0 · 2026-12-13 — Launch billing safeguards, live site and People tools
+
+CareerBot closes its paid-plan billing gaps and switches the public website to live sign-up links and dynamic pricing when sign-ups open. Operators also gain a unified Waitlist tab, tiered roles and a full account detail panel in Settings, People.
+
+### New
+
+- **Settings:** Clicking a person in Settings, People now opens an interactive privacy-safe account panel with profile edits, active sessions and email verification. Operators can also inspect charges, top-ups, 6-month spending history and per-person emails or grant comp AI credits. ([Guide](https://careerbot.dev/docs/using/settings#account))
+- **Settings:** People in Settings adds a Waitlist tab with search, delivery status and removal. Operators can also manage Owner, Admin and Support roles in-app with last-owner and suspend safeguards. ([Guide](https://careerbot.dev/docs/using/settings#account))
+
+### Better
+
+- **Website:** Opening hosted sign-ups now switches the homepage, header, pricing and FAQ pages from waitlist prompts to live sign-up links with server-rendered dynamic pricing. Hosted accounts also record Terms of Service acceptance when signing in or when terms update. ([Guide](https://careerbot.dev/docs/using/settings#account))
+
+### Fixed
+
+- **Settings:** Paid plans now require active payment before AI runs (including own-key plans) and canceled subscriptions pause AI instead of falling back to Beta. Stripe checkout and webhooks also handle test-to-live switches, refunds, disputes and self-serve plan switching. ([Guide](https://careerbot.dev/docs/using/settings#account))
+
+All releases: https://careerbot.dev/changelog#v0.48.0
+
 ## 0.47.0 · 2026-12-12 — Invite preview cards, shareable links and People tools
 
 Sharing an invite link in iMessage or Slack now shows a dedicated CareerBot invitation card, and operators can generate single-use links without an email up front. Settings, People also adds member search, filters, account details and guarded deletion.

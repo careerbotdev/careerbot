@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useState } from "react";
 import { api } from "../../../../convex/_generated/api";
@@ -81,12 +81,21 @@ function topUpLeaves(usd: number, marginPct: number) {
 }
 
 export function PlansPane({ size, plans, open, onOpen }: { size: ScreenSize; plans: PlanList | undefined; open: string | null; onOpen: (plan: string | null) => void }) {
+  const reorder = useMutation(api.plans.reorder);
   if (open) {
     const plan = plans?.find((p) => p._id === open);
     if (open === "new" || plan) return <PlanEditor key={open} size={size} plan={plan ?? null} onDone={(id) => onOpen(id)} />;
   }
   const small = size === "small";
   const defaultName = plans?.find((p) => p.isDefault)?.name;
+  const move = (index: number, delta: -1 | 1) => {
+    if (!plans) return;
+    const target = index + delta;
+    if (target < 0 || target >= plans.length) return;
+    const ids = plans.map((p) => p._id);
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    void reorder({ ids }).then(() => toast({ message: "Plan order saved" }), (e: unknown) => failed(e, "Couldn’t reorder plans."));
+  };
   return (
     <SettingsPane
       title="Plans"
@@ -119,38 +128,53 @@ export function PlansPane({ size, plans, open, onOpen }: { size: ScreenSize; pla
             </div>
           )}
           <ul className="flex flex-col">
-            {plans.map((p) => (
-              <li key={p._id} className="border-b">
-                <button type="button" onClick={() => onOpen(p._id)} className={`flex w-full gap-4 py-2.5 text-left hover:bg-subtle ${small ? "flex-col gap-1" : "items-center"}`}>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="flex items-center gap-2 text-body-sm leading-body-sm font-medium text-text">
-                      {p.name}
-                      {p.isDefault && <StatusTag tone="info">Default</StatusTag>}
-                      {p.archived && <StatusTag tone="neutral">Archived</StatusTag>}
+            {plans.map((p, index) => {
+              const priceKey = p.price ? `${p.price.cents}/${p.price.interval}` : null;
+              const synced = !p.price || (!!p.stripe?.priceId && p.stripe.priceKey === priceKey);
+              return (
+                <li key={p._id} className="flex items-center gap-2 border-b">
+                  <button type="button" onClick={() => onOpen(p._id)} className={`flex min-w-0 flex-1 gap-4 py-2.5 text-left hover:bg-subtle ${small ? "flex-col gap-1" : "items-center"}`}>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex flex-wrap items-center gap-2 text-body-sm leading-body-sm font-medium text-text">
+                        {p.name}
+                        {p.isDefault && <StatusTag tone="info">Default</StatusTag>}
+                        {p.archived && <StatusTag tone="neutral">Archived</StatusTag>}
+                        {p.price && !p.archived && !synced && <StatusTag tone="caution">Not synced</StatusTag>}
+                      </span>
+                      <span className="truncate text-body-sm leading-body-sm text-muted">{p.visibility === "public" ? "Public · on the pricing page" : "Private"}</span>
                     </span>
-                    <span className="truncate text-body-sm leading-body-sm text-muted">{p.visibility === "public" ? "Public · on the pricing page" : "Private"}</span>
-                  </span>
-                  {small ? (
-                    <Text size="sm" muted>
-                      {planWords(p)}{p.people !== null && ` · ${p.people} ${p.people === 1 ? "person" : "people"}`}
-                    </Text>
-                  ) : (
-                    <>
-                      <span className="w-28 shrink-0 text-body-sm text-text">{p.price ? `${usd(p.price.cents / 100)} a ${p.price.interval}` : "Free"}</span>
-                      <span className="flex w-34 shrink-0 flex-col text-body-sm leading-body-sm">
-                        <span className="text-text">{p.ai.ownKey === "required" ? "None" : `${usd(p.ai.monthlyUsd)} a month`}</span>
-                        <span className="text-muted">{p.ai.ownKey === "required" ? "Paid with their key" : p.ai.startUsd ? `+ ${usd(p.ai.startUsd)} to get started` : "Pauses at the limit"}</span>
-                      </span>
-                      <span className="flex w-36 shrink-0 flex-col text-body-sm leading-body-sm">
-                        <span className="text-text">{p.models.choice === "any" ? "Any model" : p.models.choice === "listed" ? `From a list of ${p.models.listed.length}` : "Set by the plan"}</span>
-                        <span className="text-muted">Own key: {p.ai.ownKey}</span>
-                      </span>
-                      <span className="w-16 shrink-0 text-right text-body-sm text-text tabular-nums">{p.people ?? "…"}</span>
-                    </>
+                    {small ? (
+                      <Text size="sm" muted>
+                        {planWords(p)}{p.people !== null && ` · ${p.people} ${p.people === 1 ? "person" : "people"}`}
+                      </Text>
+                    ) : (
+                      <>
+                        <span className="w-28 shrink-0 text-body-sm text-text">{p.price ? `${usd(p.price.cents / 100)} a ${p.price.interval}` : "Free"}</span>
+                        <span className="flex w-34 shrink-0 flex-col text-body-sm leading-body-sm">
+                          <span className="text-text">{p.ai.ownKey === "required" ? "None" : `${usd(p.ai.monthlyUsd)} a month`}</span>
+                          <span className="text-muted">{p.ai.ownKey === "required" ? "Paid with their key" : p.ai.startUsd ? `+ ${usd(p.ai.startUsd)} to get started` : "Pauses at the limit"}</span>
+                        </span>
+                        <span className="flex w-36 shrink-0 flex-col text-body-sm leading-body-sm">
+                          <span className="text-text">{p.models.choice === "any" ? "Any model" : p.models.choice === "listed" ? `From a list of ${p.models.listed.length}` : "Set by the plan"}</span>
+                          <span className="text-muted">Own key: {p.ai.ownKey}</span>
+                        </span>
+                        <span className="w-16 shrink-0 text-right text-body-sm text-text tabular-nums">{p.people ?? "…"}</span>
+                      </>
+                    )}
+                  </button>
+                  {plans.length > 1 && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button size="sm" variant="ghost" disabled={index === 0} detail="Moves this plan earlier on Pricing and open sign-up." note="Free" onClick={() => move(index, -1)}>
+                        ↑
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={index === plans.length - 1} detail="Moves this plan later on Pricing and open sign-up." note="Free" onClick={() => move(index, 1)}>
+                        ↓
+                      </Button>
+                    </div>
                   )}
-                </button>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -164,9 +188,11 @@ function PlanEditor({ size, plan, onDone }: { size: ScreenSize; plan: Plan | nul
   const save = useMutation(api.plans.save);
   const archive = useMutation(api.plans.archive);
   const setDefault = useMutation(api.plans.setDefault);
+  const resync = useAction(api.stripe.resyncPlan);
   const { models: catalog } = useModelCatalog();
   const [d, setD] = useState<Draft>(() => (plan ? draftOf(plan) : blank()));
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const small = size === "small";
   const name = (id: string) => modelName(id, catalog);
   const set = <K extends keyof Draft>(k: K, value: Draft[K]) => setD((x) => ({ ...x, [k]: value }));
@@ -263,6 +289,56 @@ function PlanEditor({ size, plan, onDone }: { size: ScreenSize; plan: Plan | nul
               </>
             }
           />
+          {d.price && (
+            <SettingRow
+              title="Free trial"
+              line="Days before Stripe charges the first invoice. Set 0 for no trial."
+              control={
+                <NumberField
+                  label="Free trial"
+                  hideLabel
+                  unit="days"
+                  min={0}
+                  max={365}
+                  value={d.price.trialDays}
+                  onChange={(n) => d.price && set("price", { ...d.price, trialDays: Math.max(0, Math.round(n ?? 0)) })}
+                  className="w-28"
+                />
+              }
+            />
+          )}
+          {plan?.price && (
+            <SettingRow
+              title="Stripe sync"
+              line={
+                plan.stripe?.priceId && plan.stripe.priceKey === `${plan.price.cents}/${plan.price.interval}`
+                  ? `Synced (${plan.stripe.productId} · ${plan.stripe.priceId})`
+                  : "Not synced with Stripe yet. People can’t check out for this plan until it’s synced."
+              }
+              control={
+                <Button
+                  size="sm"
+                  loading={syncing}
+                  loadingLabel="Syncing"
+                  detail="Creates or updates this plan’s product and price in Stripe now."
+                  note="Free"
+                  onClick={async () => {
+                    setSyncing(true);
+                    try {
+                      await resync({ planId: plan._id });
+                      toast({ message: `${plan.name} synced to Stripe` });
+                    } catch (e) {
+                      failed(e, "Couldn’t sync with Stripe.");
+                    } finally {
+                      setSyncing(false);
+                    }
+                  }}
+                >
+                  Sync to Stripe
+                </Button>
+              }
+            />
+          )}
         </Rows>
       </section>
 

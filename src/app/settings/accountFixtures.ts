@@ -25,7 +25,11 @@ export function accountFixtures({ oauth = false, owner = true }: { oauth?: boole
   let people: Person[] = [person("sam", { owner: true, you: owner, lastSignInAt: now }), person("alex", { addedAt: now - 3 * DAY, you: !owner })];
   const temporary = (username: string) => ({ username, temporaryPassword: "maple-tide-4182" });
   return {
-    ...answer(api.users.me, () => (owner ? { name: "sam", email: null, provider: "password", username: "sam", owner: true } : { name: "alex", email: null, provider: "password", username: "alex", owner: false })),
+    ...answer(api.users.me, () =>
+      owner
+        ? { name: "sam", email: null, provider: "password", username: "sam", owner: true, termsAcceptedVersion: null, termsAcceptedAt: null, needsTermsAcceptance: false }
+        : { name: "alex", email: null, provider: "password", username: "alex", owner: false, termsAcceptedVersion: null, termsAcceptedAt: null, needsTermsAcceptance: false },
+    ),
     ...answer(api.workspaces.current, () => ({ id: "ws" as never, name: owner ? "sam" : "alex", demo: false, asOf: null })),
     ...answer(api.auth.signInMethods, () => (oauth ? ["password" as const, "google" as const, "github" as const] : ["password" as const])),
     ...answer(api.account.people, () => (owner ? people : null)),

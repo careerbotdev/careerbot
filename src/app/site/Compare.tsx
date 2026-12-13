@@ -4,9 +4,15 @@ import { OPEN_SOURCE } from "./words";
 // How it differs from the hosted version (the Website v4 — Pages boards, Open source): when, cost, running it and your
 // data, for a copy of your own and for the hosted version. From medium up a table, its rows between hairlines; on a
 // phone each row is a group, the two versions under its name.
-export function Compare() {
+export function Compare({ open = false }: { open?: boolean }) {
   const { compare } = OPEN_SOURCE;
   const [own, hosted] = compare.columns;
+  const rows = compare.rows.map((r) => {
+    if (!open) return r;
+    if (r.label === "When") return { ...r, hosted: "Available now. Sign up at careerbot.dev." };
+    if (r.label === "Cost") return { ...r, hosted: "Paid monthly or yearly plans, with AI included or your own key. See Pricing." };
+    return r;
+  });
   return (
     <Section className="pb-22 md:pb-36" inner="flex flex-col gap-6 md:gap-12">
       <h2 className="max-w-250 text-site-section-sm leading-site-section-sm tracking-site-section-sm font-semibold lg:text-site-section lg:leading-site-section lg:tracking-site-section">
@@ -24,7 +30,7 @@ export function Compare() {
           </tr>
         </thead>
         <tbody>
-          {compare.rows.map((r) => (
+          {rows.map((r) => (
             <tr key={r.label} className="border-t border-border align-top">
               <th scope="row" className="py-6 pr-6 text-site-body-lg-sm leading-site-body-lg-sm font-semibold">
                 {r.label}
@@ -36,7 +42,7 @@ export function Compare() {
         </tbody>
       </table>
       <div className="flex flex-col border-b border-border md:hidden">
-        {compare.rows.map((r) => (
+        {rows.map((r) => (
           <div key={r.label} className="flex flex-col gap-2.5 border-t border-border pt-4.5 pb-5">
             <h3 className="text-site-question-sm leading-site-question-sm font-semibold">{r.label}</h3>
             <dl className="flex flex-col gap-2.5">

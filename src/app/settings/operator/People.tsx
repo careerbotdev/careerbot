@@ -10,13 +10,11 @@ import { dollars } from "../../../../convex/prices";
 import { Button } from "@/components/Button";
 import { Checkbox } from "@/components/Checkbox";
 import { Dialog } from "@/components/Dialog";
-import { ExternalLink } from "@/components/ExternalLink";
 import { Field, Input } from "@/components/Field";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NumberField } from "@/components/NumberField";
 import type { ScreenSize } from "@/components/Panes";
 import { ProgressBar } from "@/components/Progress";
-import { Properties, Property } from "@/components/Properties";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Select } from "@/components/Select";
 import { StatusTag, type StatusTone } from "@/components/StatusTag";
@@ -26,6 +24,7 @@ import { day } from "../../pursuits/dates";
 import { usd } from "../Budgets";
 import { SettingsPane } from "../ui";
 import { MarginFigure } from "./Monitoring";
+import { PersonDetailPane } from "./PersonDetail";
 
 // People (Settings, an operator section): everyone with a workspace or an invite, with search and status/plan filters,
 // their plan, where their invite stands, when they were last active, their AI this month against their allowance and
@@ -38,7 +37,10 @@ export type People = FunctionReturnType<typeof api.adminPeople.people>["page"];
 export type Person = People[number];
 export type PlanList = (FunctionReturnType<typeof api.plans.list>["page"][number] & { people: number | null })[];
 
-type FilterStatus = "all" | "active" | "suspended" | "payment" | "invited" | "expired" | "revoked";
+type FilterStatus = "all" | "active" | "suspended" | "payment" | "operators" | "invited" | "expired" | "revoked";
+type PeopleTab = "people" | "waitlist";
+type WaitlistFilter = "all" | "waiting" | "emailed" | "failed" | "invited" | "joined";
+type WaitlistSourceFilter = "all" | "site" | "sign-in";
 
 const STATUS: Record<Person["status"], { label: string; tone: StatusTone }> = {
   active: { label: "Active", tone: "good" },
@@ -53,10 +55,22 @@ const STATUS_OPTIONS: { value: FilterStatus; label: string }[] = [
   { value: "active", label: "Active" },
   { value: "suspended", label: "Suspended" },
   { value: "payment", label: "Payment needed" },
+  { value: "operators", label: "Operators" },
   { value: "invited", label: "Invited" },
   { value: "expired", label: "Expired" },
   { value: "revoked", label: "Withdrawn" },
 ];
+
+const WAITLIST_TONE: Record<string, { label: string; tone: StatusTone }> = {
+  waiting: { label: "Waiting", tone: "info" },
+  sending: { label: "Sending", tone: "caution" },
+  emailed: { label: "Emailed", tone: "good" },
+  failed: { label: "Email failed", tone: "problem" },
+  invited: { label: "Invited", tone: "neutral" },
+  joined: { label: "Joined", tone: "good" },
+};
+
+const ROLE_LABEL: Record<string, string> = { owner: "Owner", admin: "Admin", support: "Support" };
 
 export const failed = (e: unknown, fallback: string) => toast({ message: e instanceof ConvexError ? String(e.data) : fallback, icon: "failed" });
 const linkOf = (path: string) => `${location.origin}${path}`;
@@ -66,27 +80,50 @@ export const copyLink = (path: string, message: string) =>
     () => toast({ message: `Couldn’t copy it. The link is ${linkOf(path)}`, icon: "failed" }),
   );
 
-const when = (at: number) => new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-
 // A plan in a sentence: its AI and price ("$10 of AI a month · free").
 export const planWords = (p: Pick<PlanList[number], "ai" | "price">) =>
   [p.ai.ownKey === "required" ? "Their own key" : `${usd(p.ai.monthlyUsd)} of AI a month`, p.price ? `${usd(p.price.cents / 100)} a ${p.price.interval}` : "free"].join(" · ");
 
-export function PeoplePane({ size, plans }: { size: ScreenSize; plans: PlanList | undefined }) {
+export function PeoplePane({
+  size,
+  plans,
+  openPerson,
+  initialTab,
+  onOpenPerson,
+}: {
+  size: ScreenSize;
+  plans: PlanList | undefined;
+  openPerson?: string | null;
+  initialTab?: PeopleTab;
+  onOpenPerson?: (person: string | null) => void;
+}) {
+  const [tab, setTab] = useState<PeopleTab>(initialTab ?? "people");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<FilterStatus>("all");
   const [planFilter, setPlanFilter] = useState<string>("all");
+  const [waitlistStatus, setWaitlistStatus] = useState<WaitlistFilter>("all");
+  const [waitlistSource, setWaitlistSource] = useState<WaitlistSourceFilter>("all");
   const filtering = search.trim().length > 0 || statusFilter !== "all" || planFilter !== "all";
 
   const members = usePaginatedQuery(api.adminPeople.people, { invites: false }, { initialNumItems: 25 });
   const invites = usePaginatedQuery(api.adminPeople.people, { invites: true }, { initialNumItems: 25 });
   const filtered = useQuery(
     api.adminPeople.findPeople,
-    filtering
+    tab === "people" && filtering
       ? {
           ...(search.trim() ? { search: search.trim() } : {}),
           status: statusFilter,
           ...(planFilter !== "all" ? { planId: planFilter as Id<"plans"> } : {}),
+        }
+      : "skip",
+  );
+  const waitlist = useQuery(
+    api.adminPeople.findWaitlist,
+    tab === "waitlist"
+      ? {
+          ...(search.trim() ? { search: search.trim() } : {}),
+          status: waitlistStatus,
+          source: waitlistSource,
         }
       : "skip",
   );
@@ -96,14 +133,47 @@ export function PeoplePane({ size, plans }: { size: ScreenSize; plans: PlanList 
   const restore = useMutation(api.adminPeople.restore);
   const resend = useMutation(api.adminPeople.resendInvite);
   const revoke = useMutation(api.adminPeople.revokeInvite);
+  const removeWaitlist = useMutation(api.waitlist.removeEntry);
+  const saveWaitlistNote = useMutation(api.waitlist.updateNote);
 
   const [allowanceFor, setAllowanceFor] = useState<Person | null>(null);
-  const [planFor, setPlanFor] = useState<Person | null>(null);
+  const [planFor, setPlanFor] = useState<{ person: Person; hasStripeSub: boolean } | null>(null);
   const [detailsFor, setDetailsFor] = useState<Person | null>(null);
   const [suspendFor, setSuspendFor] = useState<Person | null>(null);
   const [deleteFor, setDeleteFor] = useState<Person | null>(null);
   const [editInviteFor, setEditInviteFor] = useState<Person | null>(null);
-  const [inviting, setInviting] = useState(false);
+  const [inviting, setInviting] = useState<string | true | false>(false);
+  const [editingWaitlist, setEditingWaitlist] = useState<{ id: Id<"waitlist">; email: string; note: string } | null>(null);
+
+  const onOffer = (plans ?? []).filter((p) => !p.archived);
+  const activeDetailId = (openPerson as Id<"users"> | null) ?? detailsFor?.userId ?? null;
+  if (activeDetailId) {
+    return (
+      <>
+        <PersonDetailPane
+          size={size}
+          userId={activeDetailId}
+          onChangePlan={(person, hasStripeSub) => setPlanFor({ person, hasStripeSub })}
+          onSetAllowance={(person) => setAllowanceFor(person)}
+          onSuspend={(person) => setSuspendFor(person)}
+          onDelete={(person) => setDeleteFor(person)}
+        />
+        {allowanceFor && <AllowanceDialog person={allowanceFor} onClose={() => setAllowanceFor(null)} />}
+        {planFor && <PlanDialog person={planFor.person} plans={onOffer} hasStripeSub={planFor.hasStripeSub} onClose={() => setPlanFor(null)} />}
+        {suspendFor && <SuspendDialog person={suspendFor} onClose={() => setSuspendFor(null)} />}
+        {deleteFor && (
+          <DeletePersonDialog
+            person={deleteFor}
+            onClose={() => {
+              setDeleteFor(null);
+              if (openPerson) onOpenPerson?.(null);
+              else setDetailsFor(null);
+            }}
+          />
+        )}
+      </>
+    );
+  }
 
   const small = size === "small";
   const shownAccounts = filtering ? (filtered?.accounts ?? []) : members.results;
@@ -111,7 +181,6 @@ export function PeoplePane({ size, plans }: { size: ScreenSize; plans: PlanList 
   const spent = shownAccounts.reduce((n, p) => n + (p.spentUsd ?? 0), 0);
   const margin = shownAccounts.reduce((n, p) => n + (p.margin?.marginCents ?? 0), 0);
   const ready = shownAccounts.every((p) => p.margin !== null);
-  const onOffer = (plans ?? []).filter((p) => !p.archived);
 
   const menu = (p: Person): MenuEntry[] => {
     const who = p.name ?? p.email ?? (p.claimable ? "Shareable link" : "them");
@@ -166,11 +235,12 @@ export function PeoplePane({ size, plans }: { size: ScreenSize; plans: PlanList 
       ];
     }
     const userId = p.userId;
+    const openDetails = () => (onOpenPerson ? onOpenPerson(userId) : setDetailsFor(p));
     return [
-      { label: "View details", detail: `Shows ${who}’s account status, sign-in methods, billing link and recent failed jobs. Never shows workspace content.`, note: "Free", onSelect: () => setDetailsFor(p) },
+      { label: "Manage person", detail: `Opens ${who}’s account, permissions, billing, credits, usage and audit trail.`, note: "Free", onSelect: openDetails },
       ...(p.plan && p.status !== "suspended"
         ? [
-            { label: "Change plan", detail: `Moves ${who} to another plan. An allowance set for them alone stays.`, note: "Free", onSelect: () => setPlanFor(p) },
+            { label: "Change plan", detail: `Moves ${who} to another plan. An allowance set for them alone stays.`, note: "Free", onSelect: () => setPlanFor({ person: p, hasStripeSub: false }) },
             { label: "Set allowance", detail: `${who}’s monthly AI on CareerBot’s key, for them alone.`, note: "Free", onSelect: () => setAllowanceFor(p) },
           ]
         : []),
@@ -199,7 +269,7 @@ export function PeoplePane({ size, plans }: { size: ScreenSize; plans: PlanList 
     {
       label: "Accounts",
       rows: shownAccounts,
-      show: !filtering || statusFilter === "all" || statusFilter === "active" || statusFilter === "suspended" || statusFilter === "payment",
+      show: !filtering || statusFilter === "all" || statusFilter === "active" || statusFilter === "suspended" || statusFilter === "payment" || statusFilter === "operators",
       more: !filtering && members.status !== "Exhausted" ? { loading: members.status !== "CanLoadMore", onMore: () => members.loadMore(25) } : null,
     },
     {
@@ -221,6 +291,111 @@ export function PeoplePane({ size, plans }: { size: ScreenSize; plans: PlanList 
         </Button>
       }
     >
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+        <SegmentedControl
+          label="People view"
+          hideLabel
+          value={tab}
+          onChange={(v) => setTab(v as PeopleTab)}
+          options={[
+            { value: "people", label: "Accounts & Invitations" },
+            { value: "waitlist", label: "Waitlist" },
+          ]}
+        />
+      </div>
+
+      {tab === "waitlist" ? (
+        <section aria-label="Waitlist" className="flex flex-col">
+          <div className="flex flex-wrap items-center gap-2 pb-4">
+            <div className="min-w-48 flex-1">
+              <Input aria-label="Search waitlist" placeholder="Search waitlist by email or note…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
+            <Select
+              label="Waitlist status"
+              value={waitlistStatus}
+              onChange={(v) => setWaitlistStatus(v as WaitlistFilter)}
+              options={[
+                { value: "all", label: "All states" },
+                { value: "waiting", label: "Waiting" },
+                { value: "emailed", label: "Emailed" },
+                { value: "failed", label: "Email failed" },
+                { value: "invited", label: "Invited" },
+                { value: "joined", label: "Joined" },
+              ]}
+            />
+            <Select
+              label="Source"
+              value={waitlistSource}
+              onChange={(v) => setWaitlistSource(v as WaitlistSourceFilter)}
+              options={[
+                { value: "all", label: "All sources" },
+                { value: "site", label: "careerbot.dev" },
+                { value: "sign-in", label: "Tried to sign in" },
+              ]}
+            />
+          </div>
+          {waitlist?.capped && (
+            <Text size="sm" muted className="pb-3">
+              Showing matches from the 200 most recent waitlist entries. Enter an exact email to find older entries.
+            </Text>
+          )}
+          {!waitlist ? (
+            <Text size="sm" muted className="py-2">Loading waitlist…</Text>
+          ) : waitlist.rows.length === 0 ? (
+            <Text size="sm" muted className="py-2">No matching waitlist entries.</Text>
+          ) : (
+            <ul aria-label="Waitlist entries" className="flex flex-col border-b">
+              {waitlist.rows.map((w) => {
+                const badge = WAITLIST_TONE[w.state] ?? WAITLIST_TONE.waiting;
+                return (
+                  <li key={w.id} className="flex flex-wrap items-center gap-3 border-t py-2.5">
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex flex-wrap items-center gap-2 text-body-sm leading-body-sm font-medium text-text">
+                        <span className="truncate">{w.email}</span>
+                        <StatusTag tone={badge.tone}>{badge.label}</StatusTag>
+                      </span>
+                      <span className="truncate text-body-sm leading-body-sm text-muted">
+                        {[
+                          w.source === "sign-in" ? "Tried to sign in" : "From careerbot.dev",
+                          `Joined ${day(w.at)}`,
+                          w.emailedAt ? `Emailed ${day(w.emailedAt)}` : null,
+                          w.note,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {(w.state === "waiting" || w.state === "emailed" || w.state === "failed") && (
+                        <Button size="sm" detail={`Invites ${w.email} on a plan you choose.`} note="Free" onClick={() => setInviting(w.email)}>
+                          Invite
+                        </Button>
+                      )}
+                      <Button size="sm" variant="ghost" detail={`Edits the internal operator note for ${w.email}.`} note="Free" onClick={() => setEditingWaitlist({ id: w.id, email: w.email, note: w.note ?? "" })}>
+                        Note
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        detail={`Removes ${w.email} from the waitlist.`}
+                        note="Free"
+                        onClick={() =>
+                          void removeWaitlist({ id: w.id }).then(
+                            () => toast({ message: `Removed ${w.email} from waitlist` }),
+                            (e: unknown) => failed(e, "Couldn’t remove from waitlist."),
+                          )
+                        }
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      ) : (
       <section aria-label="People" className="flex flex-col">
         <div className="flex flex-wrap items-center gap-2 pb-4">
           <div className="min-w-48 flex-1">
@@ -293,7 +468,12 @@ export function PeoplePane({ size, plans }: { size: ScreenSize; plans: PlanList 
               <ul aria-label={group.label} className="flex flex-col">
                 {group.rows.map((p) => (
                   <li key={p.key} className="border-b">
-                    <PersonRow person={p} small={small} menu={menu(p)} />
+                    <PersonRow
+                      person={p}
+                      small={small}
+                      menu={menu(p)}
+                      onOpen={p.userId ? () => (onOpenPerson ? onOpenPerson(p.userId!) : setDetailsFor(p)) : undefined}
+                    />
                   </li>
                 ))}
               </ul>
@@ -306,18 +486,47 @@ export function PeoplePane({ size, plans }: { size: ScreenSize; plans: PlanList 
           </div>
         ))}
       </section>
-      {inviting && <InviteDialog plans={onOffer} onClose={() => setInviting(false)} />}
+      )}
+      {inviting && <InviteDialog plans={onOffer} email={typeof inviting === "string" ? inviting : undefined} onClose={() => setInviting(false)} />}
       {editInviteFor && <EditInviteDialog person={editInviteFor} plans={onOffer} onClose={() => setEditInviteFor(null)} />}
-      {detailsFor && <PersonDetailsDialog person={detailsFor} onClose={() => setDetailsFor(null)} />}
+      {editingWaitlist && (
+        <Dialog
+          open
+          onOpenChange={(o) => !o && setEditingWaitlist(null)}
+          title={`Waitlist note for ${editingWaitlist.email}`}
+          footer={
+            <Button
+              variant="primary"
+              detail="Saves the internal operator note on this waitlist entry."
+              note="Free"
+              onClick={() =>
+                void saveWaitlistNote({ id: editingWaitlist.id, note: editingWaitlist.note.trim() || null }).then(
+                  () => {
+                    toast({ message: "Waitlist note saved", icon: "done" });
+                    setEditingWaitlist(null);
+                  },
+                  (e: unknown) => failed(e, "Couldn’t save note."),
+                )
+              }
+            >
+              Save note
+            </Button>
+          }
+        >
+          <Field label="Operator note">
+            {(p) => <Input {...p} autoComplete="off" placeholder="Only visible to operators" value={editingWaitlist.note} onChange={(e) => setEditingWaitlist({ ...editingWaitlist, note: e.target.value })} />}
+          </Field>
+        </Dialog>
+      )}
       {allowanceFor && <AllowanceDialog person={allowanceFor} onClose={() => setAllowanceFor(null)} />}
-      {planFor && <PlanDialog person={planFor} plans={onOffer} onClose={() => setPlanFor(null)} />}
+      {planFor && <PlanDialog person={planFor.person} plans={onOffer} hasStripeSub={planFor.hasStripeSub} onClose={() => setPlanFor(null)} />}
       {suspendFor && <SuspendDialog person={suspendFor} onClose={() => setSuspendFor(null)} />}
       {deleteFor && <DeletePersonDialog person={deleteFor} onClose={() => setDeleteFor(null)} />}
     </SettingsPane>
   );
 }
 
-function PersonRow({ person: p, small, menu }: { person: Person; small: boolean; menu: MenuEntry[] }) {
+function PersonRow({ person: p, small, menu, onOpen }: { person: Person; small: boolean; menu: MenuEntry[]; onOpen?: () => void }) {
   const status = STATUS[p.status];
   const title = p.name ?? p.email ?? (p.claimable ? "Shareable link" : "Someone");
   const inviteParts = !p.userId
@@ -357,7 +566,14 @@ function PersonRow({ person: p, small, menu }: { person: Person; small: boolean;
       <div className="flex items-start gap-3 py-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-body-md leading-body-md font-medium text-text">{title}</span>
+            {onOpen ? (
+              <button type="button" onClick={onOpen} className="min-w-0 flex-1 truncate text-left text-body-md leading-body-md font-medium text-text hover:underline">
+                {title}
+              </button>
+            ) : (
+              <span className="min-w-0 flex-1 truncate text-body-md leading-body-md font-medium text-text">{title}</span>
+            )}
+            {p.operatorRole && <StatusTag tone="info">{ROLE_LABEL[p.operatorRole] ?? p.operatorRole}</StatusTag>}
             <StatusTag tone={status.tone}>{status.label}</StatusTag>
           </div>
           <Text size="sm" muted>
@@ -377,7 +593,16 @@ function PersonRow({ person: p, small, menu }: { person: Person; small: boolean;
   return (
     <div className="flex items-center gap-4 py-2.5">
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-body-sm leading-body-sm font-medium text-text">{title}</span>
+        <span className="flex items-center gap-2">
+          {onOpen ? (
+            <button type="button" onClick={onOpen} className="truncate text-left text-body-sm leading-body-sm font-medium text-text hover:underline">
+              {title}
+            </button>
+          ) : (
+            <span className="truncate text-body-sm leading-body-sm font-medium text-text">{title}</span>
+          )}
+          {p.operatorRole && <StatusTag tone="info">{ROLE_LABEL[p.operatorRole] ?? p.operatorRole}</StatusTag>}
+        </span>
         {sub && <span className="truncate text-body-sm leading-body-sm text-muted">{sub}</span>}
       </div>
       <span className="flex w-36 shrink-0 flex-col text-body-sm leading-body-sm">
@@ -599,73 +824,7 @@ function EditInviteDialog({ person, plans, onClose }: { person: Person; plans: P
   );
 }
 
-function PersonDetailsDialog({ person, onClose }: { person: Person; onClose: () => void }) {
-  const details = useQuery(api.adminPeople.personDetails, { userId: person.userId as Id<"users"> });
-  const who = person.name ?? person.email ?? "Account";
-  const stripeUrl = details?.stripeCustomerId
-    ? `https://dashboard.stripe.com${details.stripeLive ? "" : "/test"}/customers/${details.stripeCustomerId}`
-    : null;
-  const providerLabel = (p: string) => (p === "google" ? "Google" : p === "github" ? "GitHub" : p === "password" ? "Password" : p);
-  return (
-    <Dialog
-      open
-      onOpenChange={(o) => !o && onClose()}
-      title={who}
-      wide
-      footer={
-        <Button detail="Closes this dialog." note="Free" onClick={onClose}>
-          Done
-        </Button>
-      }
-    >
-      {!details ? (
-        <Text size="sm" muted>Loading details…</Text>
-      ) : (
-        <div className="flex flex-col gap-5">
-          <Properties columns={2}>
-            <Property label="Email">{details.email ?? "—"}</Property>
-            <Property label="Status">
-              <StatusTag tone={STATUS[details.status].tone}>{STATUS[details.status].label}</StatusTag>
-            </Property>
-            <Property label="Joined">{when(details.joinedAt)}</Property>
-            <Property label="Last active">{details.lastActive ? when(details.lastActive) : "Not active yet"}</Property>
-            <Property label="Sign-in">{details.providers.length ? details.providers.map(providerLabel).join(", ") : "—"}</Property>
-            <Property label="Plan">{details.plan?.planName ?? "—"}</Property>
-            {stripeUrl && (
-              <Property label="Billing">
-                <ExternalLink href={stripeUrl} label="Open customer in Stripe" />
-              </Property>
-            )}
-            {details.invite?.note && <Property label="Invite note">{details.invite.note}</Property>}
-            {details.suspendedAt && (
-              <Property label="Suspended">
-                {when(details.suspendedAt)}
-                {details.suspensionReason ? ` · ${details.suspensionReason}` : ""}
-              </Property>
-            )}
-          </Properties>
-          <section className="flex flex-col gap-2 border-t pt-4">
-            <h4 className="text-label leading-label font-medium text-muted">Recent failed background work</h4>
-            {details.recentFailures.length === 0 ? (
-              <Text size="sm" muted>No recent failures.</Text>
-            ) : (
-              <ul className="flex flex-col border-b">
-                {details.recentFailures.map((f) => (
-                  <li key={f.id} className="flex items-center justify-between gap-3 border-t py-2 text-body-sm leading-body-sm">
-                    <span className="truncate font-medium text-text">{f.label}</span>
-                    <span className="shrink-0 text-muted tabular-nums">{when(f.at)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      )}
-    </Dialog>
-  );
-}
-
-function SuspendDialog({ person, onClose }: { person: Person; onClose: () => void }) {
+export function SuspendDialog({ person, onClose }: { person: Person; onClose: () => void }) {
   const suspend = useMutation(api.adminPeople.suspend);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
@@ -710,7 +869,7 @@ function SuspendDialog({ person, onClose }: { person: Person; onClose: () => voi
   );
 }
 
-function DeletePersonDialog({ person, onClose }: { person: Person; onClose: () => void }) {
+export function DeletePersonDialog({ person, onClose }: { person: Person; onClose: () => void }) {
   const remove = useMutation(api.adminPeople.deletePerson);
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string>();
@@ -760,7 +919,7 @@ function DeletePersonDialog({ person, onClose }: { person: Person; onClose: () =
   );
 }
 
-function AllowanceDialog({ person, onClose }: { person: Person; onClose: () => void }) {
+export function AllowanceDialog({ person, onClose }: { person: Person; onClose: () => void }) {
   const save = useMutation(api.adminPeople.setAllowance);
   const [amount, setAmount] = useState<number | null>(person.plan?.allowanceUsd ?? null);
   const [saving, setSaving] = useState(false);
@@ -805,7 +964,7 @@ function AllowanceDialog({ person, onClose }: { person: Person; onClose: () => v
   );
 }
 
-function PlanDialog({ person, plans, onClose }: { person: Person; plans: PlanList; onClose: () => void }) {
+export function PlanDialog({ person, plans, hasStripeSub = false, onClose }: { person: Person; plans: PlanList; hasStripeSub?: boolean; onClose: () => void }) {
   const save = useMutation(api.adminPeople.setPlan);
   const [planId, setPlanId] = useState<string | undefined>(person.plan?.planId ?? undefined);
   const [saving, setSaving] = useState(false);
@@ -836,6 +995,11 @@ function PlanDialog({ person, plans, onClose }: { person: Person; plans: PlanLis
     >
       <div className="flex flex-col gap-3">
         <Select label="Plan" value={planId} onChange={setPlanId} options={plans.map((p) => ({ value: p._id, label: `${p.name} · ${planWords(p)}` }))} className="w-full" />
+        {hasStripeSub && (
+          <p className="text-body-sm leading-body-sm text-caution-text">
+            Heads up: this account has an active Stripe subscription. Changing their plan here updates CareerBot only; update or cancel their subscription in Stripe so webhooks don’t revert it.
+          </p>
+        )}
         <Text size="sm" muted>
           A paid plan asks them to pay before its AI starts.
         </Text>

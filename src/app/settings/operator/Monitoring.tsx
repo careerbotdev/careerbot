@@ -1,7 +1,12 @@
 "use client";
 
-import { useAction, usePaginatedQuery } from "convex/react";
+import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import Link from "next/link";
+import { useState } from "react";
 import { Button } from "@/components/Button";
+import { Input } from "@/components/Field";
+import { Select } from "@/components/Select";
+import { toast } from "@/components/Toast";
 import { useReport } from "./reports";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
@@ -48,6 +53,9 @@ export function MarginFigure({ margin, who, className = "" }: { margin: Margin; 
 
 export function SpendingPane({ size }: { size: ScreenSize }) {
   const { value: spending, control } = useReport(useAction(api.adminPeople.spending), "this month’s spending");
+  const { value: stepDist, control: distControl } = useReport(useAction(api.adminPeople.costByStep), "cost per person");
+  const pendingCancels = useQuery(api.billingCancels.listPending);
+  const retryCancel = useMutation(api.billingCancels.retryNow);
   const small = size === "small";
   const looks = (spending?.failed.length ?? 0) + (spending?.near.length ?? 0) + (spending?.cancels ? 1 : 0);
   return (
@@ -73,43 +81,69 @@ export function SpendingPane({ size }: { size: ScreenSize }) {
             {looks > 0 && (
               <ul className="flex flex-col border-b">
                 {spending.cancels && (
-                  <li className="flex items-center gap-3 border-t py-2.5">
-                    <span aria-hidden="true" className="size-2 shrink-0 rounded-xs bg-red" />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-body-sm leading-body-sm font-medium text-text">
-                        {spending.cancels.count}{spending.cancels.more ? "+" : ""} Stripe {spending.cancels.count === 1 ? "subscription" : "subscriptions"} of deleted accounts still to cancel
-                      </span>
-                      <span className="truncate text-body-sm leading-body-sm text-muted">
-                        {spending.cancels.more ? "Including one since" : "Since"} {when(spending.cancels.since)}
-                        {spending.cancels.error ? ` · ${spending.cancels.error}` : ""}
-                      </span>
+                  <li className="flex flex-col gap-2 border-t py-2.5">
+                    <div className="flex items-center gap-3">
+                      <span aria-hidden="true" className="size-2 shrink-0 rounded-xs bg-red" />
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-body-sm leading-body-sm font-medium text-text">
+                          {spending.cancels.count}{spending.cancels.more ? "+" : ""} Stripe {spending.cancels.count === 1 ? "subscription" : "subscriptions"} of deleted accounts still to cancel
+                        </span>
+                        <span className="truncate text-body-sm leading-body-sm text-muted">
+                          {spending.cancels.more ? "Including one since" : "Since"} {when(spending.cancels.since)}
+                          {spending.cancels.error ? ` · ${spending.cancels.error}` : ""}
+                        </span>
+                      </div>
                     </div>
+                    {pendingCancels && pendingCancels.length > 0 && (
+                      <ul className="flex flex-col gap-1.5 pl-5">
+                        {pendingCancels.map((c) => (
+                          <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 text-body-sm leading-body-sm">
+                            <span className="min-w-0 truncate font-mono text-label text-muted">
+                              {c.subscriptionId} ({c.tries} {c.tries === 1 ? "try" : "tries"}{c.lastError ? ` · ${c.lastError}` : ""})
+                            </span>
+                            <Button
+                              size="sm"
+                              detail={`Retries cancelling ${c.subscriptionId} with Stripe right now.`}
+                              note="Free"
+                              onClick={() =>
+                                void retryCancel({ id: c.id }).then(
+                                  () => toast({ message: `Retrying cancel for ${c.subscriptionId}` }),
+                                  () => toast({ message: "Couldn’t retry cancel.", icon: "failed" }),
+                                )
+                              }
+                            >
+                              Retry now
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </li>
                 )}
                 {spending.failed.map((j) => (
                   <li key={j.id} className="flex items-center gap-3 border-t py-2.5">
                     <span aria-hidden="true" className="size-2 shrink-0 rounded-xs bg-red" />
-                    <div className="flex min-w-0 flex-1 flex-col">
+                    <Link href={`/settings?section=people&person=${j.userId}`} className="flex min-w-0 flex-1 flex-col hover:underline">
                       <span className="truncate text-body-sm leading-body-sm font-medium text-text">
                         {j.label} · {j.name}
                       </span>
                       <span className="truncate text-body-sm leading-body-sm text-muted">
                         {when(j.at)}
                       </span>
-                    </div>
+                    </Link>
                   </li>
                 ))}
                 {spending.near.map((p) => (
                   <li key={p.userId} className="flex items-center gap-3 border-t py-2.5">
                     <span aria-hidden="true" className="size-2 shrink-0 rounded-xs bg-caution" />
-                    <div className="flex min-w-0 flex-1 flex-col">
+                    <Link href={`/settings?section=people&person=${p.userId}`} className="flex min-w-0 flex-1 flex-col hover:underline">
                       <span className="truncate text-body-sm leading-body-sm font-medium text-text">
                         {p.name} has used {Math.round((100 * p.spentUsd) / p.allowanceUsd)}% of the allowance
                       </span>
                       <span className="truncate text-body-sm leading-body-sm text-muted tabular-nums">
                         {usd(p.spentUsd)} of {usd(p.allowanceUsd)}
                       </span>
-                    </div>
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -147,6 +181,29 @@ export function SpendingPane({ size }: { size: ScreenSize }) {
               </ul>
             </section>
           </div>
+          <section aria-label="Cost per person" className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-3">
+              <GroupHead label="Cost per person (median / p95)" />
+              {distControl}
+            </div>
+            {stepDist && (
+              <>
+                <Text size="sm" muted>
+                  Overall across {stepDist.person.people} active {stepDist.person.people === 1 ? "person" : "people"}: median {usd(stepDist.person.medianUsd)} · p95 {usd(stepDist.person.p95Usd)} · total {usd(stepDist.person.totalUsd)}
+                </Text>
+                <ul className="flex flex-col border-b">
+                  {stepDist.steps.map((s) => (
+                    <li key={s.step} className="flex flex-wrap items-center justify-between gap-4 border-t py-2 text-body-sm leading-body-sm">
+                      <span className="font-medium text-text">{stepName(s.step)}</span>
+                      <span className="text-muted tabular-nums">
+                        {s.people} {s.people === 1 ? "person" : "people"} · median {usd(s.medianUsd)} · p95 {usd(s.p95Usd)} · total {usd(s.totalUsd)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
         </>
       )}
     </SettingsPane>
@@ -179,12 +236,34 @@ export function actionWords(e: Pick<LogEntry, "action" | "amountUsd" | "detail">
       return `Plan saved: ${e.detail ?? ""}`;
     case "planArchived":
       return `Plan archived: ${e.detail ?? ""}`;
+    case "plansReordered":
+      return `Plans reordered (${e.detail ?? ""})`;
     case "platformSet":
       return e.detail ?? "Platform setting changed";
     case "signupsSet":
       return `Sign-ups: ${e.detail ?? ""}`;
     case "waitlistInvited":
-      return "Invited from the waitlist";
+      return e.detail ? `Invited from the waitlist · ${e.detail}` : "Invited from the waitlist";
+    case "waitlistRemoved":
+      return "Removed from waitlist";
+    case "waitlistNoteUpdated":
+      return e.detail ? `Waitlist note · ${e.detail}` : "Waitlist note cleared";
+    case "operatorRoleChanged":
+      return `Operator role: ${e.detail ?? ""}`;
+    case "userUpdated":
+      return e.detail ? `Account updated · ${e.detail}` : "Account updated";
+    case "sessionsRevoked":
+      return e.detail ? `Signed out everywhere · ${e.detail}` : "Signed out everywhere";
+    case "emailVerified":
+      return "Email marked verified";
+    case "creditGranted":
+      return `Granted ${e.amountUsd !== null && e.amountUsd !== undefined ? usd(e.amountUsd) : ""} AI credit${e.detail ? ` · ${e.detail}` : ""}`;
+    case "chargeRefunded":
+      return `Refund recorded: ${e.detail ?? ""}`;
+    case "paymentDisputed":
+      return `Payment dispute opened: ${e.detail ?? ""}`;
+    case "billingCancelRetried":
+      return `Retried Stripe cancellation: ${e.detail ?? ""}`;
     case "billingCancelFailed":
       return `Stripe subscription not cancelled yet: ${e.detail ?? ""}`;
     case "topUpUnmatched":
@@ -196,18 +275,57 @@ export function actionWords(e: Pick<LogEntry, "action" | "amountUsd" | "detail">
   }
 }
 
+const LOG_ACTIONS = [
+  { value: "all", label: "All actions" },
+  { value: "invited", label: "Invites" },
+  { value: "waitlistInvited", label: "Waitlist invited" },
+  { value: "waitlistRemoved", label: "Waitlist removed" },
+  { value: "operatorRoleChanged", label: "Operator roles" },
+  { value: "userUpdated", label: "Account edits" },
+  { value: "creditGranted", label: "Comp credits" },
+  { value: "planChanged", label: "Plan changes" },
+  { value: "allowanceSet", label: "Allowance overrides" },
+  { value: "suspended", label: "Suspensions" },
+  { value: "chargeRefunded", label: "Refunds" },
+  { value: "paymentDisputed", label: "Disputes" },
+  { value: "billingCancelFailed", label: "Cancel failures" },
+  { value: "topUpUnmatched", label: "Unmatched top-ups" },
+  { value: "accountDeleted", label: "Deletions" },
+];
+
 export function LogPane({ size }: { size: ScreenSize }) {
-  const { results: log, status, loadMore } = usePaginatedQuery(api.adminPeople.log, {}, { initialNumItems: 50 });
+  const [search, setSearch] = useState("");
+  const [actionFilter, setActionFilter] = useState("all");
+  const { results: log, status, loadMore } = usePaginatedQuery(
+    api.adminPeople.log,
+    {
+      ...(search.trim() ? { search: search.trim() } : {}),
+      ...(actionFilter !== "all" ? { action: actionFilter } : {}),
+    },
+    { initialNumItems: 50 },
+  );
   const small = size === "small";
   return (
     <SettingsPane title="Log" size={size} wide>
+      <div className="flex flex-wrap items-center gap-2 pb-3">
+        <div className="min-w-48 flex-1">
+          <Input aria-label="Search log" placeholder="Search by email, operator or detail…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <Select label="Action" value={actionFilter} onChange={setActionFilter} options={LOG_ACTIONS} />
+      </div>
       <ul aria-label="Log" className="flex flex-col border-b">
         {log.map((e) => (
           <li key={e.id} className={`flex gap-x-4 border-t py-2 text-body-sm leading-body-sm ${small ? "flex-col" : "items-center"}`}>
             <span className="w-30 shrink-0 text-muted tabular-nums">{when(e.at)}</span>
             <span className="min-w-0 flex-1 font-medium wrap-anywhere text-text">{actionWords(e)}</span>
-            <span className="truncate text-text sm:w-56 sm:shrink-0">{e.email}</span>
-            <span className="truncate text-muted sm:w-36 sm:shrink-0">{e.by ?? (e.action === "billingCancelFailed" || e.action === "topUpUnmatched" ? "CareerBot" : "Convex CLI")}</span>
+            {e.userId ? (
+              <Link href={`/settings?section=people&person=${e.userId}`} className="truncate text-text hover:underline sm:w-56 sm:shrink-0">
+                {e.email || "View account"}
+              </Link>
+            ) : (
+              <span className="truncate text-text sm:w-56 sm:shrink-0">{e.email}</span>
+            )}
+            <span className="truncate text-muted sm:w-36 sm:shrink-0">{e.by ?? (e.action === "billingCancelFailed" || e.action === "topUpUnmatched" || e.action === "chargeRefunded" || e.action === "paymentDisputed" ? "CareerBot" : "Convex CLI")}</span>
           </li>
         ))}
       </ul>
@@ -216,7 +334,7 @@ export function LogPane({ size }: { size: ScreenSize }) {
           Show more
         </Button>
       )}
-      {status === "Exhausted" && !log.length && <GroupHead label="No actions yet" />}
+      {status === "Exhausted" && !log.length && <GroupHead label="No matching actions" />}
     </SettingsPane>
   );
 }

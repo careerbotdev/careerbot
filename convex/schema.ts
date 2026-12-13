@@ -120,6 +120,11 @@ export default defineSchema({
     lastSignInAt: v.optional(v.number()),
     // The newest version of CareerBot they've used (updates.sawVersion): a newer one shows What's new once.
     seenVersion: v.optional(v.string()),
+    // Terms of Service acceptance (cb-3yp.5 / cb-4dn.4): version string matching Terms.tsx UPDATED, and when accepted.
+    termsAcceptedVersion: v.optional(v.string()),
+    termsAcceptedAt: v.optional(v.number()),
+    // Operator note on an active user (adminPeople.ts): persists regardless of invite vs open sign-up.
+    operatorNote: v.optional(v.string()),
   })
     .index("email", ["email"])
     .index("phone", ["phone"])
@@ -384,7 +389,17 @@ export default defineSchema({
       pending: v.optional(v.array(v.object({ month: v.number(), paidThrough: v.number() }))),
     })),
     status: v.union(v.literal("active"), v.literal("trialing"), v.literal("pastDue"), v.literal("canceled"), v.literal("pending")),
-    stripe: v.optional(v.object({ customerId: v.string(), subscriptionId: v.optional(v.string()), periodEnd: v.optional(v.number()), cancelAt: v.optional(v.number()) })),
+    stripe: v.optional(
+      v.object({
+        customerId: v.string(),
+        subscriptionId: v.optional(v.string()),
+        periodEnd: v.optional(v.number()),
+        cancelAt: v.optional(v.number()),
+        billedCents: v.optional(v.number()),
+        billedInterval: v.optional(v.union(v.literal("month"), v.literal("year"))),
+        disputed: v.optional(v.boolean()),
+      }),
+    ),
     at: v.number(),
   })
     .index("by_workspace", ["workspaceId"])
@@ -400,7 +415,17 @@ export default defineSchema({
     ai: v.optional(v.object({ sealed: v.string(), last4: v.string(), limitUsd: v.number(), setAt: v.number() })),
     email: v.optional(v.object({ fromAddress: v.string(), fromName: v.string(), replyTo: v.optional(v.string()) })),
     stripe: v.optional(
-      v.object({ sealed: v.string(), last4: v.string(), live: v.boolean(), accountId: v.string(), accountName: v.optional(v.string()), webhookId: v.optional(v.string()), webhookSealed: v.optional(v.string()), setAt: v.number() }),
+      v.object({
+        sealed: v.string(),
+        last4: v.string(),
+        live: v.boolean(),
+        accountId: v.string(),
+        accountName: v.optional(v.string()),
+        webhookId: v.optional(v.string()),
+        webhookSealed: v.optional(v.string()),
+        automaticTax: v.optional(v.boolean()),
+        setAt: v.number(),
+      }),
     ),
     at: v.number(),
   }),
@@ -432,7 +457,7 @@ export default defineSchema({
   // per person and plan reads it (adminPeople.ts).
   charges: defineTable({
     workspaceId: v.id("workspaces"),
-    kind: v.union(v.literal("plan"), v.literal("topUp")),
+    kind: v.union(v.literal("plan"), v.literal("topUp"), v.literal("refund")),
     cents: v.number(),
     feeCents: v.number(),
     stripeId: v.string(),
@@ -510,7 +535,9 @@ export default defineSchema({
     error: v.optional(v.string()),
     by: v.optional(v.id("users")),
     at: v.number(),
-  }).index("by_at", ["at"]),
+  })
+    .index("by_at", ["at"])
+    .index("by_to", ["to", "at"]),
 
   // Emails that go once per event (email.ts, sendOnce): the event's key (the kind and what it's about, like a workspace
   // and a month, or a notice and a workspace), claimed in the same transaction that decides to send, so a webhook
@@ -1647,6 +1674,7 @@ export default defineSchema({
     at: v.number(),
     source: v.optional(v.string()),
     emailedAt: v.optional(v.number()),
+    note: v.optional(v.string()),
   })
     .index("by_email", ["email"])
     .index("by_at", ["at"]),
@@ -1674,11 +1702,12 @@ export default defineSchema({
     .index("by_token", ["token"])
     .index("by_accepted_user", ["acceptedUserId"]),
 
-  // careerbot.dev's operators (operators.ts): who may use the admin screen and its functions. Granted from the Convex
-  // CLI only (operators:grant).
+  // careerbot.dev's operators (operators.ts): who may use the admin screen and its functions. Tiered roles:
+  // owner (full access + operator management + platform keys + delete), admin (plans, sign-ups, people),
+  // support (view, notes, invites, waitlist, email verify, force sign-out, comp credit).
   operators: defineTable({
     userId: v.id("users"),
-    role: v.literal("owner"),
+    role: v.union(v.literal("owner"), v.literal("admin"), v.literal("support")),
   }).index("by_user", ["userId"]),
 
   // People an operator suspended (adminPeople.ts): they can't sign in until restored, their sessions end, and their
@@ -1701,14 +1730,20 @@ export default defineSchema({
     action: v.union(
       v.literal("invited"), v.literal("inviteResent"), v.literal("inviteRevoked"), v.literal("inviteUpdated"), v.literal("allowanceSet"),
       v.literal("suspended"), v.literal("restored"), v.literal("accountDeleted"), v.literal("allowlistCarried"),
-      v.literal("planChanged"), v.literal("planSaved"), v.literal("planArchived"), v.literal("platformSet"), v.literal("signupsSet"), v.literal("waitlistInvited"),
+      v.literal("planChanged"), v.literal("planSaved"), v.literal("planArchived"), v.literal("plansReordered"), v.literal("platformSet"), v.literal("signupsSet"),
+      v.literal("waitlistInvited"), v.literal("waitlistRemoved"), v.literal("waitlistNoteUpdated"),
+      v.literal("operatorRoleChanged"), v.literal("userUpdated"), v.literal("sessionsRevoked"), v.literal("emailVerified"), v.literal("creditGranted"),
+      v.literal("chargeRefunded"), v.literal("paymentDisputed"), v.literal("billingCancelRetried"),
       v.literal("billingCancelFailed"), v.literal("topUpUnmatched"), v.literal("waitlistEmailed"), v.literal("noticeSent"),
     ),
     detail: v.optional(v.string()),
     email: v.string(),
     userId: v.optional(v.id("users")),
     amountUsd: v.optional(v.union(v.number(), v.null())),
-  }).index("by_at", ["at"]),
+  })
+    .index("by_at", ["at"])
+    .index("by_user", ["userId", "at"])
+    .index("by_email", ["email", "at"]),
 
   // A person's account being deleted, by themselves (Settings, Your data) or by a self-hosted copy's owner (Settings,
   // Account, Remove), in the background (accountDelete.ts), one row each. workspace: the workspace it deletes, the one

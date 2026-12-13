@@ -12,7 +12,8 @@ import { BOARD_PROVIDERS } from "./boardProviders";
 import { Boilerplate } from "./boilerplate";
 import { aiRunning, BUDGET_REACHED, type BudgetReached, HELD_BY_RUNNING } from "./budgets";
 import { refuseCancelled, stopIfCancelled, wasCancelled } from "./cancel";
-import { HELD_BY_PLATFORM } from "./plan";
+import { allowanceOf, HELD_BY_PLATFORM } from "./plan";
+import { suspended } from "./suspensions";
 import { AI_WAITING } from "./rateLimits";
 import { learns, normName, refreshesFit } from "./discovery";
 import { currentEmployers } from "./internalMove";
@@ -1510,10 +1511,14 @@ export const startAll = internalMutation({
   },
 });
 
-// One workspace's daily pass, when it has a watched company.
+// One workspace's daily pass, when it has a watched company (skips unpaid or suspended accounts on hosted).
 export const startOne = internalMutation({
   args: { workspaceId: v.id("workspaces") },
   handler: async (ctx, { workspaceId }) => {
+    const allowance = await allowanceOf(ctx, workspaceId);
+    if (allowance?.needsPayment) return null;
+    const member = await ctx.db.query("memberships").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).first();
+    if (member && (await suspended(ctx, member.userId))) return null;
     const companies = ctx.db.query("companies").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId));
     for await (const c of companies) if (watched(c)) return startPass(ctx, workspaceId, "automatic");
     return null;

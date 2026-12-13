@@ -9,7 +9,7 @@ import { action } from "./functions";
 import { reach } from "./funnel";
 import { normalEmail } from "./invites";
 import { requireOperator } from "./operators";
-import { addTopUp, allowanceOf, ensureSubscription, largerPlans, movePlan, platformRow } from "./plan";
+import { addTopUp, allowanceOf, ensureSubscription, largerPlans, movePlan, platformRow, switchablePlans } from "./plan";
 import { MAX_MARGIN_PCT, MAX_TOP_UP, stripeFeeCents, topUpCents } from "./prices";
 import { digest, open, sameSignature, seal } from "./secretBox";
 import { requireWorkspace } from "./workspaces";
@@ -27,7 +27,17 @@ import { requireWorkspace } from "./workspaces";
 
 const API = "https://api.stripe.com/v1";
 // What CareerBot listens to.
-const EVENTS = ["checkout.session.completed", "checkout.session.async_payment_succeeded", "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "invoice.paid", "invoice.payment_failed"];
+const EVENTS = [
+  "checkout.session.completed",
+  "checkout.session.async_payment_succeeded",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "invoice.paid",
+  "invoice.payment_failed",
+  "charge.refunded",
+  "charge.dispute.created",
+];
 // How old a webhook's signature may be.
 const TOLERANCE_S = 300;
 
@@ -53,14 +63,27 @@ export const keys = internalQuery({
   args: {},
   handler: async (ctx) => {
     const s = (await platformRow(ctx))?.stripe;
-    return s ? { sealed: s.sealed, webhookSealed: s.webhookSealed ?? null, webhookId: s.webhookId ?? null } : null;
+    return s
+      ? {
+          sealed: s.sealed,
+          webhookSealed: s.webhookSealed ?? null,
+          webhookId: s.webhookId ?? null,
+          live: s.live,
+          accountId: s.accountId,
+          automaticTax: !!s.automaticTax,
+        }
+      : null;
   },
 });
 
-async function secretKey(ctx: ActionCtx) {
+async function stripeConfig(ctx: ActionCtx) {
   const k = await ctx.runQuery(internal.stripe.keys, {});
   if (!k) throw new ConvexError("Stripe isn’t connected. An operator connects it in Settings, Platform.");
-  return open(k.sealed);
+  return { key: await open(k.sealed), automaticTax: k.automaticTax };
+}
+
+async function secretKey(ctx: ActionCtx) {
+  return (await stripeConfig(ctx)).key;
 }
 
 // Connects Stripe with its secret key (or a restricted key that may manage products, prices, customers, Checkout,
@@ -69,12 +92,14 @@ async function secretKey(ctx: ActionCtx) {
 export const connect = action({
   args: { key: v.string() },
   handler: async (ctx, { key }): Promise<{ ok: true } | { ok: false; message: string }> => {
-    await ctx.runQuery(internal.platform.operator, {});
+    await ctx.runQuery(internal.platform.operator, { minRole: "owner" });
     const trimmed = key.trim();
     if (!/^(sk|rk)_(test|live)_/.test(trimmed)) return { ok: false, message: "Paste a Stripe secret key (sk_live_… or sk_test_…)." };
     try {
       const account = await stripe<{ id: string; settings?: { dashboard?: { display_name?: string } }; business_profile?: { name?: string } }>(trimmed, "GET", "/account");
       const before = await ctx.runQuery(internal.stripe.keys, {});
+      const live = trimmed.includes("_live_");
+      const switched = !!before && (before.live !== live || before.accountId !== account.id);
       if (before?.webhookId) await stripe(await open(before.sealed), "DELETE", `/webhook_endpoints/${before.webhookId}`).catch(() => null);
       const hook: Form = { url: `${process.env.CONVEX_SITE_URL}/stripe/webhook`, description: "CareerBot" };
       EVENTS.forEach((e, i) => (hook[`enabled_events[${i}]`] = e));
@@ -82,12 +107,14 @@ export const connect = action({
       await ctx.runMutation(internal.stripe.store, {
         sealed: await seal(trimmed),
         last4: trimmed.slice(-4),
-        live: trimmed.includes("_live_"),
+        live,
         accountId: account.id,
         accountName: account.settings?.dashboard?.display_name ?? account.business_profile?.name,
         webhookId: endpoint.id,
         webhookSealed: await seal(endpoint.secret),
+        ...(before?.automaticTax ? { automaticTax: true } : {}),
       });
+      if (switched) await ctx.runMutation(internal.stripe.resetIdsForAccountSwitch, {});
       for (const planId of await ctx.runQuery(internal.stripe.pricedPlans, {})) await ctx.runAction(internal.stripe.syncPlan, { planId });
       await portalConfiguration(trimmed, true);
       return { ok: true };
@@ -111,14 +138,39 @@ export const listen = internalAction({
 });
 
 export const store = internalMutation({
-  args: { sealed: v.string(), last4: v.string(), live: v.boolean(), accountId: v.string(), accountName: v.optional(v.string()), webhookId: v.string(), webhookSealed: v.string() },
+  args: {
+    sealed: v.string(),
+    last4: v.string(),
+    live: v.boolean(),
+    accountId: v.string(),
+    accountName: v.optional(v.string()),
+    webhookId: v.string(),
+    webhookSealed: v.string(),
+    automaticTax: v.optional(v.boolean()),
+  },
   handler: async (ctx, stripeFields) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "owner");
     const p = await platformRow(ctx);
     const fields = { stripe: { ...stripeFields, setAt: Date.now() }, at: Date.now() };
     if (p) await ctx.db.patch(p._id, fields);
     else await ctx.db.insert("platform", { signups: "invite", ...fields });
     await ctx.db.insert("adminLog", { at: Date.now(), by: userId, action: "platformSet", email: "", detail: `Stripe (${stripeFields.live ? "live" : "test"}, …${stripeFields.last4})` });
+  },
+});
+
+// When switching Stripe between test and live mode or between Stripe accounts, old product/price/customer IDs belong
+// to the previous Stripe environment and would 404 on syncPlan or checkout. Clear them cleanly so plans re-sync fresh.
+export const resetIdsForAccountSwitch = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const { userId } = await requireOperator(ctx, "owner");
+    for (const plan of await ctx.db.query("plans").collect()) {
+      if (plan.stripe) await ctx.db.patch(plan._id, { stripe: undefined });
+    }
+    for (const sub of await ctx.db.query("subscriptions").collect()) {
+      if (sub.stripe) await ctx.db.patch(sub._id, { stripe: undefined });
+    }
+    await ctx.db.insert("adminLog", { at: Date.now(), by: userId, action: "platformSet", email: "", detail: "Cleared previous Stripe product, price and customer IDs after account/mode switch" });
   },
 });
 
@@ -128,7 +180,9 @@ export const pricedPlans = internalQuery({
 });
 
 // A plan's product and price in Stripe, made or brought in step: the product's name and summary follow the plan's, and
-// a price that changed is a new Stripe price (the old one is left for those already paying it).
+// a price that changed is a new Stripe price (the old one is left for those already paying it). Archived or newly free
+// plans deactivate the Stripe product and clear stale price IDs. Missing product IDs (e.g. after switching accounts)
+// fall back to creating a fresh product.
 export const syncPlan = internalAction({
   args: { planId: v.id("plans") },
   handler: async (ctx, { planId }) => {
@@ -136,12 +190,39 @@ export const syncPlan = internalAction({
     const k = await ctx.runQuery(internal.stripe.keys, {});
     if (!plan || !k) return;
     const key = await open(k.sealed);
-    const product = plan.stripe?.productId
-      ? await stripe<{ id: string }>(key, "POST", `/products/${plan.stripe.productId}`, { name: plan.name, description: plan.summary || undefined, active: !plan.archived })
-      : await stripe<{ id: string }>(key, "POST", "/products", { name: plan.name, description: plan.summary || undefined, "metadata[planId]": planId });
-    let priceId = plan.stripe?.priceId;
-    const priceKey = plan.price ? `${plan.price.cents}/${plan.price.interval}` : undefined;
-    if (plan.price && priceKey !== plan.stripe?.priceKey) {
+    if (!plan.price) {
+      if (plan.stripe?.productId) {
+        await stripe(key, "POST", `/products/${plan.stripe.productId}`, { active: false }).catch(() => null);
+        await ctx.runMutation(internal.stripe.savePlanIds, { planId, productId: plan.stripe.productId });
+      }
+      return;
+    }
+    let product: { id: string } | null = null;
+    let freshProduct = false;
+    if (plan.stripe?.productId) {
+      try {
+        product = await stripe<{ id: string }>(key, "POST", `/products/${plan.stripe.productId}`, {
+          name: plan.name,
+          description: plan.summary || undefined,
+          active: !plan.archived,
+        });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (!/no such product/i.test(msg)) throw e;
+      }
+    }
+    if (!product) {
+      product = await stripe<{ id: string }>(key, "POST", "/products", {
+        name: plan.name,
+        description: plan.summary || undefined,
+        active: !plan.archived,
+        "metadata[planId]": planId,
+      });
+      freshProduct = true;
+    }
+    let priceId = freshProduct ? undefined : plan.stripe?.priceId;
+    const priceKey = `${plan.price.cents}/${plan.price.interval}`;
+    if (freshProduct || !priceId || priceKey !== plan.stripe?.priceKey) {
       const price = await stripe<{ id: string }>(key, "POST", "/prices", {
         product: product.id,
         currency: "usd",
@@ -152,7 +233,17 @@ export const syncPlan = internalAction({
       priceId = price.id;
       await stripe(key, "POST", `/products/${product.id}`, { default_price: price.id });
     }
-    await ctx.runMutation(internal.stripe.savePlanIds, { planId, productId: product.id, ...(priceId ? { priceId } : {}), ...(priceKey ? { priceKey } : {}) });
+    await ctx.runMutation(internal.stripe.savePlanIds, { planId, productId: product.id, ...(priceId ? { priceId } : {}), priceKey });
+  },
+});
+
+// Operator-triggered retry for a plan whose Stripe product/price failed to sync.
+export const resyncPlan = action({
+  args: { planId: v.id("plans") },
+  handler: async (ctx, { planId }): Promise<{ ok: true }> => {
+    await ctx.runQuery(internal.platform.operator, { minRole: "admin" });
+    await ctx.runAction(internal.stripe.syncPlan, { planId });
+    return { ok: true };
   },
 });
 
@@ -200,6 +291,8 @@ export const checkoutInput = internalMutation({
     const plan = await ctx.db.get(planId);
     if (!plan || plan.archived || !plan.price || !plan.stripe?.priceId) throw new ConvexError("That plan can’t be bought right now.");
     const sub = await ctx.db.query("subscriptions").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
+    if (sub?.stripe?.subscriptionId && (sub.status === "active" || sub.status === "trialing"))
+      throw new ConvexError("You already have an active subscription. Manage or change your plan in Settings, Account.");
     if (plan.visibility !== "public" && sub?.planId !== planId) throw new ConvexError("That plan can’t be bought right now.");
     const email = (await ctx.db.get(userId))?.email ?? null;
     const base = { workspaceId, email, priceId: plan.stripe.priceId, customerId: sub?.stripe?.customerId ?? null };
@@ -245,7 +338,7 @@ async function openCheckout(ctx: ActionCtx, planId: Id<"plans">, from?: "account
   let session: { url: string };
   try {
     await ctx.runMutation(internal.funnel.reached, { workspaceId: input.workspaceId, step: "planChosen" });
-    const key = await secretKey(ctx);
+    const { key, automaticTax } = await stripeConfig(ctx);
     const customer = await checkoutCustomer(ctx, key, input);
     session = await stripe<{ url: string }>(key, "POST", "/checkout/sessions", {
       mode: "subscription",
@@ -253,6 +346,7 @@ async function openCheckout(ctx: ActionCtx, planId: Id<"plans">, from?: "account
       client_reference_id: input.workspaceId,
       "line_items[0][price]": input.priceId,
       "line_items[0][quantity]": 1,
+      ...(automaticTax ? { "automatic_tax[enabled]": true, "customer_update[address]": "auto" } : {}),
       // A trial's checkout expires when its claim stops counting (TRIAL_CLAIM_MS).
       ...(input.claim ? { "subscription_data[trial_period_days]": input.trialDays, expires_at: Math.floor((input.claim + TRIAL_CLAIM_MS) / 1000) } : {}),
       "metadata[planId]": planId,
@@ -268,6 +362,45 @@ async function openCheckout(ctx: ActionCtx, planId: Id<"plans">, from?: "account
   await ctx.runMutation(internal.funnel.reached, { workspaceId: input.workspaceId, step: "checkoutStarted" });
   return { url: session.url };
 }
+
+export const changePlanInput = internalQuery({
+  args: { planId: v.id("plans") },
+  handler: async (ctx, { planId }) => {
+    const { workspaceId } = await requireWorkspace(ctx);
+    const allowed = await switchablePlans(ctx, workspaceId);
+    const plan = allowed.some((p) => p.id === planId) ? await ctx.db.get(planId) : null;
+    if (!plan?.stripe?.priceId || !plan.price) throw new ConvexError("That plan can’t be chosen right now.");
+    const sub = await ctx.db.query("subscriptions").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
+    const currentPlan = sub?.planId ? await ctx.db.get(sub.planId) : null;
+    const paying = sub?.stripe?.subscriptionId && (sub.status === "active" || sub.status === "trialing") ? sub.stripe.subscriptionId : null;
+    const currentMonthly = currentPlan?.price ? (currentPlan.price.interval === "year" ? currentPlan.price.cents / 12 : currentPlan.price.cents) : 0;
+    const targetMonthly = plan.price.interval === "year" ? plan.price.cents / 12 : plan.price.cents;
+    return { subscriptionId: paying, priceId: plan.stripe.priceId, isUpgrade: targetMonthly > currentMonthly };
+  },
+});
+
+// Self-serve plan switch (upgrade, downgrade, or monthly/annual switch) for a paying workspace.
+export const changePlan = action({
+  args: { planId: v.id("plans"), from: returnTo },
+  handler: async (ctx, { planId, from }): Promise<{ url: string } | { changed: true }> => {
+    const input = await ctx.runQuery(internal.stripe.changePlanInput, { planId });
+    if (!input.subscriptionId) return openCheckout(ctx, planId, from);
+    const key = await secretKey(ctx);
+    const current = await stripe<StripeSubscription>(key, "GET", `/subscriptions/${input.subscriptionId}`);
+    const item = current.items?.data?.[0]?.id;
+    if (!item) throw new ConvexError("Couldn’t change your plan. Try again.");
+    const sub = await stripe<StripeSubscription>(key, "POST", `/subscriptions/${input.subscriptionId}`, {
+      "items[0][id]": item,
+      "items[0][price]": input.priceId,
+      proration_behavior: input.isUpgrade ? "always_invoice" : "create_prorations",
+      payment_behavior: "error_if_incomplete",
+      ...(input.isUpgrade && current.status === "trialing" ? { trial_end: "now" } : {}),
+      "metadata[planId]": planId,
+    });
+    await ctx.runMutation(internal.stripe.applySubscription, fromStripe(sub));
+    return { changed: true };
+  },
+});
 
 export const upgradeInput = internalQuery({
   args: { planId: v.id("plans") },
@@ -329,12 +462,13 @@ export const topUp = action({
   args: { usd: v.number() },
   handler: async (ctx, { usd }): Promise<{ url: string }> => {
     const input = await ctx.runQuery(internal.stripe.topUpInput, { usd });
-    const key = await secretKey(ctx);
+    const { key, automaticTax } = await stripeConfig(ctx);
     const customer = await checkoutCustomer(ctx, key, input);
     const session = await stripe<{ url: string }>(key, "POST", "/checkout/sessions", {
       mode: "payment",
       customer,
       client_reference_id: input.workspaceId,
+      ...(automaticTax ? { "automatic_tax[enabled]": true, "customer_update[address]": "auto" } : {}),
       "line_items[0][price_data][currency]": "usd",
       "line_items[0][price_data][unit_amount]": input.cents,
       "line_items[0][price_data][product_data][name]": `CareerBot AI top-up, $${usd} of AI`,
@@ -515,7 +649,13 @@ type StripeSubscription = {
   current_period_end?: number;
   cancel_at_period_end?: boolean;
   cancel_at?: number | null;
-  items?: { data?: { id?: string; current_period_end?: number }[] };
+  items?: {
+    data?: {
+      id?: string;
+      current_period_end?: number;
+      price?: { unit_amount?: number | null; recurring?: { interval?: string } | null };
+    }[];
+  };
 };
 const STATUS: Record<string, Doc<"subscriptions">["status"]> = {
   active: "active",
@@ -565,14 +705,41 @@ export const webhook = httpAction(async (ctx, request) => {
       ...(typeof o.id === "string" ? { invoiceId: o.id } : {}),
       ...(typeof o.attempt_count === "number" ? { attempt: o.attempt_count } : {}),
     });
+  } else if (event.type === "charge.refunded" && typeof o.customer === "string" && typeof o.id === "string" && typeof o.amount_refunded === "number") {
+    const refunds = (o.refunds as { data?: { id?: string; amount?: number }[] } | undefined)?.data ?? [];
+    if (refunds.length) {
+      for (const r of refunds) {
+        if (typeof r.id === "string" && typeof r.amount === "number" && r.amount > 0)
+          await ctx.runMutation(internal.stripe.recordRefund, { customerId: o.customer, refundId: r.id, cents: r.amount, chargeId: o.id });
+      }
+    } else if (o.amount_refunded > 0) {
+      await ctx.runMutation(internal.stripe.recordRefund, { customerId: o.customer, refundId: `refund:${o.id}:${o.amount_refunded}`, cents: o.amount_refunded, chargeId: o.id });
+    }
+  } else if (event.type === "charge.dispute.created" && typeof o.id === "string") {
+    let customerId = typeof o.customer === "string" ? o.customer : null;
+    if (!customerId && typeof o.charge === "string") {
+      const ch = await stripe<{ customer?: string }>(await open(k.sealed), "GET", `/charges/${o.charge}`).catch(() => null);
+      if (typeof ch?.customer === "string") customerId = ch.customer;
+    }
+    await ctx.runMutation(internal.stripe.recordDispute, {
+      disputeId: o.id,
+      ...(customerId ? { customerId } : {}),
+      ...(typeof o.amount === "number" ? { cents: o.amount } : {}),
+      ...(typeof o.reason === "string" ? { reason: o.reason } : {}),
+    });
   }
   return new Response("ok");
 });
 
 const fromStripe = (sub: StripeSubscription) => {
-  const end = sub.current_period_end ?? sub.items?.data?.[0]?.current_period_end;
+  const firstItem = sub.items?.data?.[0];
+  const end = sub.current_period_end ?? firstItem?.current_period_end;
   // Cancelled in the portal: it runs to the end of the period (or the day Stripe names) and stops there.
   const cancelAt = sub.cancel_at ?? (sub.cancel_at_period_end ? end : undefined);
+  const unitAmount = firstItem?.price?.unit_amount;
+  const interval = firstItem?.price?.recurring?.interval;
+  const billedCents = typeof unitAmount === "number" && unitAmount > 0 ? unitAmount : undefined;
+  const billedInterval: "month" | "year" | undefined = interval === "month" || interval === "year" ? interval : undefined;
   return {
     customerId: sub.customer,
     subscriptionId: sub.id,
@@ -580,13 +747,14 @@ const fromStripe = (sub: StripeSubscription) => {
     ...(sub.metadata?.planId ? { planId: sub.metadata.planId } : {}),
     ...(end ? { periodEnd: end * 1000 } : {}),
     ...(cancelAt ? { cancelAt: cancelAt * 1000 } : {}),
+    ...(billedCents !== undefined && billedInterval ? { billedCents, billedInterval } : {}),
   };
 };
 
 // What Stripe says about a subscription, onto the workspace's: its plan and status (a raised allowance carries their
-// budget up with it, plan.movePlan). One that ended returns them to the plan new people start on. Paid or on trial
-// marks the step in the funnel, and a trial uses up the person's one free trial (trialUses). A change the person should
-// hear about is emailed once (planEmails).
+// budget up with it, plan.movePlan). One that ended keeps them on their plan with status "canceled" (needsPayment: true)
+// rather than falling back to a free beta default plan. Paid or on trial marks the step in the funnel, and a trial uses
+// up the person's one free trial (trialUses). A change the person should hear about is emailed once (planEmails).
 export const applySubscription = internalMutation({
   args: {
     customerId: v.string(),
@@ -595,10 +763,12 @@ export const applySubscription = internalMutation({
     planId: v.optional(v.string()),
     periodEnd: v.optional(v.number()),
     cancelAt: v.optional(v.number()),
+    billedCents: v.optional(v.number()),
+    billedInterval: v.optional(v.union(v.literal("month"), v.literal("year"))),
     workspaceId: v.optional(v.string()),
     ended: v.optional(v.boolean()),
   },
-  handler: async (ctx, { customerId, subscriptionId, status, planId, periodEnd, cancelAt, workspaceId, ended }) => {
+  handler: async (ctx, { customerId, subscriptionId, status, planId, periodEnd, cancelAt, billedCents, billedInterval, workspaceId, ended }) => {
     let sub = await ctx.db.query("subscriptions").withIndex("by_stripe_customer", (q) => q.eq("stripe.customerId", customerId)).first();
     const ws = workspaceId ? ctx.db.normalizeId("workspaces", workspaceId) : null;
     const target = sub?.workspaceId ?? ws;
@@ -606,13 +776,32 @@ export const applySubscription = internalMutation({
     sub ??= await ensureSubscription(ctx, target);
     const plan = planId ? ctx.db.normalizeId("plans", planId) : null;
     if (ended || status === "canceled") {
-      await ctx.db.patch(sub._id, { planId: undefined, status: "active", stripe: { customerId }, at: Date.now() });
+      await ctx.db.patch(sub._id, {
+        ...(plan ? { planId: plan } : {}),
+        status: "canceled",
+        stripe: { customerId },
+        at: Date.now(),
+      });
       return;
     }
     const workspace = sub.workspaceId;
     const before = sub;
     const raised = await movePlan(ctx, workspace, async (row) => {
-      await ctx.db.patch(row._id, { ...(plan ? { planId: plan } : {}), status, stripe: { customerId, subscriptionId, ...(periodEnd ? { periodEnd } : {}), ...(cancelAt ? { cancelAt } : {}) }, at: Date.now() });
+      const nextBilledCents = billedCents ?? (plan && plan !== row.planId ? undefined : row.stripe?.billedCents);
+      const nextBilledInterval = billedInterval ?? (plan && plan !== row.planId ? undefined : row.stripe?.billedInterval);
+      await ctx.db.patch(row._id, {
+        ...(plan ? { planId: plan } : {}),
+        status,
+        stripe: {
+          customerId,
+          subscriptionId,
+          ...(periodEnd ? { periodEnd } : {}),
+          ...(cancelAt ? { cancelAt } : {}),
+          ...(nextBilledCents !== undefined && nextBilledInterval ? { billedCents: nextBilledCents, billedInterval: nextBilledInterval } : {}),
+          ...(status === "active" || status === "trialing" ? {} : row.stripe?.disputed ? { disputed: true } : {}),
+        },
+        at: Date.now(),
+      });
     });
     await planEmails(ctx, before, (await ctx.db.get(sub._id))!);
     if (status !== "active" && status !== "trialing") return;
@@ -668,10 +857,63 @@ export const paymentFailed = internalMutation({
     const to = await workspaceEmail(ctx, sub.workspaceId);
     if (!to) return null;
     const plan = sub.planId ? await ctx.db.get(sub.planId) : null;
-    const email = { to, kind: "payment" as const, ...paymentFailedEmail(siteUrl(), { planName: plan?.name ?? "CareerBot", price: plan?.price ?? null }) };
+    const billedPrice = sub.stripe?.billedCents && sub.stripe?.billedInterval ? { cents: sub.stripe.billedCents, interval: sub.stripe.billedInterval } : null;
+    const email = { to, kind: "payment" as const, ...paymentFailedEmail(siteUrl(), { planName: plan?.name ?? "CareerBot", price: billedPrice ?? plan?.price ?? null }) };
     if (invoiceId) await sendOnce(ctx, `payment:${invoiceId}:${attempt ?? 0}`, email);
     else await sendLater(ctx, email);
     return to;
+  },
+});
+
+// Records a Stripe refund against the workspace's charges & margin totals, once per refund ID.
+export const recordRefund = internalMutation({
+  args: { customerId: v.string(), refundId: v.string(), cents: v.number(), chargeId: v.string() },
+  handler: async (ctx, { customerId, refundId, cents, chargeId }) => {
+    if (!(cents > 0)) return;
+    const sub = await ctx.db.query("subscriptions").withIndex("by_stripe_customer", (q) => q.eq("stripe.customerId", customerId)).first();
+    if (!sub || !(await canBill(ctx, sub.workspaceId))) return;
+    if (await ctx.db.query("charges").withIndex("by_stripe_id", (q) => q.eq("stripeId", refundId)).unique()) return;
+    const charge = { workspaceId: sub.workspaceId, kind: "refund" as const, cents: -cents, feeCents: 0, stripeId: refundId, at: Date.now() };
+    await ctx.db.insert("charges", { ...charge, counted: true });
+    await recordCharge(ctx, charge);
+    const email = (await workspaceEmail(ctx, sub.workspaceId)) ?? "";
+    const member = await ctx.db.query("memberships").withIndex("by_workspace", (q) => q.eq("workspaceId", sub.workspaceId)).first();
+    await ctx.db.insert("adminLog", {
+      at: Date.now(),
+      action: "chargeRefunded",
+      email,
+      ...(member ? { userId: member.userId } : {}),
+      detail: `$${(cents / 100).toFixed(2)} refunded (${refundId}, charge ${chargeId})`,
+    });
+  },
+});
+
+// Records a Stripe chargeback/dispute: flags operators in adminLog and pauses AI (pastDue + disputed) until resolved.
+export const recordDispute = internalMutation({
+  args: { disputeId: v.string(), customerId: v.optional(v.string()), cents: v.optional(v.number()), reason: v.optional(v.string()) },
+  handler: async (ctx, { disputeId, customerId, cents, reason }) => {
+    const sub = customerId
+      ? await ctx.db.query("subscriptions").withIndex("by_stripe_customer", (q) => q.eq("stripe.customerId", customerId)).first()
+      : null;
+    let email = "";
+    let userId: Id<"users"> | undefined;
+    if (sub && (await canBill(ctx, sub.workspaceId))) {
+      await ctx.db.patch(sub._id, {
+        status: "pastDue",
+        ...(sub.stripe ? { stripe: { ...sub.stripe, disputed: true } } : {}),
+        at: Date.now(),
+      });
+      email = (await workspaceEmail(ctx, sub.workspaceId)) ?? "";
+      userId = (await ctx.db.query("memberships").withIndex("by_workspace", (q) => q.eq("workspaceId", sub.workspaceId)).first())?.userId;
+    }
+    const parts = [disputeId, cents ? `$${(cents / 100).toFixed(2)}` : null, reason ?? null, customerId ? `customer ${customerId}` : null].filter(Boolean);
+    await ctx.db.insert("adminLog", {
+      at: Date.now(),
+      action: "paymentDisputed",
+      email,
+      ...(userId ? { userId } : {}),
+      detail: parts.join(" · "),
+    });
   },
 });
 

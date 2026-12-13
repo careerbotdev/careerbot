@@ -166,12 +166,25 @@ export async function sendOnce(ctx: MutationCtx, key: string, email: Email, c?: 
   return true;
 }
 
-// The latest emails sent, for Settings, Platform: the last sent, and the log of emails with what each was for.
+// The latest emails sent, for Settings, Platform (and per-user filter via by_to index).
 export const recent = query({
-  args: {},
-  handler: async (ctx) => {
+  args: {
+    search: v.optional(v.string()),
+    status: v.optional(v.union(v.literal("all"), v.literal("sent"), v.literal("failed"))),
+    to: v.optional(v.string()),
+  },
+  handler: async (ctx, { search, status = "all", to }) => {
     await requireOperator(ctx);
-    const rows = await ctx.db.query("emails").withIndex("by_at").order("desc").take(50);
-    return rows.map((r) => ({ id: r._id, at: r.at, to: r.to, kind: r.kind, subject: r.subject, status: r.status, error: r.error ?? null }));
+    const targetTo = to?.trim().toLowerCase();
+    const raw = targetTo
+      ? await ctx.db.query("emails").withIndex("by_to", (q) => q.eq("to", targetTo)).order("desc").take(100)
+      : await ctx.db.query("emails").withIndex("by_at").order("desc").take(200);
+    const q = search?.trim().toLowerCase() ?? "";
+    const filtered = raw.filter((r) => {
+      if (status !== "all" && r.status !== status) return false;
+      if (q && ![r.to, r.subject, r.kind, r.error].some((s) => s?.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    return filtered.slice(0, 50).map((r) => ({ id: r._id, at: r.at, to: r.to, kind: r.kind, subject: r.subject, status: r.status, error: r.error ?? null }));
   },
 });

@@ -50,14 +50,14 @@ const margin = (paidCents: number, aiCents: number, feeCents: number) => ({ paid
 
 const inv = (n: number) => `inv${n}` as Id<"invites">;
 const PEOPLE: People = [
-  { key: "1", userId: user(1), inviteId: null, name: "Priya Raman", email: "priya@raman.example", claimable: false, note: "Design partner", status: "active", invitedAt: NOW - 20 * DAY, expiresAt: null, joinedAt: NOW - 19 * DAY, link: null, lastActive: NOW - 2 * 3_600_000, spentUsd: 4.1, platformUsd: 4.1, margin: margin(0, 410, 0), plan: plan("Beta", 8, true), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: null },
-  { key: "2", userId: user(2), inviteId: null, name: "Marcus Hale", email: "marcus.hale@example.com", claimable: false, note: null, status: "active", invitedAt: NOW - 18 * DAY, expiresAt: null, joinedAt: NOW - 17 * DAY, link: null, lastActive: NOW - DAY, spentUsd: 9.7, platformUsd: 9.7, margin: margin(0, 970, 0), plan: plan("Beta"), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: null },
-  { key: "7", userId: user(7), inviteId: null, name: "Sam Ortiz", email: "sam.ortiz@example.com", claimable: false, note: null, status: "active", invitedAt: null, expiresAt: null, joinedAt: NOW - 12 * DAY, link: null, lastActive: NOW - 5 * 3_600_000, spentUsd: 2.58, platformUsd: 2.58, margin: margin(3150, 258, 151), plan: plan("Pro", 5), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: null },
-  { key: "3", userId: user(3), inviteId: null, name: "Lena Okafor", email: "lena@okafor.example", claimable: false, note: null, status: "active", invitedAt: NOW - 16 * DAY, expiresAt: null, joinedAt: NOW - 15 * DAY, link: null, lastActive: NOW - 3 * DAY, spentUsd: 0.84, platformUsd: 0.84, margin: margin(0, 84, 0), plan: plan("Beta: Liquid test"), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: null },
-  { key: "4", userId: user(4), inviteId: null, name: "Tomás Ferreira", email: "tomas@ferreira.example", claimable: false, note: null, status: "suspended", invitedAt: NOW - 25 * DAY, expiresAt: null, joinedAt: NOW - 24 * DAY, link: null, lastActive: NOW - 9 * DAY, spentUsd: 0.4, platformUsd: 0.4, margin: margin(0, 40, 0), plan: plan("Beta", 0, true), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: "Duplicate test account" },
-  { key: "5", userId: null, inviteId: inv(5), name: null, email: "ana.silva@example.com", claimable: false, note: null, status: "invited", invitedAt: NOW - 2 * DAY, expiresAt: NOW + 12 * DAY, joinedAt: null, link: "/invite/abc", lastActive: null, spentUsd: null, platformUsd: null, margin: null, plan: null, invitePlan: "Beta", invitePlanId: "plan-Beta" as Id<"plans">, inviteAllowanceUsd: null, suspensionReason: null },
-  { key: "8", userId: null, inviteId: inv(8), name: "Alex via iMessage", email: null, claimable: true, note: "Friend from Austin", status: "invited", invitedAt: NOW - DAY, expiresAt: NOW + 13 * DAY, joinedAt: null, link: "/invite/def", lastActive: null, spentUsd: null, platformUsd: null, margin: null, plan: null, invitePlan: "Beta", invitePlanId: "plan-Beta" as Id<"plans">, inviteAllowanceUsd: null, suspensionReason: null },
-  { key: "6", userId: null, inviteId: inv(6), name: null, email: "jordan.kim@example.com", claimable: false, note: null, status: "expired", invitedAt: NOW - 20 * DAY, expiresAt: NOW - 6 * DAY, joinedAt: null, link: null, lastActive: null, spentUsd: null, platformUsd: null, margin: null, plan: null, invitePlan: "Pro", invitePlanId: "plan-Pro" as Id<"plans">, inviteAllowanceUsd: null, suspensionReason: null },
+  { key: "1", userId: user(1), inviteId: null, name: "Priya Raman", email: "priya@raman.example", claimable: false, note: "Design partner", status: "active", invitedAt: NOW - 20 * DAY, expiresAt: null, joinedAt: NOW - 19 * DAY, link: null, lastActive: NOW - 2 * 3_600_000, spentUsd: 4.1, platformUsd: 4.1, margin: margin(0, 410, 0), plan: plan("Beta", 8, true), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: null, operatorRole: "owner", subscriptionStatus: "active" },
+  { key: "2", userId: user(2), inviteId: null, name: "Marcus Hale", email: "marcus.hale@example.com", claimable: false, note: null, status: "active", invitedAt: NOW - 18 * DAY, expiresAt: null, joinedAt: NOW - 17 * DAY, link: null, lastActive: NOW - DAY, spentUsd: 9.7, platformUsd: 9.7, margin: margin(0, 970, 0), plan: plan("Beta"), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: null, operatorRole: null, subscriptionStatus: "active" },
+  { key: "7", userId: user(7), inviteId: null, name: "Sam Ortiz", email: "sam.ortiz@example.com", claimable: false, note: null, status: "active", invitedAt: null, expiresAt: null, joinedAt: NOW - 12 * DAY, link: null, lastActive: NOW - 5 * 3_600_000, spentUsd: 2.58, platformUsd: 2.58, margin: margin(3150, 258, 151), plan: plan("Pro", 5), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: null, operatorRole: null, subscriptionStatus: "active" },
+  { key: "3", userId: user(3), inviteId: null, name: "Lena Okafor", email: "lena@okafor.example", claimable: false, note: null, status: "active", invitedAt: NOW - 16 * DAY, expiresAt: null, joinedAt: NOW - 15 * DAY, link: null, lastActive: NOW - 3 * DAY, spentUsd: 0.84, platformUsd: 0.84, margin: margin(0, 84, 0), plan: plan("Beta: Liquid test"), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: null, operatorRole: null, subscriptionStatus: "active" },
+  { key: "4", userId: user(4), inviteId: null, name: "Tomás Ferreira", email: "tomas@ferreira.example", claimable: false, note: null, status: "suspended", invitedAt: NOW - 25 * DAY, expiresAt: null, joinedAt: NOW - 24 * DAY, link: null, lastActive: NOW - 9 * DAY, spentUsd: 0.4, platformUsd: 0.4, margin: margin(0, 40, 0), plan: plan("Beta", 0, true), invitePlan: null, invitePlanId: null, inviteAllowanceUsd: null, suspensionReason: "Duplicate test account", operatorRole: null, subscriptionStatus: "active" },
+  { key: "5", userId: null, inviteId: inv(5), name: null, email: "ana.silva@example.com", claimable: false, note: null, status: "invited", invitedAt: NOW - 2 * DAY, expiresAt: NOW + 12 * DAY, joinedAt: null, link: "/invite/abc", lastActive: null, spentUsd: null, platformUsd: null, margin: null, plan: null, invitePlan: "Beta", invitePlanId: "plan-Beta" as Id<"plans">, inviteAllowanceUsd: null, suspensionReason: null, operatorRole: null, subscriptionStatus: null },
+  { key: "8", userId: null, inviteId: inv(8), name: "Alex via iMessage", email: null, claimable: true, note: "Friend from Austin", status: "invited", invitedAt: NOW - DAY, expiresAt: NOW + 13 * DAY, joinedAt: null, link: "/invite/def", lastActive: null, spentUsd: null, platformUsd: null, margin: null, plan: null, invitePlan: "Beta", invitePlanId: "plan-Beta" as Id<"plans">, inviteAllowanceUsd: null, suspensionReason: null, operatorRole: null, subscriptionStatus: null },
+  { key: "6", userId: null, inviteId: inv(6), name: null, email: "jordan.kim@example.com", claimable: false, note: null, status: "expired", invitedAt: NOW - 20 * DAY, expiresAt: NOW - 6 * DAY, joinedAt: null, link: null, lastActive: null, spentUsd: null, platformUsd: null, margin: null, plan: null, invitePlan: "Pro", invitePlanId: "plan-Pro" as Id<"plans">, inviteAllowanceUsd: null, suspensionReason: null, operatorRole: null, subscriptionStatus: null },
 ];
 
 const base = { order: 1, at: NOW, _creationTime: NOW, summary: undefined, features: undefined, archived: undefined, stripe: undefined, apollo: "ownKey" as const };
@@ -111,11 +111,14 @@ const PLANS: PlanList = [
 const PLATFORM: PlatformSettings = {
   signups: "invite",
   defaultPlanId: "plan-Beta" as Id<"plans">,
+  openSignupPlanName: "Pro",
+  publicPlanCount: 1,
+  unsyncedPublic: [],
   ai: { last4: "7f3c", limitUsd: 200, from: "settings" },
   spentUsd: 18.4,
   email: { fromAddress: "hello@careerbot.dev", fromName: "CareerBot", replyTo: "olive@careerbot.example", canSend: true },
   lastEmail: { at: NOW - 3_600_000, status: "sent", error: null },
-  stripe: { last4: "41Qd", live: false, accountName: "CareerBot", accountId: "acct_1Example", listening: true },
+  stripe: { last4: "41Qd", live: false, accountName: "CareerBot", accountId: "acct_1Example", listening: true, automaticTax: false },
 };
 
 const SPENDING: Spending = {
@@ -134,7 +137,7 @@ const SPENDING: Spending = {
     { step: "role sort", model: "typesafe/jev-1.14", usd: 0.31, calls: 40 },
     { step: "role sort", model: "liquid/d1.1", usd: 0.12, calls: 22 },
   ],
-  failed: [{ id: "j1" as Id<"jobs">, kind: "roles", label: "Couldn’t check roles", name: "Priya Raman", at: NOW - 6 * 3_600_000 }],
+  failed: [{ id: "j1" as Id<"jobs">, userId: user(1), kind: "roles", label: "Couldn’t check roles", name: "Priya Raman", at: NOW - 6 * 3_600_000 }],
   near: [{ userId: user(2), name: "Marcus Hale", spentUsd: 9.7, allowanceUsd: 10 }],
   cancels: { count: 1, more: false, since: NOW - 3 * 3_600_000, error: "An error occurred with our connection to Stripe. Request was retried 2 times." },
 };
@@ -191,6 +194,9 @@ function Screen({ section = "people", query = "", empty = false, open = false, p
   const [answers] = useState(() => ({
     ...settingsFixtures(),
     ...answer(api.operators.isOperator, () => true),
+    ...answer(api.operators.me, () => ({ isOperator: true, role: "owner" as const, userId: user(1) })),
+    ...answer(api.billingCancels.listPending, () => []),
+    ...answer(api.adminPeople.findWaitlist, () => ({ rows: [], capped: false })),
     ...answer(api.adminPeople.people, ({ invites, paginationOpts }) => {
       const rows = empty ? [] : PEOPLE.filter((r) => !r.userId === invites);
       if (!paged || invites) return complete(rows);

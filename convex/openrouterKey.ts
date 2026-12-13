@@ -4,7 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
 import { action, mutation } from "./functions";
 import { openrouterHeaders } from "./openrouterApp";
-import { allowanceOf, planOf } from "./plan";
+import { allowanceOf, PAYMENT_REQUIRED, planOf } from "./plan";
 import { open, seal } from "./secretBox";
 import { requireWorkspace } from "./workspaces";
 
@@ -46,7 +46,9 @@ export const store = internalMutation({
   args: { sealed: v.string(), last4: v.string() },
   handler: async (ctx, { sealed, last4 }) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    if ((await allowanceOf(ctx, workspaceId)) && (await planOf(ctx, workspaceId)).plan.ai.ownKey === "off") throw new ConvexError("Your plan doesn’t take your own OpenRouter key.");
+    const allowance = await allowanceOf(ctx, workspaceId);
+    if (allowance?.needsPayment) throw new ConvexError(PAYMENT_REQUIRED);
+    if (allowance && (await planOf(ctx, workspaceId)).plan.ai.ownKey === "off") throw new ConvexError("Your plan doesn’t take your own OpenRouter key.");
     const row = await stored(ctx, workspaceId);
     const fields = { sealed, last4, setAt: Date.now() };
     if (row) await ctx.db.patch(row._id, fields);

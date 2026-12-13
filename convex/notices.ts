@@ -69,7 +69,7 @@ export const list = query({
 export const sendTerms = mutation({
   args: { effectiveDay: v.string(), changes: v.array(v.string()) },
   handler: async (ctx, { effectiveDay: day, changes }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "owner");
     if (!canSend()) throw new ConvexError("Email isn’t set up on this deployment.");
     const effectiveAt = effectiveDay(day, TERMS_NOTICE_DAYS);
     const list = changes.map((c) => c.trim()).filter(Boolean);
@@ -85,7 +85,7 @@ export const sendTerms = mutation({
 export const sendPrice = mutation({
   args: { planId: v.id("plans"), cents: v.number(), effectiveDay: v.string() },
   handler: async (ctx, { planId, cents, effectiveDay: day }) => {
-    const { userId } = await requireOperator(ctx);
+    const { userId } = await requireOperator(ctx, "owner");
     if (!canSend()) throw new ConvexError("Email isn’t set up on this deployment.");
     const effectiveAt = effectiveDay(day, PRICE_NOTICE_DAYS);
     const plan = await ctx.db.get(planId);

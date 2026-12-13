@@ -16,6 +16,8 @@ import { suspended } from "./suspensions";
 
 export const INVITE_DAYS = 14;
 const INVITE_MS = INVITE_DAYS * 24 * 60 * 60 * 1000;
+const SIGNUP_FLOOD_LIMIT = 100;
+const SIGNUP_FLOOD_WINDOW_MS = 10 * 60 * 1000;
 const EMAIL = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 
 export const normalEmail = (email: string) => email.trim().toLowerCase();
@@ -101,7 +103,13 @@ export async function admit(ctx: MutationCtx, userId: Id<"users">) {
   const invite = user?.email ? await inviteFor(ctx, user.email) : null;
   const state = invite && stateOf(invite);
   const signups = (await platformRow(ctx))?.signups ?? "invite";
-  if ((!invite || state !== "open") && signups === "open") return;
+  if ((!invite || state !== "open") && signups === "open") {
+    const recent = await ctx.db.query("workspaces").order("desc").take(SIGNUP_FLOOD_LIMIT);
+    const oldest = recent[SIGNUP_FLOOD_LIMIT - 1];
+    if (oldest && oldest._creationTime > Date.now() - SIGNUP_FLOOD_WINDOW_MS)
+      throw new ConvexError("Too many sign-ups right now. Try again in a few minutes.");
+    return;
+  }
   if (!invite || !state) return signups === "waitlist" ? refuse("waitlist", "CareerBot lets people in from its waitlist.") : refuse("notInvited", "This account isn't invited.");
   if (state === "open") {
     await ctx.db.patch(invite._id, { status: "accepted", acceptedUserId: userId, acceptedAt: Date.now() });
@@ -140,14 +148,17 @@ export async function hasAccount(ctx: QueryCtx, email: string) {
   return false;
 }
 
-// A new workspace of someone who signed up on their own (sign-ups open, no invite): it starts on the first public plan
-// on offer, not the plan invites fall back to (that may be a free one for testers), so AI on CareerBot's key waits for a
-// plan they chose and, when it has a price, paid for (they choose it on the pricing page, at sign-up or in Getting
-// started; Stripe's webhook moves them to it once it's paid). Nothing when no plan is public.
+// A new workspace of someone who signed up on their own (sign-ups open, no invite): uses platform.defaultPlanId when
+// that plan is public and active, otherwise the first public plan on offer (never a private free beta plan), so paid
+// plans wait for payment before AI runs. Nothing when no plan is public.
 export async function applySignup(ctx: MutationCtx, userId: Id<"users">, workspaceId: Id<"workspaces">) {
   if (await ctx.db.query("invites").withIndex("by_accepted_user", (q) => q.eq("acceptedUserId", userId)).first()) return;
   if (await ctx.db.query("subscriptions").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique()) return;
-  const plan = (await ctx.db.query("plans").withIndex("by_order").collect()).find((p) => p.visibility === "public" && !p.archived);
+  const platform = await platformRow(ctx);
+  const def = platform?.defaultPlanId ? await ctx.db.get(platform.defaultPlanId) : null;
+  const plan = def && def.visibility === "public" && !def.archived
+    ? def
+    : (await ctx.db.query("plans").withIndex("by_order").collect()).find((p) => p.visibility === "public" && !p.archived);
   if (plan) await ctx.db.insert("subscriptions", { workspaceId, planId: plan._id, status: "active", at: Date.now() });
 }
 

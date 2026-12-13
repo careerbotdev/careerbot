@@ -19,6 +19,7 @@ const OPERATOR_GUARD = "operators:requireOperator";
 const WITHOUT_A_WORKSPACE: Record<string, string> = {
   "workspaces:current": "the caller's own workspace's name, found from their own membership",
   "users:me": "the caller's own user row",
+  "users:acceptTerms": "records Terms of Service acceptance on the caller's own user row",
   "updates:sawVersion": "the caller's own user row",
   "accountDelete:status": "the caller's own account and its deletion, found from their own user",
   "accountDelete:start": "deletes the caller's own account and workspace, found from their own user",
@@ -37,6 +38,7 @@ const WITHOUT_A_WORKSPACE: Record<string, string> = {
   "invites:claim":
     "the invite page, signed out, by the link's token (48 random hex digits): binds an open single-use shareable invite to the email the recipient will sign in with right before OAuth; refuses accepted, expired, revoked or email-locked invites and touches no workspace",
   "operators:isOperator": "whether the caller is an operator, from their own user, so the app can offer Admin",
+  "operators:me": "the caller's own operator status and role, from their own user, for role-aware operator controls",
   "plans:offered": "careerbot.dev's public plans, for the pricing page and sign-up, signed out: names, prices and what they include; nothing of a workspace",
   "platform:signupMode": "who can join careerbot.dev (invite only, waitlist or open), for the sign-in screen, signed out",
 };

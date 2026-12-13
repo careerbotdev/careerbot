@@ -66,6 +66,32 @@ export const remove = internalMutation({
   },
 });
 
+// Operator UI removal (fulfills Privacy Policy removal on request without needing the CLI).
+export const removeEntry = mutation({
+  args: { id: v.id("waitlist") },
+  handler: async (ctx, { id }) => {
+    const { userId } = await requireOperator(ctx, "support");
+    const row = await ctx.db.get(id);
+    if (!row) return { removed: false };
+    await ctx.db.delete(id);
+    await ctx.db.insert("adminLog", { at: Date.now(), by: userId, action: "waitlistRemoved", email: row.email });
+    return { removed: true };
+  },
+});
+
+// Operator note on a waitlist entry.
+export const updateNote = mutation({
+  args: { id: v.id("waitlist"), note: v.union(v.string(), v.null()) },
+  handler: async (ctx, { id, note }) => {
+    const { userId } = await requireOperator(ctx, "support");
+    const row = await ctx.db.get(id);
+    if (!row) throw new ConvexError("That waitlist entry is gone.");
+    const trimmed = note?.trim() || undefined;
+    await ctx.db.patch(id, { note: trimmed });
+    await ctx.db.insert("adminLog", { at: Date.now(), by: userId, action: "waitlistNoteUpdated", email: row.email, ...(trimmed ? { detail: trimmed } : {}) });
+  },
+});
+
 // ─── The opening email ──────────────────────────────────────────────────────────────────────────────────────────────
 
 // The claim of an entry's opening email (email.sendOnce): pending while it's being sent, then sent or failed.

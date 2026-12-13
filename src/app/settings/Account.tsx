@@ -20,7 +20,7 @@ import { Tooltip } from "@/components/Tooltip";
 import { SELF_HOSTED } from "../mode";
 import { day } from "../pursuits/dates";
 import { useConfirm } from "../shell/ShellContext";
-import { useMoveUp } from "./Allowance";
+import { useMoveUp, useSwitchPlan } from "./Allowance";
 import { Rows, SettingRow, SettingsPane } from "./ui";
 
 const PROVIDERS: Record<string, string> = { google: "Google", github: "GitHub", password: "Password" };
@@ -388,7 +388,9 @@ export function PlanGroup({ from = "account" }: { from?: "account" | "start" }) 
   const checkout = useAction(api.stripe.checkout);
   const portal = useAction(api.stripe.portal);
   const moveUp = useMoveUp();
+  const switcher = useSwitchPlan();
   const [going, setGoing] = useState(false);
+  const [justPaid] = useState(() => (typeof location !== "undefined" ? new URLSearchParams(location.search).get("paid") === "1" : false));
   if (!plan) return null;
   const go = async (open: () => Promise<{ url: string }>) => {
     setGoing(true);
@@ -402,14 +404,32 @@ export function PlanGroup({ from = "account" }: { from?: "account" | "start" }) 
   const price = priceWords(plan.price);
   const ai = plan.ownKey === "required" ? "AI on your own OpenRouter key" : `AI included up to $${plan.includedUsd} a month`;
   const others = plan.paid ? [] : (offered ?? []).filter((p) => p.id !== plan.planId && p.price);
+  const switchable = plan.paid ? (plan.switchable ?? plan.larger) : [];
+  const largerIds = new Set(plan.larger.map((p) => p.id));
+  const periodLabel = plan.cancelAt ? `ends ${day(plan.cancelAt)}` : plan.periodEnd ? `renews ${day(plan.periodEnd)}` : null;
+  const paymentLine = plan.disputed
+    ? "A payment dispute is open on this subscription, so AI work is paused until it’s resolved."
+    : plan.status === "pastDue"
+      ? "Your last payment didn’t go through, so AI work is paused until it does."
+      : plan.status === "canceled"
+        ? "Your subscription has ended. Pay below to restart AI work."
+        : plan.ownKey === "required"
+          ? "Your plan starts once it’s paid."
+          : "AI starts once your plan is paid.";
   return (
     <Rows>
+      {justPaid && (
+        <SettingRow
+          title={plan.paid && !plan.needsPayment ? "Payment received" : "Confirming your payment"}
+          line={plan.paid && !plan.needsPayment ? `Your ${plan.name} plan is active.` : "Stripe is finishing confirmation. This updates automatically in a moment."}
+        />
+      )}
       <SettingRow
         title={`Plan: ${plan.name}`}
-        line={[price, ai, plan.status === "trialing" ? "on a free trial" : null, plan.periodEnd ? `renews ${day(plan.periodEnd)}` : null].filter(Boolean).join(" · ")}
+        line={[price, ai, plan.status === "trialing" ? "on a free trial" : null, periodLabel].filter(Boolean).join(" · ")}
         control={
           plan.needsPayment && plan.planId ? (
-            <Button variant="primary" loading={going} loadingLabel="Opening" detail="Opens Stripe’s secure checkout to pay for your plan. Its AI starts once it’s paid." note={price} onClick={() => void go(() => checkout({ planId: plan.planId!, from }))}>
+            <Button variant="primary" loading={going} loadingLabel="Opening" detail="Opens Stripe’s secure checkout to pay for your plan. It starts once it’s paid." note={price} onClick={() => void go(() => checkout({ planId: plan.planId!, from }))}>
               Pay
             </Button>
           ) : plan.paid ? (
@@ -419,9 +439,7 @@ export function PlanGroup({ from = "account" }: { from?: "account" | "start" }) 
           ) : undefined
         }
       >
-        {plan.needsPayment && (
-          <p className="text-body-sm leading-body-sm text-caution-text">{plan.status === "pastDue" ? "Your last payment didn’t go through, so AI work is paused until it does." : "AI on CareerBot’s key starts once your plan is paid."}</p>
-        )}
+        {plan.needsPayment && <p className="text-body-sm leading-body-sm text-caution-text">{paymentLine}</p>}
         {!plan.needsPayment && plan.needsVerifiedEmail && (
           <p className="text-body-sm leading-body-sm text-caution-text">CareerBot’s AI needs a verified email or a card on file. Verify your email with GitHub and sign in again, or choose a paid plan.</p>
         )}
@@ -439,24 +457,32 @@ export function PlanGroup({ from = "account" }: { from?: "account" | "start" }) 
         />
       ))}
       {plan.paid &&
-        plan.larger.map((p) => (
-          <SettingRow
-            key={p.id}
-            title={p.name}
-            line={[priceWords(p.price), `AI included up to $${p.aiMonthlyUsd} a month`].join(" · ")}
-            control={
-              <Button
-                loading={moveUp.going}
-                loadingLabel="Moving"
-                detail={`Moves you to ${p.name} now. You pay the difference for the rest of this period through Stripe; a free trial ends.`}
-                note={priceWords(p.price)}
-                onClick={() => void moveUp.move(p)}
-              >
-                Move up
-              </Button>
-            }
-          />
-        ))}
+        switchable.map((p) => {
+          const isUp = largerIds.has(p.id);
+          const ownKeyPlan = "ownKey" in p && p.ownKey === "required";
+          return (
+            <SettingRow
+              key={p.id}
+              title={p.name}
+              line={[priceWords(p.price), ownKeyPlan ? "AI on your own OpenRouter key" : `AI included up to $${p.aiMonthlyUsd} a month`].join(" · ")}
+              control={
+                <Button
+                  loading={isUp ? moveUp.going : switcher.going}
+                  loadingLabel="Switching"
+                  detail={
+                    isUp
+                      ? `Moves you to ${p.name} now. You pay the difference for the rest of this period through Stripe; a free trial ends.`
+                      : `Switches your Stripe subscription to ${p.name} with prorated billing.`
+                  }
+                  note={priceWords(p.price)}
+                  onClick={() => void (isUp ? moveUp.move(p) : switcher.switchTo(p))}
+                >
+                  {isUp ? "Move up" : "Switch"}
+                </Button>
+              }
+            />
+          );
+        })}
     </Rows>
   );
 }

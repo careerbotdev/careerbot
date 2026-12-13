@@ -109,7 +109,15 @@ export function Settings({ signOut, selfHosted }: { signOut: () => void; selfHos
     connections: <Connections size={size} />,
     updates: <Updates size={size} />,
     yourdata: <YourData size={size} />,
-    people: <PeoplePane size={size} plans={ops.plans} />,
+    people: (
+      <PeoplePane
+        size={size}
+        plans={ops.plans}
+        openPerson={params.get("person")}
+        initialTab={params.get("tab") === "waitlist" ? "waitlist" : undefined}
+        onOpenPerson={(person) => router.push(person ? `${path}?section=people&person=${person}` : `${path}?section=people`, { scroll: false })}
+      />
+    ),
     plans: <PlansPane size={size} plans={ops.plans} open={params.get("plan")} onOpen={(plan) => router.push(plan ? `${path}?section=plans&plan=${plan}` : `${path}?section=plans`, { scroll: false })} />,
     signups: <SignupsPane size={size} settings={ops.platform} plans={ops.plans} />,
     platform: <PlatformPane size={size} settings={ops.platform} />,
@@ -132,7 +140,7 @@ function useOperatorData(operator: boolean, chosen: Section | null) {
   const plans = usePlans(operator && (chosen === "people" || chosen === "plans" || chosen === "signups"), operator && chosen === "plans");
   const platform = useQuery(api.platform.settings, operator ? {} : "skip");
   const lines: Partial<Record<Section, string>> = {
-    people: "Accounts and invitations",
+    people: "Accounts, invitations and waitlist",
     plans: "Prices and allowances",
     signups: platform && { invite: "Invite only", waitlist: "Waitlist", open: "Open" }[platform.signups],
     platform:

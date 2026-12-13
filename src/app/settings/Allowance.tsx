@@ -31,11 +31,11 @@ export const resetDay = () => new Date(nextMonth()).toLocaleDateString("en-US", 
 // On CareerBot's AI, whether the allowance is what limits AI work (no lower budget of their own).
 export const onAllowance = (s: BudgetStatus | undefined) => s?.plan?.source === "platform" && s.aiMonthlyUsd === s.plan.allowanceUsd;
 
-// Why AI work is paused on CareerBot's AI, or null: their plan isn't paid yet, their email isn't verified (and no card
-// is on file), their allowance is used up, or CareerBot's AI as a whole is.
+// Why AI work is paused on CareerBot's AI (or a paid own-key plan awaiting payment), or null.
 export function allowanceReached(s: BudgetStatus | undefined): "payment" | "verify" | "allowance" | "platform" | null {
-  if (!s || s.plan?.source !== "platform") return null;
+  if (!s?.plan) return null;
   if (s.plan.needsPayment) return "payment";
+  if (s.plan.source !== "platform") return null;
   if (s.plan.needsVerifiedEmail) return "verify";
   if (onAllowance(s) && s.aiSpentUsd >= s.aiMonthlyUsd) return "allowance";
   return s.plan.platformUsedUp ? "platform" : null;
@@ -44,20 +44,22 @@ export function allowanceReached(s: BudgetStatus | undefined): "payment" | "veri
 export function AllowanceNotice({ status, size = "md" }: { status: BudgetStatus | undefined; size?: "md" | "lg" }) {
   const reached = allowanceReached(status);
   if (!reached) return null;
-  if (reached === "payment")
+  if (reached === "payment") {
+    const ownKey = status?.plan?.source === "own key";
     return (
       <Notice
         tone="caution"
-        title="CareerBot’s AI starts once your plan is paid"
+        title={ownKey ? "Your plan starts once it’s paid" : "CareerBot’s AI starts once your plan is paid"}
         actions={
           <Link href="/settings?section=account" className={buttonLook("primary", "", size)}>
-            Choose a plan
+            Pay or choose a plan
           </Link>
         }
       >
-        Pay for {status?.plan?.planName} or choose another plan in Settings, Account. Or add your own OpenRouter key, if your plan allows one.
+        Pay for {status?.plan?.planName} or choose another plan in Settings, Account before AI runs.
       </Notice>
     );
+  }
   if (reached === "verify")
     return (
       <Notice
@@ -110,6 +112,24 @@ export function AllowanceNotice({ status, size = "md" }: { status: BudgetStatus 
 }
 
 type Larger = NonNullable<BudgetStatus["plan"]>["larger"][number];
+
+// Switches to another public paid plan (upgrade, downgrade, or billing interval switch).
+export function useSwitchPlan() {
+  const changePlan = useAction(api.stripe.changePlan);
+  const [going, setGoing] = useState(false);
+  const switchTo = async (plan: Pick<Larger, "id" | "name">) => {
+    setGoing(true);
+    try {
+      const done = await changePlan({ planId: plan.id, from: "account" });
+      if ("url" in done) return location.assign(done.url);
+      toast({ message: `Switched to ${plan.name}` });
+    } catch (e) {
+      toast({ message: e instanceof ConvexError ? String(e.data) : "Couldn’t change your plan. Try again.", icon: "failed" });
+    }
+    setGoing(false);
+  };
+  return { switchTo, going };
+}
 
 // Moves up to a larger plan (convex/stripe.ts upgrade): someone paying has their plan changed at once, paying the
 // difference now through Stripe; anyone else goes to Stripe's checkout for it. What it says when it's done or refused.

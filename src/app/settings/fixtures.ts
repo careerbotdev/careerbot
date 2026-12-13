@@ -115,7 +115,7 @@ export function settingsFixtures({
   };
 
   return {
-    ...answer(api.users.me, () => ({ name: "Wren Castellano", email: "wren@example.com", provider: "google", username: null, owner: false })),
+    ...answer(api.users.me, () => ({ name: "Wren Castellano", email: "wren@example.com", provider: "google", username: null, owner: false, termsAcceptedVersion: "2026-10-31", termsAcceptedAt: at("2026-10-31T12:00:00"), needsTermsAcceptance: false })),
     ...answer(api.workspaces.current, () => ({ id: "ws" as never, name: "Wren Castellano", demo: false, asOf: null })),
     ...answer(api.aiSettings.defaultChoice, () => main),
     ...answer(api.aiSettings.list, () =>
@@ -179,12 +179,15 @@ export function settingsFixtures({
             planId: allowance.paid ? OFFERED[0].id : ("plan-beta" as Id<"plans">),
             name: allowance.paid ? OFFERED[0].name : "Beta",
             price: allowance.paid ? OFFERED[0].price : null,
+            listPrice: allowance.paid ? OFFERED[0].price : null,
             allowanceUsd: (allowance.unverified ? 0 : ALLOWANCE_USD) + opening,
             includedUsd: ALLOWANCE_USD,
             source: keys.openrouter ? ("own key" as const) : ("platform" as const),
             ownKey: "optional" as const,
             status: "active" as const,
             periodEnd: allowance.paid ? at("2026-11-14T00:00:00") : null,
+            cancelAt: null,
+            disputed: false,
             needsPayment: false,
             needsVerifiedEmail: !keys.openrouter && !!allowance.unverified,
             paid: !!allowance.paid,
@@ -192,6 +195,7 @@ export function settingsFixtures({
             topUps: [5, 10, 20],
             topUpMarginPct: 25,
             larger: LARGER,
+            switchable: LARGER.map((l) => ({ ...l, ownKey: "optional" as const })),
           }
         : null,
     ),

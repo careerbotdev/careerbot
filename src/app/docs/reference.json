@@ -2193,21 +2193,15 @@
     },
     {
       "screen": "settings",
-      "label": "Save invite",
-      "detail": "Updates the invite without changing its link.",
+      "label": "Save note",
+      "detail": "Saves the internal operator note on this waitlist entry.",
       "note": "Free"
     },
     {
       "screen": "settings",
-      "label": "Suspend",
-      "detail": "Signs them out everywhere and pauses CareerBot AI until restored.",
-      "note": "Free · Restore to undo"
-    },
-    {
-      "screen": "settings",
-      "label": "Delete account",
-      "detail": "Cancels Stripe billing, signs them out and deletes their workspace permanently.",
-      "note": "Free · Can’t be undone"
+      "label": "Save invite",
+      "detail": "Updates the invite without changing its link.",
+      "note": "Free"
     },
     {
       "screen": "settings",
@@ -2229,14 +2223,68 @@
     },
     {
       "screen": "settings",
+      "label": "Mark verified",
+      "detail": "Marks this email verified so free platform AI can run.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Sign out everywhere",
+      "detail": "Ends all active sign-in sessions without suspending the account.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Reset",
+      "detail": "Discards unsaved profile and note edits.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Save changes",
+      "detail": "Saves account metadata and operator note changes.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Suspend",
+      "detail": "Signs them out everywhere and pauses CareerBot AI until restored.",
+      "note": "Free · Restore to undo"
+    },
+    {
+      "screen": "settings",
+      "label": "Delete account",
+      "detail": "Cancels Stripe billing, signs them out and deletes their workspace permanently.",
+      "note": "Free · Requires typing their email"
+    },
+    {
+      "screen": "settings",
       "label": "New plan",
       "detail": "Makes a new plan.",
       "note": "Free"
     },
     {
       "screen": "settings",
+      "label": "↑",
+      "detail": "Moves this plan earlier on Pricing and open sign-up.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "↓",
+      "detail": "Moves this plan later on Pricing and open sign-up.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
       "label": "Save",
       "detail": "Saves the plan. Those on it get the change at once; a paid plan’s Stripe price follows.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Sync to Stripe",
+      "detail": "Creates or updates this plan’s product and price in Stripe now.",
       "note": "Free"
     },
     {
@@ -2352,6 +2400,18 @@
       "label": "Delete my account",
       "detail": "Deletes your account and everything in this workspace, and signs you out.",
       "note": "Free · Can’t be undone"
+    },
+    {
+      "screen": "shell",
+      "label": "Sign out",
+      "detail": "Signs out of this session without accepting the updated terms.",
+      "note": "Free"
+    },
+    {
+      "screen": "shell",
+      "label": "I agree",
+      "detail": "Records your acceptance of CareerBot’s current Terms of Service.",
+      "note": "Free"
     }
   ],
   "oldAddresses": [

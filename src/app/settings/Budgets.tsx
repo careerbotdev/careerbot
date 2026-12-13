@@ -12,6 +12,7 @@ import type { ScreenSize } from "@/components/Panes";
 import { ProgressBar } from "@/components/Progress";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Text } from "@/components/Text";
+import { toast } from "@/components/Toast";
 import { AllowanceNotice, onAllowance, resetDay, TopUp } from "./Allowance";
 import { GroupHead, monthDay, Rows, saved, SettingRow, SettingsPane } from "./ui";
 
@@ -37,6 +38,14 @@ export function Budgets({ size }: { size: ScreenSize }) {
   const set = useMutation(api.budgets.set);
   const [balance, setBalance] = useState<ApolloBalance | null>();
   const hasApollo = !!apolloKey?.set;
+  useEffect(() => {
+    if (typeof location !== "undefined" && new URLSearchParams(location.search).get("toppedUp") === "1") {
+      toast({ message: "Top-up payment received — your AI credit updates as soon as Stripe confirms." });
+      const url = new URL(location.href);
+      url.searchParams.delete("toppedUp");
+      history.replaceState(null, "", url.pathname + url.search);
+    }
+  }, []);
   useEffect(() => {
     if (hasApollo) void readBalance({}).then(setBalance, () => setBalance(null));
   }, [hasApollo, readBalance]);

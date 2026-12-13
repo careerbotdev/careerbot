@@ -58,6 +58,7 @@ export async function platformKey(ctx: ActionCtx): Promise<string | null> {
 
 export const NOT_ON_PLATFORM = "Your plan doesn’t include that model. Choose one it lists in AI settings, or add your own OpenRouter key.";
 export const MODELS_SET_BY_PLAN = "Your plan sets the models.";
+export const PAYMENT_REQUIRED = "Your plan needs payment before AI runs. Pay in Settings, Account.";
 // Why CareerBot's AI won't start for someone with no card on file whose sign-in email isn't verified.
 export const EMAIL_NOT_VERIFIED =
   "CareerBot’s AI needs a verified email or a card on file. Verify your email with GitHub and sign in again, choose a paid plan, or add your own OpenRouter key.";
@@ -330,6 +331,21 @@ export async function largerPlans(ctx: QueryCtx, workspaceId: Id<"workspaces">) 
     .filter((p) => p._id !== planId && p.visibility === "public" && !p.archived && !!p.price && !!p.stripe?.priceId && p.ai.ownKey !== "required" && p.ai.monthlyUsd > now)
     .sort((a, b) => a.ai.monthlyUsd - b.ai.monthlyUsd)
     .map((p) => ({ id: p._id, name: p.name, aiMonthlyUsd: p.ai.monthlyUsd, price: { cents: p.price!.cents, interval: p.price!.interval } }));
+}
+
+// The public plans Stripe sells that a paying workspace can switch to (upgrades, downgrades, or interval changes),
+// ordered by plan order.
+export async function switchablePlans(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
+  const { planId } = await planOf(ctx, workspaceId);
+  return (await ctx.db.query("plans").withIndex("by_order").collect())
+    .filter((p) => p._id !== planId && p.visibility === "public" && !p.archived && !!p.price && !!p.stripe?.priceId)
+    .map((p) => ({
+      id: p._id,
+      name: p.name,
+      aiMonthlyUsd: p.ai.monthlyUsd,
+      ownKey: p.ai.ownKey,
+      price: { cents: p.price!.cents, interval: p.price!.interval },
+    }));
 }
 
 // A change to a workspace's plan or allowance (by an operator, or Stripe's word on a subscription: stripe.ts), then its

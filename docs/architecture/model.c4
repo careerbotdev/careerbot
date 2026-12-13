@@ -607,14 +607,14 @@ model {
         #operatorOnly
         description 'Plans an operator makes and changes (each checked: a name, amounts 0 or more, a main model when the plan sets the models; a price of 0 is free), archives (not the one new people start on) and chooses for new people; each change logged. A plan with a price is put in Stripe right after it\u2019s saved (stripe:syncPlan). offered: the public plans on offer, for the pricing page and sign-up, readable by anyone. mine: the signed-in person\u2019s plan, what it includes, its price and where its payment stands.'
         metadata {
-          functions 'plans:list, plans:save, plans:archive, plans:setDefault, plans:offered, plans:mine, plans:get, plans:counts'
+          functions 'plans:list, plans:save, plans:archive, plans:reorder, plans:setDefault, plans:offered, plans:mine, plans:get, plans:counts'
         }
       }
       platformSettings = service 'Platform settings' {
         #operatorOnly
         description 'careerbot.dev\u2019s own settings for operators: who can join (signupMode readable by anyone, for the sign-in screen), CareerBot\u2019s OpenRouter key (checked with OpenRouter first, then sealed; only its last 4 shown) and the most it spends a month (raising it resumes work held for it), the email sender (an address at careerbot.dev) with a test send, and the waitlist with who is already invited left out. Every change logged.'
         metadata {
-          functions 'platform:signupMode, platform:settings, platform:setSignups, platform:setAiKey, platform:operator, platform:storeAiKey, platform:setAiLimit, platform:setEmail, platform:sendTest, platform:emailOf, platform:waitlist'
+          functions 'platform:signupMode, platform:settings, platform:setSignups, platform:setStripeAutomaticTax, platform:setAiKey, platform:operator, platform:storeAiKey, platform:setAiLimit, platform:setEmail, platform:sendTest, platform:emailOf, platform:waitlist'
           files 'convex/platform.ts'
         }
       }
@@ -635,14 +635,14 @@ model {
       stripe = service 'Payments (Stripe)' {
         description 'Stripe through its REST API. connect (operator): checks the secret key, makes CareerBot\u2019s webhook endpoint (/stripe/webhook, its signing secret sealed) and puts every paid plan in Stripe. syncPlan: a plan\u2019s product follows its name, and a changed price is a new Stripe price. checkout: Stripe Checkout for the person\u2019s plan (a customer made once per workspace); portal: Stripe\u2019s customer portal under CareerBot\u2019s own portal configuration (metadata careerbot=portal, made when first needed; portalSettings and connecting write it again): cancelling keeps the plan to the end of the period paid for with no refund, the card, billing details and receipts can be changed or seen, and plan changes happen in CareerBot. The webhook is believed only with a recent matching signature; a subscription\u2019s status, plan and the day a cancelled one ends go to the workspace\u2019s (paid or trialing: its AI runs; past due: paused; cancelled: back to the plan new people start on). The person is emailed once each (email.sendOnce): a failed payment (per invoice and attempt, naming the plan and price), the payment then going through (past due to active), a plan changed while paying, and a plan cancelled to end with its period. topUp: a one-time Checkout payment for one of the amounts the person\u2019s plan sells (ai.topUps, on CareerBot\u2019s AI with its payment in place); once the webhook says it\u2019s paid, applyTopUp adds its dollars to their credit, once per Checkout session (topUps). What Stripe charged is kept once per payment (charges, with Stripe’s fee as an estimate): top-ups from the Checkout session, plan invoices from invoice.paid (recordInvoice; listen adds that event to an existing webhook endpoint). upgrade: someone already paying moves to a larger plan at once and pays the difference now (a free trial ends; nothing changes if the card is refused); anyone else goes to Checkout. One free trial per person: a keyed one-way digest of the normalized email and each sign-in account (trialUses), held for a day by the checkout that offers the trial (checkoutInput, in the same write; that Checkout expires with the hold, and releaseTrial frees it when Checkout can\u2019t be made) and kept for good once the trial starts; a checkout finds one that counts and offers no trial. cancelSubscription (account deletion) cancels at once; a notice for a workspace that no longer exists changes nothing. Late paid checkouts require a matching live customer, amount and workspace. Unmatched payments go to the operator log without credit.'
         metadata {
-          functions 'stripe:keys, stripe:connect, stripe:store, stripe:pricedPlans, stripe:syncPlan, stripe:savePlanIds, stripe:checkoutInput, stripe:releaseTrial, stripe:checkout, stripe:saveCustomer, stripe:customerOf, stripe:portal, stripe:portalSettings, stripe:applySubscription, stripe:paymentFailed, stripe:topUpInput, stripe:topUp, stripe:applyTopUp, stripe:listen, stripe:upgradeInput, stripe:upgrade, stripe:recordInvoice'
+          functions 'stripe:keys, stripe:connect, stripe:store, stripe:resetIdsForAccountSwitch, stripe:pricedPlans, stripe:syncPlan, stripe:resyncPlan, stripe:savePlanIds, stripe:checkoutInput, stripe:releaseTrial, stripe:checkout, stripe:changePlanInput, stripe:changePlan, stripe:saveCustomer, stripe:customerOf, stripe:portal, stripe:portalSettings, stripe:applySubscription, stripe:paymentFailed, stripe:recordRefund, stripe:recordDispute, stripe:topUpInput, stripe:topUp, stripe:applyTopUp, stripe:listen, stripe:upgradeInput, stripe:upgrade, stripe:recordInvoice'
           routes 'POST /stripe/webhook'
         }
       }
       billingCancels = service 'Cancelling billing' {
         description 'The Stripe subscription of an account being deleted, cancelled until Stripe confirms. cancelBillingOf (from accountDelete, when a deletion starts and again before its rows go) copies the workspace\u2019s subscription and customer ids into billingCancels, outside any workspace, and tries at once; attempt cancels it at once with no refund (stripe.cancelSubscription): Stripe\u2019s confirmation or its 404 (no such subscription) marks it done (confirmed), anything else, Stripe not connected included, counts a failure (failed) and tries again after 1, 5 and 30 minutes, then every hour, writing to the operators\u2019 log on the first failure and once a day after. due, every minute: starts the ones whose time has come (holding each five minutes while it runs) and deletes confirmed ones 30 days on. Settings, Spending shows how many are still to cancel (stillToCancel).'
         metadata {
-          functions 'billingCancels:due, billingCancels:pending, billingCancels:attempt, billingCancels:confirmed, billingCancels:failed'
+          functions 'billingCancels:due, billingCancels:pending, billingCancels:attempt, billingCancels:confirmed, billingCancels:failed, billingCancels:listPending, billingCancels:retryNow'
           files 'convex/billingCancels.ts'
         }
       }
@@ -773,7 +773,7 @@ model {
       auth = service 'Auth and workspaces' {
         description 'Convex Auth; one workspace per person, created on first sign-in. Who may sign in with Google or GitHub: on careerbot.dev someone with an account or an invite (Invites); on a self-hosted copy (CAREERBOT_MODE=self-hosted) the allowlist (SIGNUP_ALLOWLIST), with username and password too. The ways to sign in (Google, GitHub) are each on when their keys are in the deployment\u2019s environment. signInMethods tells the sign-in screen which. Each new session records when they last signed in. A fourth way, demo (a credentials provider with no account), signs a visitor in as the demo\u2019s shared user, only where a demo workspace exists (Demo). current says whether the workspace is the demo. Google reports email_verified; GitHub’s email is the public one if listed, else the primary, verified only if GitHub says so. Signing up is a funnel step.'
         metadata {
-          functions 'users:me, workspaces:current, workspaces:callerWorkspace, auth:signIn, auth:signOut, auth:store, auth:isAuthenticated, auth:signInMethods'
+          functions 'users:me, users:acceptTerms, workspaces:current, workspaces:callerWorkspace, auth:signIn, auth:signOut, auth:store, auth:isAuthenticated, auth:signInMethods'
           routes 'GET /.well-known/jwks.json, GET /.well-known/openid-configuration, GET /api/auth/callback/*, GET /api/auth/signin/*, POST /api/auth/callback/*'
           files 'convex/auth.ts, convex/http.ts, convex/allowlist.ts'
         }
@@ -795,7 +795,7 @@ model {
       waitlist = service 'Waitlist' {
         description 'join: anyone signed out leaves an email on the website (lowercased and trimmed, stored once; joining again answers the same, so the form never says who has joined). A filled-in hidden field answers ok and stores nothing; something that isn\u2019t an email address is refused; after 200 joins in ten minutes across the site, more are refused for a while. list (operator, internal): everyone on it, newest first. remove (operator, internal): takes someone off when they ask. The one email it sends: emailOpening (operator, Settings, Sign-ups, only while sign-ups are open and email is set up; opening says how many it would reach, how many it reached, how many are still being sent and how many didn\u2019t go out) starts openingPage, a page of entries at a time, each never tried claimed (email.sendOnce, waitlist:<entry>) and sent that the hosted version is open, leaving out anyone invited or with an account; emailedAt is set once it went, and one that failed isn\u2019t tried again on its own. Each email carries a signed unsubscribe link (a keyed digest of the entry) and List-Unsubscribe with one-click POST: /waitlist/unsubscribe takes the entry off (unsubscribe) and shows a plain page, and refuses a wrong token.'
         metadata {
-          functions 'waitlist:join, waitlist:list, waitlist:remove, waitlist:opening, waitlist:emailOpening, waitlist:openingPage, waitlist:unsubscribe, waitlist:openingCounts, waitlist:pricePage, waitlist:beginOpening'
+          functions 'waitlist:join, waitlist:list, waitlist:remove, waitlist:removeEntry, waitlist:updateNote, waitlist:opening, waitlist:emailOpening, waitlist:openingPage, waitlist:unsubscribe, waitlist:openingCounts, waitlist:pricePage, waitlist:beginOpening'
           routes 'GET /waitlist/unsubscribe, POST /waitlist/unsubscribe'
         }
       }
@@ -809,14 +809,14 @@ model {
       operators = service 'Operators' {
         description 'careerbot.dev\u2019s operators, never on a self-hosted copy: requireOperator starts every admin function and refuses anyone else; isOperator tells the app whether to offer Admin. grant and revoke (internal) from the Convex CLI only, by the email someone signed in with.'
         metadata {
-          functions 'operators:isOperator, operators:grant, operators:revoke'
+          functions 'operators:isOperator, operators:me, operators:setRole, operators:grant, operators:revoke'
         }
       }
       adminPeople = service 'Admin' {
         #operatorOnly
         description 'Operator-only People, Spending and Log. People load by page. Bounded actions combine account, funnel, failure and cost pages. Sharded monthly totals keep corrections and charges once per workspace; older rows are counted by an idempotent backfill. Operator changes are logged.'
         metadata {
-          functions 'adminPeople:people, adminPeople:findPeople, adminPeople:personDetails, adminPeople:costByStep, adminPeople:spending, adminPeople:funnel, adminPeople:log, adminPeople:invite, adminPeople:updateInvite, adminPeople:inviteMail, adminPeople:emailInvite, adminPeople:resendInvite, adminPeople:revokeInvite, adminPeople:setPlan, adminPeople:setAllowance, adminPeople:suspend, adminPeople:restore, adminPeople:deletePerson, adminPeople:accountsPage, adminPeople:stepsPage, adminPeople:failedPage, adminPeople:overview, adminPeople:funnelPage, adminTotals:backfill, adminTotals:backfillOne'
+          functions 'adminPeople:people, adminPeople:findPeople, adminPeople:findWaitlist, adminPeople:personDetails, adminPeople:costByStep, adminPeople:spending, adminPeople:funnel, adminPeople:log, adminPeople:invite, adminPeople:updateInvite, adminPeople:inviteMail, adminPeople:emailInvite, adminPeople:resendInvite, adminPeople:revokeInvite, adminPeople:setPlan, adminPeople:setAllowance, adminPeople:updateUser, adminPeople:updateUserNote, adminPeople:verifyUserEmail, adminPeople:signOutUser, adminPeople:grantCredit, adminPeople:suspend, adminPeople:restore, adminPeople:deletePerson, adminPeople:accountsPage, adminPeople:stepsPage, adminPeople:failedPage, adminPeople:overview, adminPeople:funnelPage, adminTotals:backfill, adminTotals:backfillOne'
           files 'convex/adminPeople.ts, convex/adminTotals.ts'
         }
       }

@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
+import { TERMS_UPDATED_LABEL } from "../../../convex/terms";
 import { ProseEmail, ProsePage, ProseSection } from "./Prose";
 import { SiteFrame } from "./SiteFrame";
 import { SUPPORT_EMAIL } from "./words";
 
 // The terms of service, public to everyone, signed in or not: the agreement for using careerbot.dev. Signing in accepts
-// them (the sign-in and invite screens say so). When they change, UPDATED changes with them.
+// them (the sign-in and invite screens say so), and acceptance is recorded per user (convex/terms.ts).
 
-const UPDATED = "October 31, 2026";
+const UPDATED = TERMS_UPDATED_LABEL;
 
 const support = <ProseEmail address={SUPPORT_EMAIL} />;
 

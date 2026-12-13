@@ -6,7 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import * as adminPeople from "./adminPeople";
 import { monthStart } from "./budgets";
 import { addSpend } from "./tallies";
-import { NOT_OPERATOR } from "./operators";
+import { NEED_HIGHER_ROLE, NOT_OPERATOR } from "./operators";
 import { builtInPlan } from "./plan";
 import schema from "./schema";
 import { ensureWorkspace } from "./workspaces";
@@ -68,6 +68,7 @@ function calls(target: Id<"users">, planId: Id<"plans">, inviteId: Id<"invites">
   return {
     people: (c) => c.query(api.adminPeople.people, { invites: false, paginationOpts }),
     findPeople: (c) => c.query(api.adminPeople.findPeople, { search: "priya" }),
+    findWaitlist: (c) => c.query(api.adminPeople.findWaitlist, {}),
     personDetails: (c) => c.query(api.adminPeople.personDetails, { userId: target }),
     costByStep: (c) => c.action(api.adminPeople.costByStep, {}),
     funnel: (c) => c.action(api.adminPeople.funnel, {}),
@@ -79,6 +80,11 @@ function calls(target: Id<"users">, planId: Id<"plans">, inviteId: Id<"invites">
     revokeInvite: (c) => c.mutation(api.adminPeople.revokeInvite, { email: "new@example.com" }),
     setAllowance: (c) => c.mutation(api.adminPeople.setAllowance, { userId: target, allowanceUsd: 50 }),
     setPlan: (c) => c.mutation(api.adminPeople.setPlan, { userId: target, planId }),
+    updateUser: (c) => c.mutation(api.adminPeople.updateUser, { userId: target, name: "Priya" }),
+    updateUserNote: (c) => c.mutation(api.adminPeople.updateUserNote, { userId: target, note: "hi" }),
+    verifyUserEmail: (c) => c.mutation(api.adminPeople.verifyUserEmail, { userId: target }),
+    signOutUser: (c) => c.mutation(api.adminPeople.signOutUser, { userId: target }),
+    grantCredit: (c) => c.mutation(api.adminPeople.grantCredit, { userId: target, usd: 5 }),
     suspend: (c) => c.mutation(api.adminPeople.suspend, { userId: target }),
     restore: (c) => c.mutation(api.adminPeople.restore, { userId: target }),
     deletePerson: (c) => c.mutation(api.adminPeople.deletePerson, { userId: target, confirm: "priya@example.com" }),
@@ -294,4 +300,78 @@ test("operator invite management, search/filters, suspension reasons, support de
   await asOp.mutation(api.adminPeople.deletePerson, { userId: priya, confirm: "priya@example.com" });
   const logs = (await asOp.query(api.adminPeople.log, { paginationOpts })).page;
   expect(logs.some((l) => l.action === "accountDeleted" && l.email === "priya@example.com")).toBe(true);
+});
+
+test("tiered operator roles, operator suspend protection, unified waitlist, rich personDetails privacy and comp credits", async () => {
+  const t = convexTest(schema, modules);
+  const { op, priya, w, stranger } = await setup(t);
+  const asOp = as(t, op);
+  const asStranger = as(t, stranger);
+  const pro = await t.run((ctx) =>
+    ctx.db.insert("plans", { ...builtInPlan(), name: "Pro", visibility: "public", price: { cents: 1900, interval: "month", trialDays: 0 }, order: 1, at: 0 }),
+  );
+
+  // Last-owner & self-demotion protection.
+  expect(await refusal(asOp.mutation(api.operators.setRole, { userId: op, role: null }))).toContain("own owner access");
+  await asOp.mutation(api.operators.setRole, { userId: stranger, role: "support" });
+  expect(await asStranger.query(api.operators.me, {})).toEqual({ isOperator: true, role: "support", userId: stranger });
+
+  // Support role boundaries: allowed notes/verify/signOut/credit<=50/waitlist; refused setPlan/suspend/delete/setRole/credit>50.
+  await asStranger.mutation(api.adminPeople.updateUserNote, { userId: priya, note: "VIP tester" });
+  expect(await refusal(asStranger.mutation(api.adminPeople.setPlan, { userId: priya, planId: pro }))).toBe(NEED_HIGHER_ROLE);
+  expect(await refusal(asStranger.mutation(api.adminPeople.suspend, { userId: priya }))).toBe(NEED_HIGHER_ROLE);
+  expect(await refusal(asStranger.mutation(api.adminPeople.deletePerson, { userId: priya, confirm: "priya@example.com" }))).toBe(NEED_HIGHER_ROLE);
+  expect(await refusal(asStranger.mutation(api.operators.setRole, { userId: priya, role: "support" }))).toBe(NEED_HIGHER_ROLE);
+  expect(await refusal(asStranger.mutation(api.adminPeople.grantCredit, { userId: priya, usd: 100 }))).toContain("$50");
+  await asStranger.mutation(api.adminPeople.grantCredit, { userId: priya, usd: 10, reason: "Support goodwill" });
+
+  // Operator cannot suspend another operator (even an owner cannot suspend an admin without revoking role first).
+  await asOp.mutation(api.operators.setRole, { userId: stranger, role: "admin" });
+  expect(await refusal(asOp.mutation(api.adminPeople.suspend, { userId: stranger }))).toContain("Revoke operator access");
+  expect(await refusal(asStranger.mutation(api.adminPeople.suspend, { userId: op }))).toContain("Revoke operator access");
+  // Admin can edit user profile fields, still cannot delete accounts.
+  await asStranger.mutation(api.adminPeople.updateUser, { userId: priya, name: "Priya R.", operatorNote: "Updated VIP" });
+  expect(await refusal(asStranger.mutation(api.adminPeople.deletePerson, { userId: priya, confirm: "priya@example.com" }))).toBe(NEED_HIGHER_ROLE);
+
+  // Unified Waitlist: search, note, invite emits waitlistInvited, removeEntry removes and logs.
+  await t.mutation(api.waitlist.join, { email: "wait1@example.com", source: "hero" });
+  await t.mutation(api.waitlist.join, { email: "wait2@example.com", source: "sign-in" });
+  const wl = await asOp.query(api.adminPeople.findWaitlist, { status: "waiting" });
+  expect(wl.rows.map((r) => r.email).sort()).toEqual(["wait1@example.com", "wait2@example.com"]);
+  const w1 = wl.rows.find((r) => r.email === "wait1@example.com")!;
+  const w2 = wl.rows.find((r) => r.email === "wait2@example.com")!;
+  await asStranger.mutation(api.waitlist.updateNote, { id: w1.id, note: "Priority" });
+  await asStranger.mutation(api.adminPeople.invite, { email: "wait1@example.com" });
+  await asStranger.mutation(api.waitlist.removeEntry, { id: w2.id });
+  const wlAfter = await asOp.query(api.adminPeople.findWaitlist, {});
+  expect(wlAfter.rows.map((r) => [r.email, r.state, r.note])).toEqual([["wait1@example.com", "invited", "Priority"]]);
+
+  // Rich personDetails stays 100% free of workspace career content (PRIVATE) while exposing billing/config/activity metadata.
+  await t.run(async (ctx) => {
+    await ctx.db.insert("authSessions", { userId: priya, expirationTime: NOW + 86_400_000 });
+    await ctx.db.insert("emails", { to: "priya@example.com", kind: "welcome", subject: "Welcome to CareerBot", status: "sent", at: NOW });
+    await ctx.db.insert("charges", { workspaceId: w, kind: "plan", cents: 1900, feeCents: 85, stripeId: "in_detail", at: NOW, counted: true });
+  });
+  const details = await asOp.query(api.adminPeople.personDetails, { userId: priya });
+  expect(details).toMatchObject({
+    name: "Priya R.",
+    operatorNote: "Updated VIP",
+    activeSessions: 1,
+    emailVerified: true,
+  });
+  expect(details.topUps.some((x) => x.sessionId.startsWith("comp:") && x.usd === 10)).toBe(true);
+  expect(details.charges.some((x) => x.stripeId === "in_detail")).toBe(true);
+  expect(details.recentEmails.some((x) => x.subject === "Welcome to CareerBot")).toBe(true);
+  expect(details.recentLog.some((x) => x.action === "creditGranted")).toBe(true);
+  const serialized = JSON.stringify(details);
+  for (const secret of PRIVATE) expect(serialized).not.toContain(secret);
+
+  // Force sign-out ends sessions without suspending.
+  expect(await asStranger.mutation(api.adminPeople.signOutUser, { userId: priya })).toEqual({ count: 1 });
+  expect((await asOp.query(api.adminPeople.personDetails, { userId: priya })).activeSessions).toBe(0);
+  expect((await asOp.query(api.adminPeople.personDetails, { userId: priya })).status).toBe("active");
+
+  // Filterable log includes waitlistInvited & waitlistRemoved.
+  const waitlistLogs = (await asOp.query(api.adminPeople.log, { paginationOpts, action: "waitlistInvited" })).page;
+  expect(waitlistLogs.map((l) => l.email)).toContain("wait1@example.com");
 });

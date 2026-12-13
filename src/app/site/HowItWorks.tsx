@@ -1,6 +1,8 @@
 "use client";
 
+import { useQuery } from "convex/react";
 import { useEffect, useState } from "react";
+import { api } from "../../../convex/_generated/api";
 import { Closing } from "./Closing";
 import { FeaturesTable } from "./FeaturesTable";
 import { Horizons } from "./Horizons";
@@ -20,12 +22,19 @@ import { HOW_IT_WORKS, TABLE } from "./words";
 // the close, whose form is the page's own.
 export function HowItWorks() {
   const [joined, setJoined] = useState(false);
+  const open = useQuery(api.platform.signupMode) === "open";
   const join = () => setJoined(true);
   useEffect(() => {
     if (location.hash) showSection(location.hash);
   }, []);
+  const groups = open
+    ? TABLE.map((g) => ({
+        ...g,
+        rows: g.rows.map((r) => (r.feature === "Hosted version" ? { ...r, detail: "Available now: nothing to run" } : r)),
+      }))
+    : TABLE;
   return (
-    <SiteFrame form="closing" joined={joined}>
+    <SiteFrame form="closing" joined={joined} open={open}>
       <PageHeader heading={HOW_IT_WORKS.heading} sub={HOW_IT_WORKS.sub} />
       <Why />
       <Method />
@@ -33,8 +42,8 @@ export function HowItWorks() {
       <Horizons />
       <Portal />
       <Trust />
-      <FeaturesTable groups={TABLE} />
-      <Closing own source="how-it-works-closing" doorOnPhone={false} joined={joined} onJoined={join} />
+      <FeaturesTable groups={groups} />
+      <Closing own open={open} source="how-it-works-closing" doorOnPhone={false} joined={joined} onJoined={join} />
     </SiteFrame>
   );
 }

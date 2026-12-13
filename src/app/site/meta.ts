@@ -96,10 +96,19 @@ export function sitemapFile(docs: string[] = []): MetadataRoute.Sitemap {
   return indexed(site) ? [...PUBLIC_PATHS, ...docs].map((path) => ({ url: new URL(path, site).href })) : [];
 }
 
-// The home page's structured data: the site, and CareerBot as a web app. No price: the hosted version is invite-only
-// and the source is free to run, so there's no offer anyone can buy today.
-export function structuredData() {
+// The home page's structured data: the site, and CareerBot as a web app. When hosted sign-ups are open and public
+// priced plans are available, include Schema.org Offer entries so search engines see current pricing.
+export function structuredData(offered?: { name: string; price: { cents: number; interval: "month" | "year" } | null }[]) {
   const url = siteUrl().href;
+  const offers = offered
+    ?.filter((p) => p.price && p.price.cents > 0)
+    .map((p) => ({
+      "@type": "Offer",
+      name: p.name,
+      price: (p.price!.cents / 100).toFixed(p.price!.cents % 100 ? 2 : 0),
+      priceCurrency: "USD",
+      url: new URL("/pricing", url).href,
+    }));
   return {
     "@context": "https://schema.org",
     "@graph": [
@@ -111,6 +120,7 @@ export function structuredData() {
         url,
         applicationCategory: "BusinessApplication",
         operatingSystem: "Web",
+        ...(offers?.length ? { offers } : {}),
       },
     ],
   };

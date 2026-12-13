@@ -1,5 +1,6 @@
 "use client";
 
+import { buttonLook } from "@/components/Button";
 import { DoorMockup } from "./mockups/Door";
 import { Section } from "./Section";
 import { WAITLIST_ID, Waitlist } from "./Waitlist";
@@ -16,6 +17,7 @@ export function Closing({
   heading = CLOSING.heading,
   cta = CLOSING.cta,
   own = false,
+  open = false,
   doorOnPhone = true,
 }: {
   joined: boolean;
@@ -24,6 +26,7 @@ export function Closing({
   heading?: string;
   cta?: string;
   own?: boolean;
+  open?: boolean;
   doorOnPhone?: boolean;
 }) {
   return (
@@ -35,8 +38,19 @@ export function Closing({
         {heading}
       </h2>
       <div id={own ? WAITLIST_ID : undefined} className="flex w-full flex-col items-center gap-2.5 md:w-auto md:gap-4">
-        <Waitlist source={source} joined={joined} onJoined={onJoined} cta={cta} />
-        <p className="text-body-md leading-body-md text-muted">{HERO.note}</p>
+        {open ? (
+          <>
+            <a href="/pricing" className={buttonLook("primary", "h-13! rounded-site-field! px-6! text-site-control! leading-site-control! font-semibold!", "lg")}>
+              Choose a plan
+            </a>
+            <p className="text-body-md leading-body-md text-muted">Hosted sign-ups are open. Cancel any time, or self-host for free.</p>
+          </>
+        ) : (
+          <>
+            <Waitlist source={source} joined={joined} onJoined={onJoined} cta={cta} />
+            <p className="text-body-md leading-body-md text-muted">{HERO.note}</p>
+          </>
+        )}
       </div>
     </Section>
   );

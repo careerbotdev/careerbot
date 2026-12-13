@@ -1,5 +1,6 @@
 "use client";
 
+import { buttonLook } from "@/components/Button";
 import { Icons } from "@/components/icons";
 import { Section } from "./Section";
 import { Tag } from "./Tag";
@@ -12,7 +13,7 @@ import { DEMO_URL, HEADLINE_LEAD, HEADLINE_MARK, HERO } from "./words";
 // aligned. Under them (Website — Home with Open the demo), Open the demo as an outlined pill, like the header's Sign
 // in, beside a line on what it is; stacked on a phone, the pill across the column. `demo`: the demo's way in (DEMO_URL,
 // set once it's live); without it there's no Open the demo.
-export function SiteHero({ joined, onJoined, demo = DEMO_URL }: { joined: boolean; onJoined: () => void; demo?: string }) {
+export function SiteHero({ joined, onJoined, open = false, demo = DEMO_URL }: { joined: boolean; onJoined: () => void; open?: boolean; demo?: string }) {
   const [first, second] = HEADLINE_LEAD.split(/(?<=\.)\s+/);
   return (
     <Section className="pt-10 pb-10 md:pt-18 md:pb-16 lg:pb-18" inner="flex flex-col items-start">
@@ -24,8 +25,24 @@ export function SiteHero({ joined, onJoined, demo = DEMO_URL }: { joined: boolea
       </h1>
       <p className="max-w-175 pt-5 text-site-lead-sm leading-site-lead-sm text-muted md:pt-6 lg:text-site-lead lg:leading-site-lead">{HERO.subline}</p>
       <div id={WAITLIST_ID} className="flex w-full flex-col gap-3 pt-7 md:w-auto md:gap-4 md:pt-8">
-        <Waitlist source="hero" joined={joined} onJoined={onJoined} />
-        <p className="text-body-md leading-body-md text-muted">{HERO.note}</p>
+        {open ? (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <a href="/pricing" className={buttonLook("primary", "h-13! rounded-site-field! px-6! text-site-control! leading-site-control! font-semibold!", "lg")}>
+                Sign up
+              </a>
+              <a href="/sign-in" className={buttonLook("secondary", "h-13! rounded-site-field! px-6! text-site-control! leading-site-control! font-medium!", "lg")}>
+                Sign in
+              </a>
+            </div>
+            <p className="text-body-md leading-body-md text-muted">Choose a hosted plan with AI included or your own key, or self-host for free.</p>
+          </>
+        ) : (
+          <>
+            <Waitlist source="hero" joined={joined} onJoined={onJoined} />
+            <p className="text-body-md leading-body-md text-muted">{HERO.note}</p>
+          </>
+        )}
       </div>
       {demo && (
         <div className="flex w-full flex-col items-start gap-2.5 pt-6 md:w-auto md:flex-row md:items-center md:gap-3.5 md:pt-7">
