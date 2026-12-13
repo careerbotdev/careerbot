@@ -7,7 +7,7 @@ import { HELD_BY_UNSETTLED } from "./budgets";
 import type { Id } from "./_generated/dataModel";
 import { PROBLEM_LABELS } from "./limitBuckets";
 import { seedModelPrices } from "./modelPrices.testing";
-import { matches, postedSince, type RoleFilters, saveRubricRun } from "./roles";
+import { AUTO_AI_CAP, matches, postedSince, type RoleFilters, saveRubricRun } from "./roles";
 import schema from "./schema";
 import { seal } from "./secretBox";
 import { ensureWorkspace } from "./workspaces";
@@ -759,11 +759,11 @@ test("a direction changed after its roles were ranked is marked, never ranked ag
 
   vi.setSystemTime(Date.parse("2026-09-21T12:00:00Z"));
   await s.asA.mutation(api.roles.rankAgain, { directionId: s.direction });
-  // Its page of roles, in a write of its own; then waiting for the pass: nothing ranked for Sales, nothing stale.
+  // Its page of roles marks rerank in a write of its own, keeping existing Sales rankings visible while the pass runs.
   vi.advanceTimersByTime(1);
   await s.t.finishInProgressScheduledFunctions();
   let sales = await view(s, s.direction);
-  expect([sales.ranked, sales.sortedOut, sales.anyRanked, sales.stale]).toEqual([[], [], false, false]);
+  expect([sales.ranked.length, sales.sortedOut, sales.anyRanked, sales.stale]).toEqual([1, [], true, true]);
   await s.t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(sorted.slice(1)).toEqual([{ title: "Account Executive", directions: ["Sales"] }]);
   expect(judged.slice(1).map((j) => j.directionIds)).toEqual([[s.direction]]);
@@ -1860,3 +1860,154 @@ test("a comparison judges the roles they rated, the best per direction and some 
   expect(run.drops.map((r) => r.title)[0]).toBe("Field CTO");
   expect(run.rises).toEqual([]);
 });
+
+test("a preference (non-firm) Location limit with countries still skips overseas postings before fetching or calling AI", async () => {
+  const s = await setup();
+  // Flip the workspace Location limit from firm: true to firm: false (a preference for remote/hybrid in the US).
+  await s.t.run(async (ctx) => {
+    const [loc] = (await ctx.db.query("items").collect()).filter((i) => i.workspaceId === s.a.w && i.kind === "limit");
+    await ctx.db.patch(loc._id, {
+      data: {
+        kind: "location",
+        label: "Location",
+        value: "Remote or hybrid in Austin, TX",
+        firm: false,
+        rule: { countries: ["US"], modes: ["remote", "hybrid"], places: [{ place: "Austin, TX" }] },
+      },
+    });
+  });
+  const { sorted, judged } = stubWorld({
+    jobs: [
+      { id: 1, title: "Account Executive", location: "Austin, TX" },
+      { id: 2, title: "Remote AE", location: "Remote" },
+      { id: 3, title: "Senior Developer", location: "CHANDIGARH, CHANDIGARH, India" },
+      { id: 4, title: "HR Operations Partner", location: "PH, Taguig" },
+      { id: 5, title: "Software Engineer", location: "BRNO, Czech Republic" },
+    ],
+  });
+  await s.pass("2026-09-20T09:00:00Z");
+  expect(sorted.map((x) => x.title).sort()).toEqual(["Account Executive", "Remote AE"]);
+  expect(judged).toHaveLength(2);
+  const rows = await s.postings();
+  for (const ext of ["3", "4", "5"]) {
+    const abroad = rows.find((p) => p.externalId === ext)!;
+    expect(abroad.descriptionAt).toBeUndefined();
+    expect(abroad.fitAt).toBeUndefined();
+    expect(abroad.queue).toBeUndefined();
+  }
+});
+
+test("rankAgain keeps existing fit verdicts and Roles rows intact when OpenRouter fails with insufficient credits", async () => {
+  const s = await setup({ design: true });
+  stubWorld({ jobs: [{ id: 1, title: "Account Executive", location: "New York, NY" }] });
+  await s.pass("2026-09-20T09:00:00Z");
+  const beforeRanks = (await view(s, undefined)).ranked;
+  expect(beforeRanks).toHaveLength(1);
+  expect(beforeRanks[0]).toMatchObject({ title: "Account Executive", score: 90, level: "strong" });
+
+  // OpenRouter now rejects every call with 402 Insufficient credits.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ error: { message: "Insufficient credits. Add more using https://openrouter.ai/settings/credits" } }, { status: 402 })),
+  );
+  vi.setSystemTime(Date.parse("2026-09-21T09:00:00Z"));
+  await s.asA.mutation(api.roles.rankAgain, {});
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+
+  const failed = await lastPass(s);
+  expect(failed.status).toBe("failed");
+  expect(failed.error).toContain("Insufficient credits");
+  // Existing verdicts and Roles page rows are still intact — nothing was wiped.
+  const afterRanks = (await view(s, undefined)).ranked;
+  expect(afterRanks).toHaveLength(1);
+  expect(afterRanks[0]).toMatchObject({ title: "Account Executive", score: 90, level: "strong" });
+  const [p] = await s.postings();
+  expect(p.fit?.map((f) => f.score)).toEqual([90, 90]);
+});
+
+test("rankAgain replaces scores only after new verdicts land, keeping old scores visible while re-ranking", async () => {
+  const s = await setup({ design: true });
+  stubWorld({ jobs: [{ id: 1, title: "Account Executive", location: "New York, NY" }] });
+  await s.pass("2026-09-20T09:00:00Z");
+  const [p0] = await s.postings();
+  expect(p0.fit?.map((f) => f.score)).toEqual([90, 90]);
+
+  // Trigger rankAgain, advance only through rankAgainPage (before workers run judging): old scores stay visible.
+  vi.setSystemTime(Date.parse("2026-09-21T09:00:00Z"));
+  await s.t.mutation(internal.roles.rankAgainPage, { workspaceId: s.a.w, directionIds: [s.direction], cursor: null, origin: "you" });
+  const duringRanks = (await view(s, s.direction)).ranked;
+  expect(duringRanks).toHaveLength(1);
+  expect(duringRanks[0]).toMatchObject({ score: 90, level: "strong" });
+
+  // Once judging runs with a new score (65), the new score replaces the old one cleanly and clears rejudge/rerank.
+  reshapeJudging((p) => ({ fit: p.fit.map((f) => ({ ...f, score: 65, level: "some" })) }));
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  const afterRanks = (await view(s, s.direction)).ranked;
+  expect(afterRanks).toHaveLength(1);
+  expect(afterRanks[0]).toMatchObject({ score: 65, level: "some" });
+  const [p1] = await s.postings();
+  expect(p1.rerank).toBeUndefined();
+  expect(p1.rejudge).toBeUndefined();
+  expect(p1.fit?.find((f) => f.directionId === s.design)?.score).toBe(90);
+});
+
+test("an automatic daily pass pauses before spending AI credits when queued roles exceed AUTO_AI_CAP, stays paused on resumePaused, and runs on explicit user Resume", async () => {
+  const s = await setup();
+  // Seed AUTO_AI_CAP + 1 open, described US postings waiting to be sorted.
+  await s.t.run(async (ctx) => {
+    for (let i = 0; i <= AUTO_AI_CAP; i++) {
+      await ctx.db.insert("postings", {
+        workspaceId: s.a.w,
+        companyId: s.company,
+        provider: "greenhouse",
+        externalId: `bulk-${i}`,
+        url: `https://x/bulk-${i}`,
+        title: `Account Executive ${i}`,
+        location: "Remote, US",
+        remote: true,
+        firstSeen: 0,
+        descriptionAt: 1,
+        hasDescription: false,
+      });
+    }
+    // Mark board already read so the automatic pass goes straight to plan -> AI workers.
+    await ctx.db.patch(s.company, { roles: { at: Date.parse("2026-09-20T09:05:00Z"), read: AUTO_AI_CAP + 1 } });
+  });
+
+  const openrouterCalls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("openrouter.ai")) openrouterCalls.push(url);
+      return Response.json({ jobs: [] });
+    }),
+  );
+
+  vi.setSystemTime(Date.parse("2026-09-20T09:00:00Z"));
+  await s.t.mutation(internal.roles.startOne, { workspaceId: s.a.w });
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+
+  const paused = await lastPass(s);
+  expect(paused.status).toBe("paused");
+  expect(paused.error).toContain("Paused before AI scoring:");
+  expect(openrouterCalls).toHaveLength(0);
+
+  // Automatic budget reset / resumePaused must NOT resume a volume-capped automatic pass.
+  await s.t.mutation(internal.jobs.resumePaused, { workspaceId: s.a.w });
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await lastPass(s)).status).toBe("paused");
+  expect(openrouterCalls).toHaveLength(0);
+
+  // Explicit user Resume marks the job approved so it can proceed (trimming backlog to 1 role here to verify execution).
+  await s.t.run(async (ctx) => {
+    const all = await ctx.db.query("postings").collect();
+    for (const p of all.slice(1)) await ctx.db.delete(p._id);
+  });
+  const { sorted, judged } = stubWorld({ jobs: [] });
+  await s.asA.mutation(api.jobs.resume, { jobId: paused._id });
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await lastPass(s)).status).toBe("done");
+  expect(sorted).toHaveLength(1);
+  expect(judged).toHaveLength(1);
+}, 30_000);

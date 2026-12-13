@@ -10,6 +10,7 @@ import { factsOn } from "../../../../convex/factsSwitch";
 import { Button, type ButtonSize } from "@/components/Button";
 import { StatusTag } from "@/components/StatusTag";
 import { CostEstimate } from "@/components/CostEstimate";
+import { Dialog } from "@/components/Dialog";
 import type { MenuEntry } from "@/components/Menu";
 import { Menu } from "@/components/Menu";
 import type { ScreenSize } from "@/components/Panes";
@@ -83,6 +84,7 @@ export function DirectionItem({
   const rankAgain = useMutation(api.roles.rankAgain);
   const [editing, setEditing] = useState<Editing>(null);
   const [rejecting, setRejecting] = useState(false);
+  const [confirmRank, setConfirmRank] = useState(false);
   const [partAt, setPartAt] = useState(0);
 
   const parts = proposedParts(d);
@@ -117,7 +119,12 @@ export function DirectionItem({
   const fill = fillInWords(!!d.data.detail, fillCost);
   const refill = fillInWords(true, fillCost);
   const approvePartWords = { detail: `Approves this ${part === "detail" ? "positioning: resumes are written from it" : "criteria: search looks for them"}.`, note: "Free · Undo with U" };
-  const rank = () => void rankAgain({ directionId: d.id }).then(() => toast({ message: `Ranking roles for ${d.data.name} again`, icon: "running" }), (e: unknown) => failed(e, "Couldn’t start."));
+  const rankCost = costs?.rankPerRole != null && fit?.count ? aboutUsd(costs.rankPerRole * fit.count) : null;
+  const startRank = () => {
+    setConfirmRank(false);
+    void rankAgain({ directionId: d.id }).then(() => toast({ message: `Ranking roles for ${d.data.name} again`, icon: "running" }), (e: unknown) => failed(e, "Couldn’t start."));
+  };
+  const rank = () => setConfirmRank(true);
   // Roles ranked before another direction was merged into it, until they rank again.
   const rankedBeforeMerge = !!fit?.stale && !!d.data.mergedAt && d.data.mergedAt === d.data.changedAt;
   const moving = gains && [gains.pursuits && `${gains.pursuits} ${gains.pursuits === 1 ? "pursuit" : "pursuits"}`, gains.notes && `${gains.notes} ${gains.notes === 1 ? "note" : "notes"}`].filter(Boolean).join(" and ");
@@ -403,6 +410,29 @@ export function DirectionItem({
           </TabPanel>
         </Tabs>
       )}
+      <Dialog
+        open={confirmRank}
+        onOpenChange={setConfirmRank}
+        title={`Rank roles for ${d.data.name} again?`}
+        footer={
+          <>
+            <Button variant="secondary" data-autofocus onClick={() => setConfirmRank(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" detail="Ranks this direction’s open roles again, keeping existing scores visible until replacements finish." note={rankCost ?? "Uses your AI budget"} onClick={startRank}>
+              Rank again
+            </Button>
+          </>
+        }
+      >
+        <p className="text-body-md leading-body-md text-text">
+          This re-ranks open roles in your work area against {d.data.name}
+          {fit?.count ? ` (${fit.count.toLocaleString("en-US")}${fit.more ? "+" : ""} roles currently listed)` : ""}.
+        </p>
+        <p className="text-body-sm leading-body-sm text-muted">
+          {rankCost ? `Estimated cost: ${rankCost} from your AI budget.` : "Uses your AI budget."} Your current scores stay visible while each role updates.
+        </p>
+      </Dialog>
     </div>
   );
 }

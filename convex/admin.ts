@@ -462,8 +462,8 @@ export const rejudgeRoles = internalMutation({
     let n = 0;
     for (const p of await ctx.db.query("postings").withIndex("by_company", (q) => q.eq("companyId", companyId)).collect())
       if (p.fitAt || p.sort) {
-        const next = { ...p, fit: undefined, fitAt: undefined, sort: undefined, rerank: undefined };
-        await ctx.db.patch(p._id, { fit: undefined, fitAt: undefined, sort: undefined, rerank: undefined });
+        const next = { ...p, fit: undefined, fitAt: undefined, sort: undefined, rerank: undefined, rejudge: undefined };
+        await ctx.db.patch(p._id, { fit: undefined, fitAt: undefined, sort: undefined, rerank: undefined, rejudge: undefined });
         await rank.sync(next);
         n++;
       }
@@ -517,5 +517,27 @@ export const clearRoleFailures = internalMutation({
     for (const p of page.page) if (p.failed) { await ctx.db.patch(p._id, { failed: undefined }); n++; }
     if (!page.isDone) await ctx.scheduler.runAfter(0, internal.admin.clearRoleFailures, { workspaceId, cursor: page.continueCursor });
     return n;
+  },
+});
+
+// Operator: clear stale rerank/rejudge/queue state on open postings (optionally only those outside current work rules).
+// Paged over open postings so large workspaces stay bounded; does not erase existing fit verdicts.
+export const clearRoleQueue = internalMutation({
+  args: { workspaceId: v.id("workspaces"), onlyIneligible: v.optional(v.boolean()), cursor: v.optional(v.string()) },
+  handler: async (ctx, { workspaceId, onlyIneligible, cursor }) => {
+    const rank = onlyIneligible ? await ranker(ctx, workspaceId) : null;
+    const page = await ctx.db
+      .query("postings")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId).eq("closedAt", undefined))
+      .paginate({ cursor: cursor ?? null, numItems: 200 });
+    let cleared = 0;
+    for (const p of page.page) {
+      if (!p.queue && !p.rerank?.length && !p.rejudge?.length && !p.claimedAt) continue;
+      if (rank && (await rank.step(p)) !== undefined) continue;
+      await ctx.db.patch(p._id, { queue: undefined, rerank: undefined, rejudge: undefined, claimedAt: undefined, claimedBy: undefined });
+      cleared++;
+    }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.admin.clearRoleQueue, { workspaceId, ...(onlyIneligible ? { onlyIneligible } : {}), cursor: page.continueCursor });
+    return cleared;
   },
 });

@@ -106,7 +106,22 @@ const COUNTRY_NAMES = new Intl.DisplayNames(["en"], { type: "region" });
 // would be UK rather than GB, "France" FX, "Russia" SU.
 const NOT_COUNTRY_CODES = new Set(["AN", "BU", "CS", "DD", "EU", "EZ", "FX", "QO", "SU", "TP", "UK", "UN", "XA", "XB", "YU", "ZR", "ZZ"]);
 const COUNTRY_CODES: Record<string, string> = (() => {
-  const out: Record<string, string> = { usa: "US", "united states of america": "US", america: "US", uk: "GB", "great britain": "GB", england: "GB" };
+  const out: Record<string, string> = {
+    usa: "US",
+    "united states of america": "US",
+    america: "US",
+    uk: "GB",
+    "great britain": "GB",
+    england: "GB",
+    "czech republic": "CZ",
+    turkey: "TR",
+    uae: "AE",
+    holland: "NL",
+    korea: "KR",
+    "south korea": "KR",
+    "republic of korea": "KR",
+    "republic of ireland": "IE",
+  };
   for (let a = 65; a <= 90; a++)
     for (let b = 65; b <= 90; b++) {
       const code = String.fromCharCode(a, b);

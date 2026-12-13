@@ -68,6 +68,14 @@ export function jobCountries(place: string) {
   if (/\b(uk|england|scotland|wales)\b/i.test(place)) found.add("GB");
   if (/\b(usa|u\.s\.a?\.?|us)\b/i.test(place)) found.add("US");
   if (!found.size) {
+    // Workday/Oracle-style leading uppercase ISO country prefix ("PH, Taguig", "PL - Warsaw"), skipping US state codes.
+    const prefix = place.trim().match(/^([A-Z]{2})(?:[,/-]\s*|\s+-\s+)/)?.[1];
+    if (prefix && !US_STATES[prefix]) {
+      const code = countryCode(prefix);
+      if (code) found.add(code);
+    }
+  }
+  if (!found.size) {
     for (const [re, code] of cityPatterns) if (re.test(place)) found.add(code);
     if (!found.size && (statesIn(place).size || /\b(portland|columbus|arlington|washington,? d\.?c)\b/i.test(place))) found.add("US");
   }

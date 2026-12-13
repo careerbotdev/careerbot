@@ -882,7 +882,9 @@ export default defineSchema({
       }),
     ),
     // Directions they asked to rank this role for again (roles.rankAgain): sorted, then judged, on the next pass.
+    // Existing verdicts stay intact until new ones replace them (`rejudge` marks directions awaiting a fresh verdict).
     rerank: v.optional(v.array(v.id("items"))),
+    rejudge: v.optional(v.array(v.id("items"))),
     // A pass's next step for it: its description, the sort, or judging. A worker claims it (claimedBy, claimedAt) before
     // working on it, so no two work on the same role; a claim older than 10 minutes is free again.
     queue: v.optional(v.union(v.literal("text"), v.literal("sort"), v.literal("judge"))),

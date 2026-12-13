@@ -443,7 +443,7 @@ function union(a: string[] = [], b: string[] = []) {
 // and asks to rank again, whole (null: it had none), so Undo can put them back as they were.
 // was: as it was; now: what the merge made of it, so Undo can tell what changed since.
 type CompanyLists = { fit: NonNullable<Doc<"companies">["fit"]> | null; found: Doc<"companies">["found"] };
-type PostingLists = { fit: NonNullable<Doc<"postings">["fit"]> | null; directionIds: Id<"items">[] | null; against: NonNullable<Doc<"postings">["sort"]>["against"] | null; rerank: Id<"items">[] | null };
+type PostingLists = { fit: NonNullable<Doc<"postings">["fit"]> | null; directionIds: Id<"items">[] | null; against: NonNullable<Doc<"postings">["sort"]>["against"] | null; rerank: Id<"items">[] | null; rejudge?: Id<"items">[] | null };
 type CompanyBefore = { was: CompanyLists; now: CompanyLists };
 type PostingBefore = { was: PostingLists; now: PostingLists };
 type PursuitBefore = { directionId: Id<"items">; direction?: string };
@@ -729,7 +729,7 @@ export const mergePage = internalMutation({
         const mine = p.fit?.find((f) => f.directionId === id);
         const theirs = p.fit?.find((f) => f.directionId === into);
         const sortedAs = p.sort?.against.find((a) => a.directionId === id);
-        if (!mine && !sortedAs && !p.sort?.directionIds.includes(id) && !p.rerank?.includes(id)) continue;
+        if (!mine && !sortedAs && !p.sort?.directionIds.includes(id) && !p.rerank?.includes(id) && !p.rejudge?.includes(id)) continue;
         const kept = mine ? (theirs ? better(theirs, { ...mine, directionId: into }) : { ...mine, directionId: into }) : theirs;
         const theirSort = p.sort?.against.find((a) => a.directionId === into) ?? (sortedAs && { ...sortedAs, directionId: into });
         const now: PostingLists = {
@@ -737,13 +737,15 @@ export const mergePage = internalMutation({
           directionIds: p.sort ? swap(p.sort.directionIds) : null,
           against: p.sort ? [...p.sort.against.filter((a) => a.directionId !== id && a.directionId !== into), ...(theirSort ? [theirSort] : [])] : null,
           rerank: p.rerank ? swap(p.rerank) : null,
+          rejudge: p.rejudge ? swap(p.rejudge) : null,
         };
         await ctx.db.patch(p._id, {
           fit: now.fit ?? undefined,
           sort: p.sort && { ...p.sort, directionIds: now.directionIds!, against: now.against! },
           rerank: now.rerank ?? undefined,
+          rejudge: now.rejudge ?? undefined,
         });
-        const was: PostingLists = { fit: p.fit ?? null, directionIds: p.sort?.directionIds ?? null, against: p.sort?.against ?? null, rerank: p.rerank ?? null };
+        const was: PostingLists = { fit: p.fit ?? null, directionIds: p.sort?.directionIds ?? null, against: p.sort?.against ?? null, rerank: p.rerank ?? null, rejudge: p.rejudge ?? null };
         moves.push({ table: "postings", docId: p._id, before: { was, now } satisfies PostingBefore });
       }
       next = { cursor: page.continueCursor, isDone: page.isDone };
@@ -833,6 +835,7 @@ export const unmergePage = internalMutation({
             against: undoList(p.sort.against, was.against, now.against, (a) => a.directionId) ?? [],
           },
           rerank: undoList(p.rerank, was.rerank, now.rerank, (d) => d),
+          ...(was.rejudge !== undefined || now.rejudge !== undefined ? { rejudge: undoList(p.rejudge, was.rejudge ?? null, now.rejudge ?? null, (d) => d) } : {}),
         });
       } else if (m.table === "pursuits") {
         const b = m.before as PursuitBefore;

@@ -123,6 +123,26 @@ function check(limit: LimitLike, job: JobFacts): Check {
 
 export const checkLimit = (limit: LimitLike, job: JobFacts) => check(limit, job).verdict;
 
+// Whether a posting is inside the countries named on their active Location limits (even when Location is a preference,
+// e.g. flexible on remote vs. hybrid in the US, never meant to send overseas postings to AI). Unknown or unstated
+// locations stay in; a posting explicitly located only in other countries is skipped before AI runs.
+export function inWorkCountries(limits: LimitLike[], job: JobFacts): boolean {
+  const active = limitsFor(limits, job, true).filter((l) => l.kind === "location");
+  const general = active.filter((l) => !l.when);
+  const countries = [...new Set(general.flatMap((l) => (Array.isArray(l.rule?.countries) ? (l.rule.countries as string[]) : [])))];
+  if (!countries.length) return true;
+  const places = job.places?.map((p) => ({ ...p, countries: p.countries ?? (job.country ? [job.country] : jobCountries(p.place)) })) ?? (job.country ? [{ place: job.country, countries: [job.country] }] : []);
+  if (!places.length) return true;
+  if (places.some((p) => !p.countries.length || p.countries.some((c) => countries.includes(c)))) return true;
+  // A conditional exception (e.g. when changing industry) that widens or drops countries keeps the posting eligible.
+  for (const e of active) {
+    if (!e.when) continue;
+    const extra = Array.isArray(e.rule?.countries) ? (e.rule.countries as string[]) : null;
+    if (!extra?.length || places.some((p) => p.countries.some((c) => extra.includes(c)))) return true;
+  }
+  return false;
+}
+
 // Unknown conditions are not assumed true or false. An exception can only loosen a general
 // limit; if it could rescue a failure, check first. It cannot displace a more specific bar.
 export function judgeJob<L extends LimitLike>(limits: L[], job: JobFacts) {

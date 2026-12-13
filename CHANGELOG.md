@@ -2,6 +2,18 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.48.2 · 2026-12-13 — Safeguards for role ranking and AI credit spend
+
+Keep overseas jobs out of AI scoring whenever your Location limit names work countries, pause automatic daily checks if more than 1,000 roles queue at once, and ask for confirmation before Rank again while keeping existing scores visible.
+
+### Fixed
+
+- **Pursuits:** Pause automatic daily role checks before spending AI credits if more than 1,000 roles queue at once, so you can review or resume them from Activity.
+- **Pursuits:** Skip overseas postings before AI scoring whenever your Location limit names work countries, even when Location is saved as a preference rather than a hard limit.
+- **Pursuits:** Ask for confirmation before running Rank again, and keep your existing role scores visible until fresh scores finish so a failed or out-of-credits run never blanks your list.
+
+All releases: https://careerbot.dev/changelog#v0.48.2
+
 ## 0.48.1 · 2026-12-13 — Static ISR prerendering for home and pricing
 
 Home and Pricing now use cacheable 5-minute ISR fetches instead of dynamic no-store queries, keeping prerendered HTML intact for deploy checks and crawlers.

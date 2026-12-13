@@ -21,7 +21,7 @@ import { type Board, careerSite, completeListing, interleave, type Read, readBoa
 import { type ApolloJobs, apolloJobsFor, freshenJobs, startPass as startFill } from "./enrich";
 import { activeLimits, itemsOf } from "./itemShapes";
 import { CLEARANCES, type Decision, LEVELS, type LimitLike } from "./limitBuckets";
-import { jobFacts, type JobFacts, judgeJob, type LimitResult } from "./jobLimits";
+import { inWorkCountries, jobFacts, type JobFacts, judgeJob, type LimitResult } from "./jobLimits";
 import { chatJson, giveBack, isConflict, OpenRouterError, retryConflicts, spendingFor, withBackoff } from "./metering";
 import { listOf, number, orNull, type ReplySchema, replyOf, strictObject, string, strings } from "./replyJson";
 import { inPlace, placeOptions } from "./places";
@@ -85,7 +85,15 @@ const MAX_PROBLEMS = 20;
 const PAGE = 500;
 const SYNC_PAGE = 200;
 const TEXT_PAGE = 200;
-// Roles rankAgain clears per write (rankAgainPage): few, so each write is quick and seldom meets a running pass's
+// Safety cap for unattended daily crons: if an automatic pass suddenly queues more than this many roles for AI work
+// (e.g. after a limit or rule change), pause before spending any credits so the person can review or resume it.
+export const AUTO_AI_CAP = 1000;
+const AUTO_CAP_PREFIX = "Paused before AI scoring:";
+export const autoCapMessage = (count: number) =>
+  `${AUTO_CAP_PREFIX} ${count.toLocaleString("en-US")} roles are queued, above the automatic daily limit of ${AUTO_AI_CAP.toLocaleString("en-US")}. Check your Location limit or resume from Activity to run it.`;
+export const isAutoCapPause = (error?: string) => !!error?.startsWith(AUTO_CAP_PREFIX);
+
+// Roles rankAgain marks per write (rankAgainPage): few, so each write is quick and seldom meets a running pass's
 // workers saving one of the same roles.
 const RERANK_PAGE = 50;
 // Roles (and descriptions) saved per write, so a large board with descriptions stays well within a write's size.
@@ -304,17 +312,30 @@ export async function ranker(ctx: MutationCtx, workspaceId: Id<"workspaces">, wa
     return company;
   }
   const hasFirm = saved.some((l) => l.firm === true);
+  const hasCountries = saved.some((l) => l.kind === "location" && !l.when && Array.isArray(l.rule?.countries) && l.rule.countries.length > 0);
   return {
     approved,
     async step(p: Doc<"postings">) {
       const step = stepFor(p, approved);
-      if (!step || !hasFirm) return step;
-      const { assess } = inspect(p, byEmployer ? (await companyOf(p.companyId)).name : undefined);
-      const { unscored } = assess(saved);
-      // Only directions still awaiting this step can make spending on it worthwhile. Keep
-      // sorted candidates intact so a later pass can pick them up when the limit changes.
-      if (!unscored.length) return step;
-      return unscored.some((s) => !s.decision.conflicts.length && (step !== "judge" || p.sort?.directionIds.includes(s.directionId))) ? step : undefined;
+      if (!step || (!hasFirm && !hasCountries)) return step;
+      const { facts, assess } = inspect(p, byEmployer ? (await companyOf(p.companyId)).name : undefined);
+      const { judged, unscored } = assess(saved);
+      const byId = new Map([...judged, ...unscored].map((c) => [String(c.directionId), c]));
+      // Check only directions still awaiting this step (including directions marked for rerank/rejudge while keeping
+      // their earlier verdicts visible). Keep sorted candidates intact so a later pass can pick them up if limits change.
+      const pending =
+        step === "judge"
+          ? needsJudge(p, approved)
+          : p.rerank?.length
+            ? p.rerank.filter((d) => approved.has(d))
+            : [...approved.keys()];
+      if (!pending.length) return step;
+      return pending.some((d) => {
+        const c = byId.get(String(d));
+        return c && !c.decision.conflicts.length && inWorkCountries(saved, { ...facts, direction: c.name });
+      })
+        ? step
+        : undefined;
     },
     async sync(p: Doc<"postings">) {
       const company = p.closedAt === undefined ? await companyOf(p.companyId) : null;
@@ -333,13 +354,18 @@ async function watchedRatings(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
   return out;
 }
 
+// Directions this role was sorted to that still need judging (never judged yet, or waiting to replace an earlier verdict).
+function needsJudge(p: Doc<"postings">, approved: Map<string, number>): Id<"items">[] {
+  return (p.sort?.directionIds ?? []).filter((d) => approved.has(d) && (!p.fit?.some((f) => f.directionId === d) || p.rejudge?.includes(d)));
+}
+
 // A role's next step: its description, then the sort (the first time, against every approved direction; after
-// rankAgain, against the directions asked for), then judging for the directions it was sorted to that have no verdict.
+// rankAgain, against the directions asked for), then judging for the directions it was sorted to that need a verdict.
 // Roles judged before sorting existed have a verdict and no sort; they're done until ranked again.
 function stepFor(p: Doc<"postings">, approved: Map<string, number>): Step | undefined {
   if (!p.descriptionAt) return "text";
   if (approved.size && ((!p.sort && p.fitAt === undefined) || p.rerank?.some((d) => approved.has(d)))) return "sort";
-  if (p.sort?.directionIds.some((d) => approved.has(d) && !p.fit?.some((f) => f.directionId === d))) return "judge";
+  if (needsJudge(p, approved).length) return "judge";
   return undefined;
 }
 
@@ -608,7 +634,7 @@ export const saveJobs = internalMutation({
         const patch = {
           provider, externalId: j.externalId, url: j.url, applyUrl: j.applyUrl, title: j.title, location: j.location, remote: j.remote,
           closedAt: undefined, postedAt: p.postedAt ?? j.postedAt, ...described, boardDetails: boardFacts(previous, j.facts),
-          ...(retitled ? { fit: undefined, fitAt: undefined, sort: undefined, rerank: undefined, details: undefined, brief: undefined } : moved ? { details: withoutLocation(p.details) } : {}),
+          ...(retitled ? { fit: undefined, fitAt: undefined, sort: undefined, rerank: undefined, rejudge: undefined, details: undefined, brief: undefined } : moved ? { details: withoutLocation(p.details) } : {}),
         };
         saved = { ...p, ...patch };
         const changed = Object.entries(patch).some(([key, value]) => JSON.stringify(p[key as keyof typeof p]) !== JSON.stringify(value));
@@ -854,6 +880,7 @@ export const saveSort = internalMutation({
       // Sorted against the directions approved when it started: none for a direction merged away (or set aside) since.
       const against = r.against.filter((d) => approved.has(d));
       const sorted = new Set<string>(against);
+      const passed = new Set<string>(r.directionIds.filter((d) => sorted.has(d)));
       const sort = {
         directionIds: [...(p.sort?.directionIds ?? []).filter((d) => !sorted.has(d)), ...r.directionIds.filter((d) => sorted.has(d))],
         against: [...(p.sort?.against ?? []).filter((a) => !sorted.has(a.directionId)), ...against.map((d) => ({ directionId: d, directionAt: changed.get(d) ?? at }))],
@@ -861,8 +888,23 @@ export const saveSort = internalMutation({
         at,
       };
       const rerank = p.rerank?.filter((d) => !sorted.has(d));
-      const next = { ...p, sort, rerank: rerank?.length ? rerank : undefined };
-      await ctx.db.patch(r.id, { sort, rerank: next.rerank, queue: await rank.step(next), claimedAt: undefined, claimedBy: undefined, failed: undefined });
+      // Judged before sorting existed: preserve earlier "none" verdicts for untouched directions once a sort is saved.
+      const legacy =
+        !p.sort && p.fitAt !== undefined
+          ? [...approved.keys()]
+              .filter((d) => !sorted.has(d) && !rerank?.some((x) => x === d) && !p.fit?.some((f) => f.directionId === d))
+              .map((d) => ({ directionId: d as Id<"items">, level: "none" as const, method: "model" as const, directionAt: p.fitAt }))
+          : [];
+      // Directions sorted out lose their stale verdict now; directions that passed keep their existing verdict visible
+      // and are marked in `rejudge` so judging replaces it once the new verdict lands.
+      const keptFit = (p.fit ?? [])
+        .filter((f) => !sorted.has(f.directionId) || passed.has(f.directionId))
+        .map((f) => (!p.sort && p.fitAt !== undefined ? { ...f, directionAt: f.directionAt ?? p.fitAt } : f));
+      const fit = p.fit !== undefined || legacy.length ? [...keptFit, ...legacy] : undefined;
+      const toRejudge = [...(p.rejudge ?? []).filter((d) => approved.has(d) && !sorted.has(d)), ...[...passed].filter((d) => keptFit.some((f) => f.directionId === d)).map((d) => d as Id<"items">)];
+      const rejudge = toRejudge.length ? [...new Set(toRejudge)] : undefined;
+      const next = { ...p, fit, sort, rerank: rerank?.length ? rerank : undefined, rejudge };
+      await ctx.db.patch(r.id, { fit, sort, rerank: next.rerank, rejudge, queue: await rank.step(next), claimedAt: undefined, claimedBy: undefined, failed: undefined });
       await rank.sync(next);
     }
   },
@@ -949,11 +991,11 @@ export const judgeInput = internalQuery({
   args: { workspaceId: v.id("workspaces"), ids: v.array(v.id("postings")) },
   handler: async (ctx, { workspaceId, ids }) => {
     const context = await judgeContext(ctx, workspaceId);
-    const approved = new Set(context.directions.map((d) => String(d.id)));
+    const approved = new Map(context.times.map((d) => [String(d.id), d.changedAt]));
     const postings = [];
     for (const id of ids) {
       const p = await ctx.db.get(id);
-      if (p?.workspaceId === workspaceId) postings.push(await postingInput(ctx, p, (p.sort?.directionIds ?? []).filter((d) => approved.has(d) && !p.fit?.some((f) => f.directionId === d))));
+      if (p?.workspaceId === workspaceId) postings.push(await postingInput(ctx, p, needsJudge(p, approved)));
     }
     return { ...context, turnedDown: await turnedDownRoles(ctx, workspaceId), postings };
   },
@@ -1013,14 +1055,16 @@ export const saveFit = internalMutation({
           ...(p.sort ? { sortedBy: p.sort.method } : {}), directionAt: changed.get(d) ?? at, rubric: judgedBy, ...(f && stretch.length ? { stretch } : {}),
         };
       });
+      const rejudge = p.rejudge?.filter((d) => !judged.includes(d));
       const next = {
         ...p,
         fit: [...(p.fit ?? []).filter((f) => !judged.includes(f.directionId)), ...verdicts],
+        rejudge: rejudge?.length ? rejudge : undefined,
         ...(judged.length ? { fitAt: at } : {}),
         ...(details ? { details: { ...details, at } } : {}),
         ...(brief ? { brief: { ...brief, at } } : {}),
       };
-      await ctx.db.patch(id, { fit: next.fit, fitAt: next.fitAt, details: next.details, brief: next.brief, queue: await rank.step(next), claimedAt: undefined, claimedBy: undefined, failed: undefined });
+      await ctx.db.patch(id, { fit: next.fit, fitAt: next.fitAt, rejudge: next.rejudge, details: next.details, brief: next.brief, queue: await rank.step(next), claimedAt: undefined, claimedBy: undefined, failed: undefined });
       await rank.sync(next);
     }
   },
@@ -1396,7 +1440,8 @@ const runArgs = { workspaceId: v.id("workspaces"), since: v.number(), boards: v.
 // Queue the next run of a pass, as the one before it was started (origin).
 async function queueRun(ctx: MutationCtx, { workspaceId, since, boards, only, origin }: ObjectType<typeof runArgs>, before: Doc<"jobs">) {
   const apolloIssue = before.args?.apolloIssue;
-  const jobId = await ctx.db.insert("jobs", { workspaceId, kind: "roles", args: { since, ...(boards ? {} : { boards: false }), ...(only ? { only } : {}), ...(apolloIssue ? { apolloIssue } : {}) }, status: "queued", origin });
+  const approved = before.args?.approved;
+  const jobId = await ctx.db.insert("jobs", { workspaceId, kind: "roles", args: { since, ...(boards ? {} : { boards: false }), ...(only ? { only } : {}), ...(apolloIssue ? { apolloIssue } : {}), ...(approved ? { approved: true } : {}) }, status: "queued", origin });
   await ctx.scheduler.runAfter(0, internal.jobs.run, { jobId });
 }
 
@@ -1927,12 +1972,11 @@ export const refreshRanks = internalMutation({
   },
 });
 
-// One page of rankAgain, each its own write: each open role's verdicts and sort for the directions are cleared and it's
-// queued again (a role a worker holds is let go, so what it was working out from before is dropped). The next page
-// follows; the last starts a pass that reads no boards, or leaves the roles to the pass already running, whose workers
-// take them from the queue. Pages are small and never part of the request itself, so a pass's 32 workers claiming and
-// saving the same roles meanwhile can't make the request fail, and a page they do collide with is run again on its own.
-// A page leaves a role it already cleared as it was (but let go), so running one again clears nothing twice.
+// One page of rankAgain, each its own write: each open role is marked in `rerank` and queued again (a role a worker
+// holds is let go, so what it was working out from before is dropped), while keeping its existing `fit`, `sort` and
+// Roles-page rows intact until new verdicts replace them. That way a failed, cancelled or out-of-credits pass never
+// wipes existing rankings. The next page follows; the last starts a pass that reads no boards, or leaves the roles to
+// the pass already running, whose workers take them from the queue.
 export const rankAgainPage = internalMutation({
   args: { workspaceId: v.id("workspaces"), directionIds: v.array(v.id("items")), cursor: v.union(v.string(), v.null()), origin: v.optional(origin) },
   handler: async (ctx, { workspaceId, directionIds, cursor, origin }) => {
@@ -1945,18 +1989,10 @@ export const rankAgainPage = internalMutation({
     for (const p of page.page) {
       // Not ranked yet: the pass ranks it for every direction anyway.
       if (!p.sort && p.fitAt === undefined) continue;
-      // Judged before sorting existed: every other direction it wasn't listed for was "none", written out so those
-      // verdicts stay once it has a sort. Directions already waiting to be ranked again have no verdict to keep.
-      const legacy = p.sort
-        ? []
-        : [...approved.keys()]
-            .filter((d) => !asked.has(d) && !p.rerank?.some((r) => r === d) && !p.fit?.some((f) => f.directionId === d))
-            .map((d) => ({ directionId: d as Id<"items">, level: "none" as const, method: "model" as const, directionAt: p.fitAt }));
-      const fit = [...(p.fit ?? []).filter((f) => !asked.has(f.directionId)).map((f) => (p.sort ? f : { ...f, directionAt: f.directionAt ?? p.fitAt })), ...legacy];
-      const sort = p.sort && { ...p.sort, directionIds: p.sort.directionIds.filter((d) => !asked.has(d)), against: p.sort.against.filter((a) => !asked.has(a.directionId)) };
-      const next = { ...p, fit, sort, rerank: [...new Set([...(p.rerank ?? []), ...(asked as Set<Id<"items">>)])] };
-      await ctx.db.patch(p._id, { fit, sort, rerank: next.rerank, queue: ratings.has(p.companyId) ? await rank.step(next) : undefined, claimedAt: undefined, claimedBy: undefined, failed: undefined });
-      await rank.sync(next);
+      const rerank = [...new Set([...(p.rerank ?? []), ...(asked as Set<Id<"items">>)])];
+      const next = { ...p, rerank };
+      const queue = ratings.has(p.companyId) ? await rank.step(next) : undefined;
+      await ctx.db.patch(p._id, { rerank, queue, claimedAt: undefined, claimedBy: undefined, failed: undefined });
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, internal.roles.rankAgainPage, { workspaceId, directionIds, cursor: page.continueCursor, origin });
     else await startPass(ctx, workspaceId, origin, false);
@@ -2255,6 +2291,12 @@ export async function runRoles(ctx: ActionCtx, job: Doc<"jobs">) {
     ({ cursor, isDone: done } = page);
   }
   if (!queued.text && !queued.sort && !queued.judge) return end(ctx, job, scope, boards);
+  // Circuit breaker: an unattended automatic daily pass should never silently spend AI credits on a sudden backlog of
+  // thousands of roles (e.g. after a limit or code change). Pause before spawning any AI workers until the user resumes.
+  const aiQueued = queued.text + queued.sort + queued.judge;
+  if (job.origin === "automatic" && !job.args?.approved && aiQueued > AUTO_AI_CAP) {
+    throw new ConvexError({ code: BUDGET_REACHED, service: "openrouter", message: autoCapMessage(aiQueued) } satisfies BudgetReached);
+  }
   // A missing model choice fails the pass once, with its plain message, rather than every worker on every role.
   if (queued.sort) await modelFor(ctx, ws, "roleSort");
   if (queued.sort || queued.judge) await modelFor(ctx, ws, "companies");

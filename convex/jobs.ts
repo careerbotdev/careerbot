@@ -20,7 +20,7 @@ import { runRevise } from "./reviseResume";
 import { runDirections } from "./directions";
 import { runFind } from "./findCompanies";
 import { runEnrich } from "./enrich";
-import { runRoleFit, runRoles } from "./roles";
+import { isAutoCapPause, runRoleFit, runRoles } from "./roles";
 import { runDuplicates } from "./duplicates";
 import { runProject } from "./projects";
 import { queueGather, runSkills } from "./skills";
@@ -279,7 +279,10 @@ export const resume = mutation({
     const { workspaceId } = await requireWorkspace(ctx);
     const job = await ctx.db.get(jobId);
     if (!job || job.workspaceId !== workspaceId) throw new ConvexError("Not found.");
-    if (job.status === "paused") await requeue(ctx, jobId);
+    if (job.status === "paused") {
+      if (job.kind === "roles" && isAutoCapPause(job.error)) await ctx.db.patch(jobId, { args: { ...job.args, approved: true } });
+      await requeue(ctx, jobId);
+    }
   },
 });
 
@@ -293,7 +296,8 @@ export const resumePaused = internalMutation({
       : ctx.db.query("jobs").withIndex("by_status", (q) => q.eq("status", "paused"));
     const page = await paused.paginate({ cursor: cursor ?? null, numItems: FANOUT_PAGE });
     // The rate limiter has already scheduled its own wake-up; a budget change doesn't shorten that wait.
-    for (const job of page.page) if (!isRateWait(job.error)) await requeue(ctx, job._id);
+    // An automatic daily pass paused for unusually high volume requires explicit user Resume.
+    for (const job of page.page) if (!isRateWait(job.error) && !isAutoCapPause(job.error)) await requeue(ctx, job._id);
     if (!page.isDone) await ctx.scheduler.runAfter(NEXT_PAGE_MS, internal.jobs.resumePaused, { ...(workspaceId ? { workspaceId } : {}), cursor: page.continueCursor });
     return page.page.length;
   },

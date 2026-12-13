@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.48.2",
+    "date": "2026-12-13",
+    "title": "Safeguards for role ranking and AI credit spend",
+    "summary": "Keep overseas jobs out of AI scoring whenever your Location limit names work countries, pause automatic daily checks if more than 1,000 roles queue at once, and ask for confirmation before Rank again while keeping existing scores visible.",
+    "items": [
+      {
+        "kind": "fixed",
+        "area": "Pursuits",
+        "note": "Pause automatic daily role checks before spending AI credits if more than 1,000 roles queue at once, so you can review or resume them from Activity.",
+        "where": "/pursuits"
+      },
+      {
+        "kind": "fixed",
+        "area": "Pursuits",
+        "note": "Skip overseas postings before AI scoring whenever your Location limit names work countries, even when Location is saved as a preference rather than a hard limit.",
+        "where": "/pursuits"
+      },
+      {
+        "kind": "fixed",
+        "area": "Pursuits",
+        "note": "Ask for confirmation before running Rank again, and keep your existing role scores visible until fresh scores finish so a failed or out-of-credits run never blanks your list.",
+        "where": "/pursuits"
+      }
+    ],
+    "new": [],
+    "better": [],
+    "fixed": [
+      "Pause automatic daily role checks before spending AI credits if more than 1,000 roles queue at once, so you can review or resume them from Activity.",
+      "Skip overseas postings before AI scoring whenever your Location limit names work countries, even when Location is saved as a preference rather than a hard limit.",
+      "Ask for confirmation before running Rank again, and keep your existing role scores visible until fresh scores finish so a failed or out-of-credits run never blanks your list."
+    ],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.48.1",
     "date": "2026-12-13",
     "title": "Static ISR prerendering for home and pricing",

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { inPlace, placeOptions } from "./places";
+import { inPlace, jobCountries, placeOptions } from "./places";
 
 const austin = { places: ["Austin, TX"], countries: ["US"] };
 const texasOnly = { places: ["Remote - Texas"], countries: [] };
@@ -63,4 +63,18 @@ test("suggestions: the places in their roles, their states and countries first; 
   expect(options.find((o) => o.label === "Texas")?.keywords).toContain("TX");
   expect(options.find((o) => o.label === "Germany")?.keywords).toContain("DE");
   expect(new Set(labels.map((l) => l.toLowerCase())).size).toBe(labels.length);
+});
+
+test("jobCountries spots leading uppercase ISO country codes without confusing US state prefixes", () => {
+  expect(jobCountries("PH, Taguig")).toEqual(["PH"]);
+  expect(jobCountries("PL - Krakow")).toEqual(["PL"]);
+  expect(jobCountries("RO, Bucharest")).toEqual(["RO"]);
+  expect(jobCountries("GB, Reading")).toEqual(["GB"]);
+  expect(jobCountries("FR/Toulouse")).toEqual(["FR"]);
+  expect(jobCountries("BRNO, Czech Republic")).toEqual(["CZ"]);
+  expect(jobCountries("Istanbul, Turkey")).toEqual(["TR"]);
+  expect(jobCountries("CA, Santa Clara")).toEqual(["US"]);
+  expect(jobCountries("IN, Indianapolis")).toEqual(["US"]);
+  expect(jobCountries("DE, Wilmington")).toEqual(["US"]);
+  expect(jobCountries("Remote")).toEqual([]);
 });

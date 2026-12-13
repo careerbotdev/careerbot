@@ -11,6 +11,7 @@ import { REMINDER_RULES, remindersOf, type ReminderRule } from "../../../convex/
 import { BulkBar } from "@/components/BulkBar";
 import { Button, buttonLook } from "@/components/Button";
 import type { Command } from "@/components/CommandPalette";
+import { Dialog } from "@/components/Dialog";
 import { FilterOptions } from "@/components/FilterBar";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { PaneHeader, PaneLayout, type ThirdPane, useScreenSize } from "@/components/Panes";
@@ -89,6 +90,7 @@ export function Pursuits() {
   const [third, setThird] = useState<{ role: string | null; pane: Third } | null>(null);
   const [byDirection, setByDirection] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [confirmRank, setConfirmRank] = useState(false);
   const sel = useSelection();
   const [want, setWant] = useState(PAGE);
   const rate = useMutation(api.roles.rate);
@@ -178,8 +180,12 @@ export function Pursuits() {
   const busy = overview?.pass?.status === "queued" || overview?.pass?.status === "running";
   const apolloBoards = overview?.coverage.filter((c) => c.board?.provider === "apollo").length ?? 0;
   const rankCost = costs?.rankPerRole != null && total ? aboutUsd(costs.rankPerRole * total.count) : null;
-  const rank = () => void rankAgain(scope).then(() => toast({ message: "Ranking your roles again", icon: "running" }), (e: unknown) => failed(e, "Couldn’t start."));
-  const rankWords = { detail: "Ranks every open role for what your directions say now.", note: rankCost ?? "Uses your AI budget" };
+  const startRank = () => {
+    setConfirmRank(false);
+    void rankAgain(scope).then(() => toast({ message: "Ranking your roles again", icon: "running" }), (e: unknown) => failed(e, "Couldn’t start."));
+  };
+  const rank = () => setConfirmRank(true);
+  const rankWords = { detail: "Ranks every open role for what your directions say now. Existing scores stay visible while each role updates.", note: rankCost ?? "Uses your AI budget" };
   const showBy = () => {
     if (small) setByDirection(true);
     else close();
@@ -510,6 +516,31 @@ export function Pursuits() {
       <div className="flex h-full min-h-0 flex-col">
         <PaneLayout list={list} item={item} empty={<ByDirection menu={menu} />} third={thirdPane} />
         {adding && <PostingDialog small={small} close={() => setAdding(false)} />}
+        <Dialog
+          open={confirmRank}
+          onOpenChange={setConfirmRank}
+          title={directionName ? `Rank roles for ${directionName} again?` : "Rank all roles again?"}
+          footer={
+            <>
+              <Button variant="secondary" data-autofocus onClick={() => setConfirmRank(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" {...rankWords} onClick={startRank}>
+                Rank again
+              </Button>
+            </>
+          }
+        >
+          <p className="text-body-md leading-body-md text-text">
+            {directionName
+              ? `This re-ranks open roles in your work area against ${directionName}.`
+              : `This re-ranks open roles in your work area across all ${overview?.directions.length ?? 0} approved directions.`}
+            {total ? ` About ${total.count.toLocaleString("en-US")}${total.more ? "+" : ""} roles currently listed.` : ""}
+          </p>
+          <p className="text-body-sm leading-body-sm text-muted">
+            {rankCost ? `Estimated cost: ${rankCost} from your AI budget.` : "Uses your AI budget."} Your current scores stay visible while each role updates.
+          </p>
+        </Dialog>
       </div>
     </ThirdContext.Provider>
   );
