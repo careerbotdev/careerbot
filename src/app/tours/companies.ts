@@ -7,7 +7,7 @@ export const COMPANIES_TOUR: TourDef = {
   steps: [
     { title: "Companies", body: "Target and Maybe both watch open roles into Pursuits. Maybe doesn’t lower their final job rank: job fit, preferences and newness decide that. Companies can be worth considering without being dream employers." },
     { target: "companies.list", title: "Targets, Maybe, Found, Set aside", body: "Targets and Maybe are the companies you rated. Found holds new ones, best fit first. Set aside holds ones you passed on, ones that don’t fit your goals, and ones that aren’t a place to work. On a row, T rates it Target, M Maybe and R Not for me; J and K move through the list." },
-    { target: "companies.filters", side: "bottom", title: "Filters", body: "Shows or hides the filter bar: by direction, or on Set aside by reason." },
+    { target: "companies.filters", side: "bottom", title: "Filter and sort", body: "Filter by direction (or reason on Set aside) and change the list order right in the bar." },
     { target: "companies.rating", side: "bottom", title: "Your rating", body: "Target, Maybe or Not for me for the open company; U restores the old rating and reason. Not for me stops watching and steers discovery away from similar companies when learning is on. An unrated company is not watched. The list’s Select offers all three together on desktop and phone." },
     { target: "companies.about", title: "About", body: "What the company does, read from its website. Fill in details, in the list’s ⋯, reads the ones not filled in yet." },
     { target: "companies.fit", title: "Directions", body: "How well the company fits each of your directions, and why." },

@@ -1,5 +1,42 @@
 [
   {
+    "version": "0.52.0",
+    "date": "2026-12-14",
+    "title": "Toolbar sort, lighter mobile header and filter fixes",
+    "summary": "Ordering and narrowing your lists now live side by side across Pursuits and Companies, phone headers take far less vertical room, and role filters behave consistently on pay ranges, work setups and remote locations.",
+    "items": [
+      {
+        "kind": "better",
+        "area": "Pursuits",
+        "note": "Pursuits on a phone collapses filters and sort into one compact row and trims the limit notice to one line. Tap Filters to open all controls in one popover, or tap the limit notice to inspect which limits set roles aside.",
+        "where": "/pursuits?status=all"
+      },
+      {
+        "kind": "better",
+        "area": "Pursuits",
+        "note": "Sort now sits right beside Filters on Pursuits and Companies instead of inside the More menu. Pick a sort order from the right end of the filter bar at any time.",
+        "where": "/pursuits?status=all"
+      },
+      {
+        "kind": "fixed",
+        "area": "Pursuits",
+        "note": "Pay at least now checks the top of each salary range, Work setup handles empty selections, and Location respects remote countries. The Direction filter on All roles also stays in the link.",
+        "where": "/pursuits?status=all"
+      }
+    ],
+    "new": [],
+    "better": [
+      "Pursuits on a phone collapses filters and sort into one compact row and trims the limit notice to one line. Tap Filters to open all controls in one popover, or tap the limit notice to inspect which limits set roles aside.",
+      "Sort now sits right beside Filters on Pursuits and Companies instead of inside the More menu. Pick a sort order from the right end of the filter bar at any time."
+    ],
+    "fixed": [
+      "Pay at least now checks the top of each salary range, Work setup handles empty selections, and Location respects remote countries. The Direction filter on All roles also stays in the link."
+    ],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.51.0",
     "date": "2026-12-14",
     "title": "Clearer limit visibility and Pursuits receipts",

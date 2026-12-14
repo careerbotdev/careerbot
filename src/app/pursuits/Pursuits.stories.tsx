@@ -225,12 +225,11 @@ export const ListMenu: Story = {
 };
 
 export const SortBy: Story = {
-  name: "List ⋯, Sort by",
+  name: "Toolbar, Sort by",
   render: () => <Fixture query={role} />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Pursuits" }));
-    await userEvent.click(await page().findByRole("menuitem", { name: /Sort by/ }));
-    await page().findByRole("menuitemcheckbox", { name: /Newest posted/ });
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Sort: Best fit" }));
+    await page().findByRole("option", { name: "Newest posted" });
   },
 };
 

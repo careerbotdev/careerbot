@@ -80,7 +80,7 @@ export function toFilters(f: Form): RoleFilters {
     ...(f.minScore !== null ? { minScore: { value: f.minScore, unknown: f.scoreUnknown } } : {}),
     ...(f.minPay !== null ? { minPay: { value: f.minPay, unknown: f.payUnknown } } : {}),
     ...(f.location.trim() ? { locations: { value: [f.location.trim()], unknown: f.locationUnknown } } : {}),
-    ...(f.setups.length < SETUPS.length ? { setups: { value: f.setups, unknown: f.setupUnknown } } : {}),
+    ...(f.setups.length < SETUPS.length || !f.setupUnknown ? { setups: { value: f.setups, unknown: f.setupUnknown } } : {}),
     ...(f.days !== null ? { postedWithinDays: { value: Math.round(f.days), unknown: f.daysUnknown } } : {}),
     ...(f.companies === "targets" || f.companies === "maybes" ? { companies: f.companies } : f.companies === "pick" && f.companyIds.length ? { companies: f.companyIds } : {}),
     ...(f.seniority.length ? { seniority: { value: f.seniority, unknown: f.seniorityUnknown } } : {}),
@@ -185,7 +185,7 @@ export function roleFilters({ form, setForm, start, overview, places, rating }: 
       editor: (
         <Editor>
           <NumberField label="Pay at least, per year" currency step={5000} value={form.minPay} onChange={(v) => set({ minPay: v })} />
-          <Unknown label="Include roles that don’t list pay" checked={form.payUnknown} onChange={(v) => set({ payUnknown: v })} />
+          <Unknown label="Include roles without USD pay" checked={form.payUnknown} onChange={(v) => set({ payUnknown: v })} />
         </Editor>
       ),
     },
@@ -204,7 +204,7 @@ export function roleFilters({ form, setForm, start, overview, places, rating }: 
     {
       id: "setup",
       label: "Work setup",
-      value: form.setups.length < SETUPS.length ? listOf(SETUP_ORDER.filter((s) => form.setups.includes(s)).map((s) => SETUP_LABELS[s])) || "None" : undefined,
+      value: form.setups.length < SETUPS.length ? listOf(SETUP_ORDER.filter((s) => form.setups.includes(s)).map((s) => SETUP_LABELS[s])) || "None" : !form.setupUnknown ? "Stated only" : undefined,
       onClear: reset("setups", "setupUnknown"),
       editor: (
         <Editor>

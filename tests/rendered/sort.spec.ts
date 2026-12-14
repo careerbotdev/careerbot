@@ -1,16 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { expectNothingPastTheEdge, openStory, PHONE, WIDTHS } from "./helpers";
+import { expectNothingPastTheEdge, openStory, WIDTHS } from "./helpers";
 
-// Pursuits sorted by Newest posted: the list's ⋯ has Sort by (a submenu on medium screens and up, the sheet on
-// phones) with Best fit and Newest posted, each explained; once sorted, a Sort chip in the filter bar says so and its ×
-// puts Best fit back, and every row says when it was posted, newest first (No posted date, last, for roles that don't
-// say).
+// Pursuits sort lives directly in the filter toolbar (always visible, never tucked in ⋯): switching between Best fit
+// and Newest posted updates the toolbar button and rows show their posted dates (No posted date last).
 
 for (const size of WIDTHS)
-  test(`${size.width}px: Sort by lists Best fit and Newest posted; sorted, the chip shows and rows say when they were posted`, async ({ page }) => {
+  test(`${size.width}px: Sort lives in the toolbar with Best fit and Newest posted; sorted, rows say when they were posted`, async ({ page }) => {
     const errors = await openStory(page, "screens-pursuits--sorted-by-posted", size, "light");
-    const chip = page.getByRole("button", { name: "Sort: Newest posted" });
-    await expect(chip).toBeVisible();
+    const sort = page.getByRole("button", { name: "Sort: Newest posted" });
+    await expect(sort).toBeVisible();
     const rows = page.getByRole("list", { name: "Roles" }).locator("[data-row]");
     await expect(rows.first()).toBeVisible();
     const metas = await rows.allInnerTexts();
@@ -22,12 +20,11 @@ for (const size of WIDTHS)
     for (const m of metas.slice(undated)) expect(m).toContain("No posted date");
     await expectNothingPastTheEdge(page);
 
-    await page.getByRole("button", { name: "More for Pursuits" }).first().click();
-    await page.getByRole(size.width >= PHONE ? "menuitem" : "button", { name: /^Sort by/ }).click();
-    const newest = page.getByRole(size.width >= PHONE ? "menuitemcheckbox" : "menuitemcheckbox", { name: /Newest posted/ });
-    await expect(newest).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByRole("menuitemcheckbox", { name: /Best fit/ })).toHaveAttribute("aria-checked", "false");
-    await page.getByRole("menuitemcheckbox", { name: /Best fit/ }).click();
-    await expect(chip).toHaveCount(0);
+    await sort.click();
+    const newest = page.getByRole("option", { name: "Newest posted" });
+    await expect(newest).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("option", { name: "Best fit" })).toHaveAttribute("aria-selected", "false");
+    await page.getByRole("option", { name: "Best fit" }).click();
+    await expect(page.getByRole("button", { name: "Sort: Best fit" })).toBeVisible();
     expect(errors).toEqual([]);
   });

@@ -10,12 +10,13 @@ const hit = "relative after:absolute after:inset-x-0 after:-inset-y-[3px] max-md
 // Lets a single-choice editor close its chip once a choice is made (choosing closes, as in every menu and sheet).
 const CloseEditor = createContext<() => void>(() => {});
 
-// One filter in effect: its name and value open its editor (a popover, or a sheet on phones); × removes it.
+// One filter in effect: its name and value open its editor (a popover, or a sheet on phones); × removes it when removable.
 export function FilterChip({
   label,
   value,
   children,
   onRemove,
+  removable = true,
   open,
   onOpenChange,
 }: {
@@ -25,6 +26,7 @@ export function FilterChip({
   /** The editor, usually FilterOptions. */
   children: ReactNode;
   onRemove: () => void;
+  removable?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
@@ -43,7 +45,7 @@ export function FilterChip({
         align="start"
         width={240}
         trigger={
-          <button type="button" aria-label={`${label}: ${value ?? "Any"}`} className={`${hit} flex h-full items-center gap-1.5 rounded-sm pr-0.5 pl-2 text-label leading-label`}>
+          <button type="button" aria-label={`${label}: ${value ?? "Any"}`} className={`${hit} flex h-full items-center gap-1.5 rounded-sm ${removable ? "pr-0.5" : "pr-2"} pl-2 text-label leading-label`}>
             <span className="text-muted">{label}</span>
             <span className="font-medium text-text">{value ?? "Any"}</span>
           </button>
@@ -51,14 +53,16 @@ export function FilterChip({
       >
         <CloseEditor value={() => setOpen(false)}>{children}</CloseEditor>
       </Popover>
-      <button
-        type="button"
-        aria-label={`Remove ${label} filter`}
-        onClick={onRemove}
-        className="relative flex size-5 shrink-0 items-center justify-center rounded-sm text-muted transition-colors duration-100 after:absolute after:-inset-1.5 hover:text-text max-md:after:-inset-3"
-      >
-        <Icons.close size={12} aria-hidden />
-      </button>
+      {removable && (
+        <button
+          type="button"
+          aria-label={`Remove ${label} filter`}
+          onClick={onRemove}
+          className="relative flex size-5 shrink-0 items-center justify-center rounded-sm text-muted transition-colors duration-100 after:absolute after:-inset-1.5 hover:text-text max-md:after:-inset-3"
+        >
+          <Icons.close size={12} aria-hidden />
+        </button>
+      )}
     </div>
   );
 }
@@ -68,23 +72,157 @@ export type Filter = {
   label: string;
   /** Set when the filter is in effect; its chip shows this. */
   value?: string;
+  /** False when showing a default chip (e.g. Direction: All) that shouldn't display an × button. */
+  removable?: boolean;
   editor: ReactNode;
   onClear: () => void;
 };
 
-// Filters as chips under a list's tabs, with how many rows match. "+ Filter" lists every filter (with what each is set
-// to) behind a search; picking one opens its chip. Clear removes them all. Popovers on md and up, sheets on phones.
-// `status`, at the right in place of the match count: something under way that changes the list ("Ranking… 19 of 27").
-export function FilterBar({ filters, matches, status, onClearAll }: { filters: Filter[]; matches?: { shown: number; total: number }; status?: ReactNode; onClearAll?: () => void }) {
+export type SortControl = {
+  value: string;
+  label: string;
+  options: { value: string; label: string; hint?: string }[];
+  onChange: (value: string) => void;
+};
+
+export type FilterMatches = {
+  shown: number;
+  total: number;
+  shownMore?: boolean;
+  totalMore?: boolean;
+  /** Replaces "X of Y" when the filtered set is disjoint from `total` (e.g. "not for me"). */
+  label?: string;
+};
+
+// Filters as chips under a list's tabs, with an optional dedicated Sort control and match count. "+ Filter" lists every
+// filter behind a search; picking one opens its chip. On phones (`compact`), active filters fold into one "Filters"
+// sheet button so the toolbar stays a single non-wrapping row beside Sort.
+export function FilterBar({
+  filters,
+  sort,
+  matches,
+  status,
+  onClearAll,
+  compact = false,
+}: {
+  filters: Filter[];
+  sort?: SortControl;
+  matches?: FilterMatches;
+  status?: ReactNode;
+  onClearAll?: () => void;
+  compact?: boolean;
+}) {
   const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const active = filters.filter((f) => f.value !== undefined);
+  const [sortOpen, setSortOpen] = useState(false);
+  const active = filters.filter((f) => f.value !== undefined && f.removable !== false);
+  const narrowed = !!matches && (active.length > 0 || matches.shown !== matches.total || !!matches.label);
 
   const pick = (id: string) => {
     setAdding(false);
     // Let the add popover finish closing (and hand focus back) before the chip's own editor opens.
     requestAnimationFrame(() => setEditing(id));
   };
+
+  const editingFilter = editing ? filters.find((f) => f.id === editing) : null;
+  const sortControl = sort && (
+    <Popover
+      title="Sort by"
+      open={sortOpen}
+      onOpenChange={setSortOpen}
+      align="end"
+      width={240}
+      trigger={
+        <button
+          type="button"
+          aria-label={`Sort: ${sort.label}`}
+          className={`${hit} flex h-[26px] shrink-0 items-center gap-1.5 rounded-sm border border-border bg-surface px-2 text-label leading-label transition-colors duration-100 hover:bg-subtle max-md:h-8`}
+        >
+          <Icons.sort size={12} aria-hidden className="text-muted" />
+          <span className="font-medium text-text">{sort.label}</span>
+        </button>
+      }
+    >
+      <CloseEditor value={() => setSortOpen(false)}>
+        <FilterOptions
+          label="Sort by"
+          multiple={false}
+          selected={[sort.value]}
+          onChange={([v]) => sort.onChange(v)}
+          options={sort.options.map((o) => ({ value: o.value, label: o.label }))}
+        />
+      </CloseEditor>
+    </Popover>
+  );
+
+  const countText =
+    matches && narrowed
+      ? matches.label
+        ? `${matches.shown.toLocaleString("en-US")}${matches.shownMore ? "+" : ""} ${matches.label}`
+        : `${matches.shown.toLocaleString("en-US")}${matches.shownMore ? "+" : ""} of ${matches.total.toLocaleString("en-US")}${matches.totalMore ? "+" : ""}`
+      : null;
+
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+        {filters.length > 0 && (
+          <Popover
+            title="Filters"
+            open={adding}
+            onOpenChange={setAdding}
+            align="start"
+            width={280}
+            trigger={
+              <button
+                type="button"
+                aria-label={active.length ? `Filters (${active.length})` : "Filter"}
+                className={`${hit} flex h-8 shrink-0 items-center gap-1.5 rounded-sm border ${active.length ? "border-steel bg-subtle" : "border-dashed border-border"} px-2.5 text-label leading-label font-medium text-text transition-colors duration-100 hover:bg-subtle`}
+              >
+                <Icons.filter size={12} aria-hidden className="text-muted" />
+                <span>{active.length ? `Filters · ${active.length}` : "Filter"}</span>
+              </button>
+            }
+          >
+            <div className="flex flex-col gap-1">
+              {onClearAll && active.length > 0 && (
+                <div className="flex items-center justify-between px-2 pt-1 pb-1 text-label leading-label text-muted">
+                  <span>{active.length} active</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearAll();
+                      setAdding(false);
+                    }}
+                    className="font-medium text-text underline decoration-border underline-offset-3"
+                  >
+                    Clear all
+                  </button>
+                </div>
+              )}
+              <FilterPicker filters={filters} onPick={pick} />
+            </div>
+          </Popover>
+        )}
+        {editingFilter && (
+          <Popover title={editingFilter.label} open onOpenChange={(o) => !o && setEditing(null)} align="start" width={280} trigger={<span className="sr-only" />}>
+            <CloseEditor value={() => setEditing(null)}>{editingFilter.editor}</CloseEditor>
+          </Popover>
+        )}
+        {status ? (
+          <span aria-live="polite" className="min-w-0 truncate">
+            {status}
+          </span>
+        ) : (
+          countText && (
+            <span aria-live="polite" className="min-w-0 truncate text-label leading-label text-muted tabular-nums">
+              {countText}
+            </span>
+          )
+        )}
+        {sortControl && <span className="ml-auto flex shrink-0">{sortControl}</span>}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-4 py-2.5 max-md:gap-y-3">
@@ -95,6 +233,7 @@ export function FilterBar({ filters, matches, status, onClearAll }: { filters: F
             key={f.id}
             label={f.label}
             value={f.value}
+            removable={f.removable}
             open={editing === f.id}
             onOpenChange={(o) => setEditing(o ? f.id : null)}
             onRemove={() => {
@@ -105,24 +244,26 @@ export function FilterBar({ filters, matches, status, onClearAll }: { filters: F
             {f.editor}
           </FilterChip>
         ))}
-      <Popover
-        title="Filter"
-        open={adding}
-        onOpenChange={setAdding}
-        align="start"
-        width={240}
-        trigger={
-          <button
-            type="button"
-            className={`${hit} flex h-[26px] shrink-0 items-center gap-1.5 rounded-sm border border-dashed border-border pr-2 pl-2 text-label leading-label font-medium text-text transition-colors duration-100 hover:bg-subtle max-md:h-8`}
-          >
-            <Icons.add size={12} aria-hidden className="text-muted" />
-            Filter
-          </button>
-        }
-      >
-        <FilterPicker filters={filters} onPick={pick} />
-      </Popover>
+      {filters.length > 0 && (
+        <Popover
+          title="Filter"
+          open={adding}
+          onOpenChange={setAdding}
+          align="start"
+          width={240}
+          trigger={
+            <button
+              type="button"
+              className={`${hit} flex h-[26px] shrink-0 items-center gap-1.5 rounded-sm border border-dashed border-border pr-2 pl-2 text-label leading-label font-medium text-text transition-colors duration-100 hover:bg-subtle max-md:h-8`}
+            >
+              <Icons.add size={12} aria-hidden className="text-muted" />
+              Filter
+            </button>
+          }
+        >
+          <FilterPicker filters={filters} onPick={pick} />
+        </Popover>
+      )}
       {onClearAll && active.length > 0 && (
         <button
           type="button"
@@ -132,16 +273,21 @@ export function FilterBar({ filters, matches, status, onClearAll }: { filters: F
           Clear
         </button>
       )}
-      {status ? (
-        <span aria-live="polite" className="ml-auto flex pl-2">
-          {status}
+      {(status || countText || sortControl) && (
+        <span className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+          {status ? (
+            <span aria-live="polite" className="flex">
+              {status}
+            </span>
+          ) : (
+            countText && (
+              <span aria-live="polite" className="text-label leading-label whitespace-nowrap text-muted tabular-nums">
+                {countText}
+              </span>
+            )
+          )}
+          {sortControl}
         </span>
-      ) : (
-        matches && (
-          <span aria-live="polite" className="ml-auto pl-2 text-label leading-label whitespace-nowrap text-muted tabular-nums">
-            {matches.shown.toLocaleString("en-US")} of {matches.total.toLocaleString("en-US")}
-          </span>
-        )
       )}
     </div>
   );

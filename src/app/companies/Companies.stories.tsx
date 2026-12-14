@@ -655,13 +655,12 @@ export const FoundList: Story = { name: "Found, list", render: () => <Fixture ta
 
 const rowIn = (canvas: HTMLElement, name: string) => inPane(canvas).findByRole("button", { name: new RegExp(`^${name}`) });
 
-// The list's ⋯, Sort by: one order for Targets, Maybe, Found and Archived (?sort=).
+// Sort control in the filter bar: one order for Targets, Maybe, Found and Archived (?sort=).
 export const SortBy: Story = {
   name: "Sort by",
   render: () => <Fixture tab="found" company="orchard" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
-    await userEvent.click(await within(document.body).findByRole("menuitem", { name: /Sort by/ }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Sort: Best fit" }));
   },
 };
 export const SortByPhone: Story = {
@@ -669,8 +668,7 @@ export const SortByPhone: Story = {
   globals: { viewport: { value: "mobile2" } },
   render: () => <Fixture tab="found" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
-    await userEvent.click(await within(document.body).findByRole("button", { name: /^Sort by/ }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Sort: Best fit" }));
   },
 };
 // Has a job board first: the ones with a board, best fit within each.

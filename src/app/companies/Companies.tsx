@@ -44,10 +44,6 @@ const SORTS: Record<CompanySort, { label: string; hint: string }> = {
   newest: { label: "Newest found", hint: "Latest first" },
   name: { label: "Name", hint: "A to Z" },
 };
-const SORT_WORDS = {
-  detail: "Changes the order of this list: strongest fit first, weakest first, companies with a job board first (best fit within each), newest found, or A to Z.",
-  note: "Free · Change it any time",
-};
 
 // Where a key types or picks instead of acting on the list.
 const busyElsewhere = (e: KeyboardEvent) =>
@@ -78,9 +74,6 @@ function Screen({ data }: { data: CompaniesData }) {
 
   const [direction, setDirection] = useState<string | null>(null);
   const [reason, setReason] = useState<AsideKind | null>(null);
-  // The filter bar: shown beside the item, folded away on a phone until asked for.
-  const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
-  const filtersShown = filtersOpen ?? !small;
   const [folds, setFolds] = useState<Record<AsideKind, boolean>>({ goals: true, no: true, out: true });
   const [unrankedOpen, setUnrankedOpen] = useState(true);
   const [why, setWhy] = useState<{ id: string; where: "row" | "item" } | null>(null);
@@ -310,17 +303,6 @@ function Screen({ data }: { data: CompaniesData }) {
   }, []);
 
   const listMenu: MenuEntry[] = [
-    ...(tab === "aside"
-      ? []
-      : [
-          {
-            label: "Sort by",
-            icon: "sort" as const,
-            hint: SORTS[sort].label,
-            ...SORT_WORDS,
-            items: (Object.keys(SORTS) as CompanySort[]).map((s) => ({ label: SORTS[s].label, hint: SORTS[s].hint, checked: s === sort, onSelect: () => set({ sort: s === "best" ? null : s }, true) })),
-          },
-        ]),
     ...selectEntries(sel, renderedIds, "companies"),
     "separator",
     { label: "Find companies", icon: "search", hint: estimate, detail: WORDS.find.detail, note: WORDS.find.note, onSelect: openFind },
@@ -620,18 +602,25 @@ function Screen({ data }: { data: CompaniesData }) {
       </Tooltip>
     ) : undefined;
 
+  const sortControl =
+    tab === "aside"
+      ? undefined
+      : {
+          value: sort,
+          label: SORTS[sort].label,
+          options: (Object.keys(SORTS) as CompanySort[]).map((s) => ({ value: s, label: SORTS[s].label, hint: SORTS[s].hint })),
+          onChange: (v: string) => set({ sort: v === "best" ? null : (v as CompanySort) }, true),
+        };
+
   const list = (
     <div ref={listRef} className="flex min-h-0 flex-1 flex-col">
       <PaneHeader
         title="Companies"
         actions={
-          <>
-            <Button variant="ghost" iconOnly icon="filter" data-tour="companies.filters" aria-label={filtersShown ? "Hide filters" : "Show filters"} aria-pressed={filtersShown} detail={filtersShown ? "Hides the filter bar." : "Shows the filter bar for this list."} note="Free" onClick={() => setFiltersOpen(!filtersShown)} />
-            <span className="relative flex" data-tour="companies.more">
-              <Menu label="More for Companies" items={listMenu} />
-              {findAnchor}
-            </span>
-          </>
+          <span className="relative flex" data-tour="companies.more">
+            <Menu label="More for Companies" items={listMenu} />
+            {findAnchor}
+          </span>
         }
       />
       <div className="flex min-h-0 flex-1 flex-col *:flex-1" data-tour="companies.list">
@@ -640,8 +629,12 @@ function Screen({ data }: { data: CompaniesData }) {
           <TabPanel key={t} value={t} className="flex flex-col">
             {t === tab && (
               <>
-                {filtersShown && total > 0 && <FilterBar filters={filters} matches={{ shown: shown.length, total }} status={ranking} onClearAll={() => (setDirection(null), setReason(null))} />}
-                {!filtersShown && ranking && <div className="flex border-b px-4 py-2.5">{ranking}</div>}
+                {total > 0 && (
+                  <div data-tour="companies.filters">
+                    <FilterBar filters={filters} sort={sortControl} matches={{ shown: shown.length, total }} status={ranking} compact={small} onClearAll={() => (setDirection(null), setReason(null))} />
+                  </div>
+                )}
+                {total === 0 && ranking && <div className="flex border-b px-4 py-2.5">{ranking}</div>}
                 <div className="min-h-0 flex-1 overflow-y-auto">
                   {total === 0 ? (
                     <EmptyState icon="companies" title={empty.title} action={empty.action}>

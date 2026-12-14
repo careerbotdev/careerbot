@@ -914,10 +914,10 @@ test("every filter keeps the roles that pass it, and the roles that don't say on
         boardDetails: { pay: { min: 160000, currency: "USD", period: "year" }, setup: "hybrid", locations: ["Austin, TX"], seniority: "manager", yearsAsked: 3, employmentType: "full-time", travel: 10, clearance: "secret", visa: true },
         details: { pay: { min: 90000, currency: "USD", period: "year" }, at: 1 },
       }),
-      // What the AI read, all of it failing: $40 an hour is $83,200 a year.
+      // What the AI read, all of it failing: $35–$45 an hour is at most $93,600 a year.
       fail: await ctx.db.insert("postings", {
         ...base, companyId: beta, externalId: "fail", url: "https://x/fail", title: "Fail", postedAt: Date.now() - 40 * DAY, fit: fit(40),
-        details: { pay: { min: 40, max: 55, currency: "USD", period: "hour" }, setup: "onsite", locations: ["Chicago, IL"], seniority: "director", yearsAsked: 10, employmentType: "contract", travel: 50, clearance: "ts/sci", visa: false, at: 1 },
+        details: { pay: { min: 35, max: 45, currency: "USD", period: "hour" }, setup: "onsite", locations: ["Chicago, IL"], seniority: "director", yearsAsked: 10, employmentType: "contract", travel: 50, clearance: "ts/sci", visa: false, at: 1 },
       }),
       // Says nothing, and was judged before scores.
       unknown: await ctx.db.insert("postings", { ...base, companyId: s.company, externalId: "unknown", url: "https://x/unknown", title: "Unknown", fit: fit() }),
@@ -966,7 +966,7 @@ test("every filter keeps the roles that pass it, and the roles that don't say on
   // Each detail says where it came from: the board's pay, not the AI's.
   const role = await s.asA.query(api.roles.get, { id: pass });
   expect(role.details.pay).toEqual({ value: { min: 160000, currency: "USD", period: "year" }, source: "board" });
-  expect((await s.asA.query(api.roles.get, { id: fail })).details.pay).toEqual({ value: { min: 40, max: 55, currency: "USD", period: "hour" }, source: "ai" });
+  expect((await s.asA.query(api.roles.get, { id: fail })).details.pay).toEqual({ value: { min: 35, max: 45, currency: "USD", period: "hour" }, source: "ai" });
 });
 
 // The filter a page is read with, written down: Convex checks a page's cursor against it, so it must not move while the
@@ -1207,7 +1207,9 @@ test("the board's own details are kept from every read and sent to judging; the 
   // The board's pay wins over the AI's (the stub reads $150k–$190k); the rest the board doesn't state is the AI's.
   const [row] = (await view(s, s.direction)).ranked;
   expect(row.details).toMatchObject({ pay: { value: { min: 120000, max: 140000 }, source: "board" }, employmentType: { source: "board" }, seniority: { value: "individual", source: "ai" } });
-  expect((await view(s, s.direction, 100, { minPay: { value: 130000, unknown: false } })).ranked).toEqual([]);
+  expect((await view(s, s.direction, 100, { minPay: { value: 145000, unknown: false } })).ranked).toEqual([]);
+  // A range reaching the floor ($120k–$140k) passes a $135k minPay filter, matching how Pay limits evaluate ranges.
+  expect((await view(s, s.direction, 100, { minPay: { value: 135000, unknown: false } })).ranked).toHaveLength(1);
 });
 
 test("rankAgain with no direction ranks every open role again for every approved direction, in one sort", async () => {
@@ -2177,4 +2179,25 @@ test("judging extracts work activities and citizenship, combines company industr
   const listed = (await view(s, undefined)).ranked;
   expect(listed).toHaveLength(1);
   expect(listed[0].decision).toEqual({ conflicts: [], preferences: [], unknowns: [] });
+});
+
+test("Work setup None excludes stated setups, Pay at least checks range top, and Location filters foreign remote roles", async () => {
+  const s = await setup();
+  await s.t.run(async (ctx) => {
+    const base = { workspaceId: s.a.w, companyId: s.company, provider: "greenhouse" as const, firstSeen: 0, lastSeen: 0, fitAt: 1, fit: [{ directionId: s.direction, level: "strong" as const, score: 85, method: "model" as const }] };
+    await ctx.db.insert("postings", { ...base, externalId: "r-us", url: "https://x/r-us", title: "Remote US", remote: true, location: "Remote, US", details: { setup: "remote", locations: ["Remote, US"], pay: { min: 150000, max: 210000, currency: "USD", period: "year" }, at: 1 } });
+    await ctx.db.insert("postings", { ...base, externalId: "r-uk", url: "https://x/r-uk", title: "Remote UK", remote: true, location: "Remote, UK", details: { setup: "remote", locations: ["Remote, UK"], at: 1 } });
+    await ctx.db.insert("postings", { ...base, externalId: "u-setup", url: "https://x/u-setup", title: "No Setup", remote: false, details: { at: 1 } });
+  });
+  await refresh(s);
+
+  // Work setup None (value: []) with unknown: false returns 0; with unknown: true returns only roles with no setup.
+  expect((await view(s, s.direction, 100, { setups: { value: [], unknown: false } })).ranked).toEqual([]);
+  expect((await view(s, s.direction, 100, { setups: { value: [], unknown: true } })).ranked.map((r) => r.title)).toEqual(["No Setup"]);
+
+  // Pay at least $180k keeps $150k-$210k because the top of the range reaches $180k.
+  expect((await view(s, s.direction, 100, { minPay: { value: 180000, unknown: false } })).ranked.map((r) => r.title)).toEqual(["Remote US"]);
+
+  // Location Austin, TX keeps Remote US (same country) and excludes Remote UK.
+  expect((await view(s, s.direction, 100, { locations: { value: ["Austin, TX"], unknown: false } })).ranked.map((r) => r.title)).toEqual(["Remote US"]);
 });

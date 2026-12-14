@@ -83,8 +83,23 @@ export function Pursuits() {
   const postingId = requestedRole !== null ? found : pursuit?.postingId ?? undefined;
   const role = requestedRole ?? pursuit?.postingId ?? requestedPursuit;
   const askedCompany = params.get("company");
-  const [picked, setPicked] = useState<Id<"items"> | undefined>();
-  const overview = useQuery(api.roles.overview, picked ? { directionId: picked } : {});
+  const askedDir = params.get("dir");
+  const [localPicked, setLocalPicked] = useState<Id<"items"> | undefined>();
+  const [syncedDirKey, setSyncedDirKey] = useState<string | null | undefined>(undefined);
+  const overview = useQuery(api.roles.overview, localPicked ? { directionId: localPicked } : {});
+  const validUrlDir = askedDir && overview?.directions.some((d) => d.id === askedDir) ? (askedDir as Id<"items">) : undefined;
+  if (overview !== undefined && askedDir !== syncedDirKey) {
+    setSyncedDirKey(askedDir);
+    setLocalPicked(validUrlDir);
+  }
+  const picked = localPicked;
+  const setPicked = useCallback(
+    (id: Id<"items"> | undefined) => {
+      setLocalPicked(id);
+      router.replace(pursuitsHref(params, { dir: id ?? null }), { scroll: false });
+    },
+    [router, params],
+  );
   const company = askedCompany && overview?.companies.some((c) => c.id === askedCompany) ? (askedCompany as Id<"companies">) : null;
   const { form, setForm, filters, start } = useRoleForm(company);
   const [third, setThird] = useState<{ role: string | null; pane: Third } | null>(null);
@@ -202,20 +217,6 @@ export function Pursuits() {
   const menu: MenuEntry[] = [
     { label: "Add a role", icon: "add", detail: "Choose a company and paste a posting or link to start a pursuit.", note: "Free · review before saving", onSelect: () => setAdding(true) },
     { label: "By direction", icon: "directions", detail: "Shows how your pursuits went for each direction, and where roles come from.", note: "Free", onSelect: showBy },
-    ...(isRoles
-      ? [
-          {
-            label: "Sort by",
-            icon: "sort" as const,
-            hint: byPosted ? "Newest posted" : "Best fit",
-            ...SORT_WORDS.sortBy,
-            items: [
-              { label: "Best fit", checked: !byPosted, ...SORT_WORDS.best, onSelect: () => setSort(false) },
-              { label: "Newest posted", checked: byPosted, ...SORT_WORDS.posted, onSelect: () => setSort(true) },
-            ],
-          },
-        ]
-      : []),
     ...(isRoles ? selectEntries(sel, groups.filter((g) => !g[0].pursuit).map((g) => g[0].id), "roles") : []),
     "separator",
     { label: "Rank again", icon: "tryAgain", hint: rankCost ?? undefined, ...rankWords, onSelect: rank, ...(busy ? { disabled: true, reason: "Ranking now" } : !overview?.directions.length ? { disabled: true, reason: "No directions yet" } : {}) },
@@ -365,6 +366,7 @@ export function Pursuits() {
             id: "direction",
             label: "Direction",
             value: overview.directions.find((d) => d.id === picked)?.name ?? "All",
+            removable: !!picked,
             onClear: () => setPicked(undefined),
             editor: (
               <FilterOptions
@@ -378,30 +380,19 @@ export function Pursuits() {
           },
         ]
       : []),
-    ...(isRoles && byPosted
-      ? [
-          {
-            id: "sort",
-            label: "Sort",
-            value: "Newest posted",
-            onClear: () => setSort(false),
-            editor: (
-              <FilterOptions
-                label="Sort by"
-                multiple={false}
-                selected={["posted"]}
-                onChange={([v]) => setSort(v === "posted")}
-                options={[
-                  { value: "best", label: "Best fit" },
-                  { value: "posted", label: "Newest posted" },
-                ]}
-              />
-            ),
-          },
-        ]
-      : []),
     ...(isRoles && ready ? roleFilters({ form, setForm, start, overview, places, rating: tab === "all" }) : []),
   ];
+  const sortControl = isRoles
+    ? {
+        value: byPosted ? "posted" : "best",
+        label: byPosted ? "Newest posted" : "Best fit",
+        options: [
+          { value: "best", label: "Best fit", hint: SORT_WORDS.best.hint },
+          { value: "posted", label: "Newest posted", hint: SORT_WORDS.posted.hint },
+        ],
+        onChange: (v: string) => setSort(v === "posted"),
+      }
+    : undefined;
   const onCheck = isRoles ? (id: string, on: boolean) => sel.check([id], on) : null;
 
   const folds = tab === "all" && (overview.against.count > 0 || overview.sortedOut.count > 0) && (
@@ -481,8 +472,26 @@ export function Pursuits() {
         onTab={setTab}
         counts={{ all: total?.count, pursuing: underWay.length, closed: closed.length }}
         filters={filterItems}
-        matches={tab === "all" && count && total ? { shown: count.count, total: total.count } : undefined}
-        onClearAll={isRoles && JSON.stringify(toFilters(form)) !== JSON.stringify(toFilters(start)) ? () => setForm(start) : undefined}
+        sort={sortControl}
+        matches={
+          tab === "all" && count && total
+            ? {
+                shown: count.count,
+                total: total.count,
+                shownMore: count.more,
+                totalMore: total.more,
+                ...(form.rating === "no" ? { label: "not for me" } : {}),
+              }
+            : undefined
+        }
+        onClearAll={
+          isRoles && (!!picked || JSON.stringify(toFilters(form)) !== JSON.stringify(toFilters(start)))
+            ? () => {
+                setForm(start);
+                setPicked(undefined);
+              }
+            : undefined
+        }
         menu={menu}
         banner={(() => {
           const receipt =

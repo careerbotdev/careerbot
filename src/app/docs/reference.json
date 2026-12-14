@@ -1448,6 +1448,12 @@
       "note": "Free"
     },
     {
+      "screen": "pursuits",
+      "label": "Review set aside",
+      "detail": "Opens the Set aside by your limits group.",
+      "note": "Free"
+    },
+    {
       "screen": "companies",
       "label": "Edit website and job board",
       "detail": "Opens its website or job board for editing.",

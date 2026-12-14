@@ -24,7 +24,7 @@ import { ACTIVITIES, CLEARANCES, type Decision, LEVELS, type LimitLike } from ".
 import { type CompanyFacts, inWorkCountries, jobFacts, type JobFacts, judgeJob, type LimitResult } from "./jobLimits";
 import { chatJson, giveBack, isConflict, OpenRouterError, retryConflicts, spendingFor, withBackoff } from "./metering";
 import { listOf, number, orNull, type ReplySchema, replyOf, strictObject, string, strings } from "./replyJson";
-import { inPlace, placeOptions } from "./places";
+import { inPlace, jobCountries, placeOptions } from "./places";
 import { approvedRecord, backgroundNarratives, goalsInWords } from "./recordContext";
 import { cleanDetails, type Details, detailsValidator, EMPLOYMENT_TYPES, SETUPS, type SourcedDetails, whereText, yearlyUsd } from "./roleDetails";
 import { UnreadableReply } from "./replyJson";
@@ -240,7 +240,7 @@ async function syncRanks(ctx: MutationCtx, p: Doc<"postings">, rated: Rated | nu
     const countries = [...new Set(facts.places?.flatMap((x) => x.countries ?? []))];
     const base: Row = {
       workspaceId: p.workspaceId, postingId: p._id, companyId: p.companyId, companyRating: rated, state: "judged",
-      rating: p.rating?.value, payMin: yearlyUsd(d.pay), setup: d.setup, seniority: d.seniority, employmentType: d.employmentType, yearsAsked: d.yearsAsked,
+      rating: p.rating?.value, payMin: yearlyUsd(d.pay), payMax: yearlyUsd(d.pay, "top"), setup: d.setup, seniority: d.seniority, employmentType: d.employmentType, yearsAsked: d.yearsAsked,
       travel: d.travel, clearance: d.clearance, visa: d.visa, places: places?.length ? places.join("|").toLowerCase() : undefined, countries: countries.length ? countries : undefined,
       postedAt: p.postedAt, newest: p.postedAt ?? p.firstSeen, at: 0,
     };
@@ -1680,8 +1680,18 @@ export function matches(q: FilterBuilder<RankTable>, f: RoleFilters, now: number
   if (f.meetsPreferences !== undefined) all.push(q.eq(q.field("meetsPreferences"), f.meetsPreferences));
   if (f.hasUnknowns !== undefined) all.push(q.eq(q.field("hasUnknowns"), f.hasUnknowns));
   if (f.minScore) known("score", f.minScore.unknown, q.gte(q.field("score"), f.minScore.value));
-  if (f.minPay) known("payMin", f.minPay.unknown, q.gte(q.field("payMin"), f.minPay.value));
-  if (f.setups?.value.length) known("setup", f.setups.unknown, anyOf("setup", f.setups.value));
+  // Compare against the top of a stated pay range (matching Pay limits), falling back to payMin for older rank rows.
+  if (f.minPay) {
+    const reaches = q.or(
+      q.and(q.neq(q.field("payMax"), undefined), q.gte(q.field("payMax"), f.minPay.value)),
+      q.and(q.eq(q.field("payMax"), undefined), q.neq(q.field("payMin"), undefined), q.gte(q.field("payMin"), f.minPay.value)),
+    );
+    all.push(f.minPay.unknown ? q.or(q.and(q.eq(q.field("payMax"), undefined), q.eq(q.field("payMin"), undefined)), reaches) : reaches);
+  }
+  if (f.setups) {
+    if (f.setups.value.length) known("setup", f.setups.unknown, anyOf("setup", f.setups.value));
+    else all.push(f.setups.unknown ? q.eq(q.field("setup"), undefined) : false);
+  }
   if (f.postedWithinDays) known("postedAt", f.postedWithinDays.unknown, q.gte(q.field("postedAt"), postedSince(now, f.postedWithinDays.value)));
   if (f.seniority?.value.length) known("seniority", f.seniority.unknown, anyOf("seniority", f.seniority.value));
   if (f.maxYears) known("yearsAsked", f.maxYears.unknown, q.lte(q.field("yearsAsked"), f.maxYears.value));
@@ -1696,10 +1706,17 @@ export function matches(q: FilterBuilder<RankTable>, f: RoleFilters, now: number
 }
 
 // The place filter, which the database can't check: a role in one of the places (a state, country, city or region, by
-// name or code, places.ts), or remote. Roles with no place are kept when `unknown`.
+// name or code, places.ts), or remote (remote roles with explicit countries only match if they overlap the searched
+// country, so Remote in another country doesn't leak into a US/Austin search). Roles with no place are kept when `unknown`.
 function inPlaces(r: Row, f: RoleFilters) {
   const terms = f.locations?.value.map((t) => t.trim()).filter(Boolean) ?? [];
-  if (!terms.length || r.setup === "remote") return true;
+  if (!terms.length) return true;
+  if (r.setup === "remote") {
+    const roleCountries = r.countries ?? [];
+    if (!roleCountries.length) return true;
+    const wantedCountries = [...new Set(terms.flatMap((t) => jobCountries(t)))];
+    return !wantedCountries.length || roleCountries.some((c) => wantedCountries.includes(c));
+  }
   if (!r.places) return f.locations!.unknown;
   return terms.some((t) => inPlace(t, { places: r.places!.split("|"), countries: r.countries ?? [] }));
 }
@@ -1777,12 +1794,14 @@ export const count = query({
     const { workspaceId } = await requireWorkspace(ctx);
     await scopeOf(ctx, workspaceId, directionId);
     const now = await clockOf(ctx, workspaceId);
+    const scanCap = f.locations?.value.length ? Math.min(COUNT_CAP * 2, 4000) : COUNT_CAP;
     const rows = await ctx.db
       .query("roleRanks")
       .withIndex("by_score", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "judged"))
       .filter((q) => matches(q, f, now))
-      .take(COUNT_CAP + 1);
-    return { count: Math.min(COUNT_CAP, rows.filter((r) => inPlaces(r, f)).length), more: rows.length > COUNT_CAP };
+      .take(scanCap + 1);
+    const matched = rows.filter((r) => inPlaces(r, f));
+    return { count: Math.min(COUNT_CAP, matched.length), more: matched.length > COUNT_CAP || rows.length > scanCap };
   },
 });
 

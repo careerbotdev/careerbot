@@ -960,6 +960,7 @@ export default defineSchema({
     score: v.optional(v.number()),
     rating: v.optional(v.union(v.literal("interested"), v.literal("no"))),
     payMin: v.optional(v.number()),
+    payMax: v.optional(v.number()),
     setup: v.optional(v.union(...SETUPS.map((s) => v.literal(s)))),
     seniority: v.optional(v.union(...LEVELS.map((s) => v.literal(s)))),
     employmentType: v.optional(v.union(...EMPLOYMENT_TYPES.map((s) => v.literal(s)))),

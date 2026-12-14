@@ -11,11 +11,12 @@ import { REASON_LABELS, type Reminder, STATUS_LABELS } from "../../../convex/pur
 import { valuesOf, whereText } from "../../../convex/roleDetails";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
-import { type Filter, FilterBar } from "@/components/FilterBar";
+import { type Filter, FilterBar, type FilterMatches, type SortControl } from "@/components/FilterBar";
 import { List, ListRow } from "@/components/ListRow";
 import { ListFold } from "@/components/ListFold";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { PaneHeader } from "@/components/Panes";
+import { Popover } from "@/components/Popover";
 import { ReasonField } from "@/components/ReasonField";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { StatusTag, type StatusTone } from "@/components/StatusTag";
@@ -53,6 +54,7 @@ export function PursuitsList({
   onTab,
   counts,
   filters,
+  sort,
   matches,
   onClearAll,
   menu,
@@ -64,7 +66,8 @@ export function PursuitsList({
   onTab: (t: Tab) => void;
   counts: { all?: number; pursuing: number; closed: number };
   filters: Filter[];
-  matches?: { shown: number; total: number };
+  sort?: SortControl;
+  matches?: FilterMatches;
   onClearAll?: () => void;
   menu: MenuEntry[];
   banner?: ReactNode;
@@ -89,7 +92,7 @@ export function PursuitsList({
         />
       </div>
       <div data-tour="pursuits.filters">
-        <FilterBar filters={filters} matches={matches} onClearAll={onClearAll} />
+        <FilterBar filters={filters} sort={sort} matches={matches} onClearAll={onClearAll} compact={small} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {banner}
@@ -111,7 +114,7 @@ export function StaleBanner({ text, action }: { text: string; action: ReactNode 
   );
 }
 
-// Calm visibility receipt at the top of All roles so users always see what their limits ranked lower or set aside.
+// Compact single-line visibility receipt at the top of All roles; full breakdown opens in a popover so mobile stays light.
 export function VisibilityReceipt({
   shown,
   rankedLower,
@@ -125,22 +128,23 @@ export function VisibilityReceipt({
   workCountries: string[];
   onReview: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   if (!rankedLower.count && !against.count && !workCountries.length) return null;
   const num = (x: { count: number; more: boolean }) => `${x.count.toLocaleString("en-US")}${x.more ? "+" : ""}`;
-  const parts = [
-    `${num(shown)} shown`,
-    ...(rankedLower.count ? [`${num(rankedLower)} ranked lower`] : []),
-    ...(against.count ? [`${num(against)} set aside by your limits`] : []),
-  ];
   const countries = workCountries.length ? workCountries.map((c) => (c === "US" ? "US" : countryName(c))).join(", ") : null;
+  const summary = against.count
+    ? `${num(against)} set aside`
+    : rankedLower.count
+      ? `${num(rankedLower)} ranked lower`
+      : `Scoring ${countries} only`;
   return (
-    <div aria-label="Limit visibility" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-4 py-1.5 text-label leading-label text-muted tabular-nums">
-      <span>{parts.join(" · ")}</span>
+    <div aria-label="Limit visibility" className="flex items-center gap-2 border-b px-4 py-1.5 text-label leading-label text-muted tabular-nums">
+      <span className="truncate">{summary}</span>
       {against.count > 0 && (
         <Button
           size="sm"
           variant="ghost"
-          className="h-auto px-1.5 py-0.5 text-label leading-label font-medium text-text"
+          className="h-auto shrink-0 px-1.5 py-0.5 text-label leading-label font-medium text-text"
           detail="Opens the Set aside by your limits group so you can inspect excluded roles or relax a limit."
           note="Free"
           onClick={onReview}
@@ -148,11 +152,46 @@ export function VisibilityReceipt({
           Review
         </Button>
       )}
-      {countries && (
-        <Link href="/goals/limits" className="ml-auto underline decoration-border underline-offset-3 hover:text-text">
-          Scoring {countries} roles only
-        </Link>
-      )}
+      <span className="ml-auto flex shrink-0">
+        <Popover
+          title="Limit visibility"
+          showTitle
+          open={open}
+          onOpenChange={setOpen}
+          align="end"
+          width={280}
+          trigger={
+            <button type="button" className="underline decoration-border underline-offset-3 hover:text-text">
+              {countries ? `${countries} only` : "Details"}
+            </button>
+          }
+        >
+          <div className="flex flex-col gap-2 p-1 text-body-sm leading-body-sm text-muted tabular-nums">
+            <p className="text-text">{num(shown)} shown in All roles</p>
+            {rankedLower.count > 0 && <p>{num(rankedLower)} ranked lower by preferences</p>}
+            {against.count > 0 && <p>{num(against)} set aside by firm limits</p>}
+            {countries && <p>Scoring {countries} roles only (from your Location limit).</p>}
+            <div className="flex flex-wrap items-center gap-2 border-t pt-2">
+              {against.count > 0 && (
+                <Button
+                  size="sm"
+                  detail="Opens the Set aside by your limits group."
+                  note="Free"
+                  onClick={() => {
+                    setOpen(false);
+                    onReview();
+                  }}
+                >
+                  Review set aside
+                </Button>
+              )}
+              <Link href="/goals/limits" className="text-body-sm leading-body-sm font-medium text-text underline decoration-border underline-offset-3 hover:decoration-text">
+                Edit limits
+              </Link>
+            </div>
+          </div>
+        </Popover>
+      </span>
     </div>
   );
 }

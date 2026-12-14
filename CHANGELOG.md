@@ -2,6 +2,21 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.52.0 · 2026-12-14 — Toolbar sort, lighter mobile header and filter fixes
+
+Ordering and narrowing your lists now live side by side across Pursuits and Companies, phone headers take far less vertical room, and role filters behave consistently on pay ranges, work setups and remote locations.
+
+### Better
+
+- **Pursuits:** Pursuits on a phone collapses filters and sort into one compact row and trims the limit notice to one line. Tap Filters to open all controls in one popover, or tap the limit notice to inspect which limits set roles aside.
+- **Pursuits:** Sort now sits right beside Filters on Pursuits and Companies instead of inside the More menu. Pick a sort order from the right end of the filter bar at any time.
+
+### Fixed
+
+- **Pursuits:** Pay at least now checks the top of each salary range, Work setup handles empty selections, and Location respects remote countries. The Direction filter on All roles also stays in the link.
+
+All releases: https://careerbot.dev/changelog#v0.52.0
+
 ## 0.51.0 · 2026-12-14 — Clearer limit visibility and Pursuits receipts
 
 Makes it obvious how your limits affect which roles you see, cuts low-stakes Check first noise, and lets you relax a blocking limit in one tap.

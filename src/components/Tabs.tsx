@@ -72,11 +72,19 @@ export function Tabs({
       while (n > 0 && width(n, TIGHT) + TIGHT + more > avail) n--;
       setFit({ n, gap: TIGHT });
     };
-    count();
-    const observer = new ResizeObserver(count);
+    let alive = true;
+    const measureNow = () => {
+      if (alive) count();
+    };
+    measureNow();
+    void document.fonts?.ready.then(measureNow);
+    const observer = new ResizeObserver(measureNow);
     observer.observe(box);
     observer.observe(ruler);
-    return () => observer.disconnect();
+    return () => {
+      alive = false;
+      observer.disconnect();
+    };
     // Watching the ruler catches new words, counts and tabs as well as the bar's own width.
   }, []);
 
