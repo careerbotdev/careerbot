@@ -20,6 +20,7 @@ import { LayoutPane } from "./Layout";
 import { RevisePane } from "./Revise";
 import { type ItemView, type Pane, PostingPane, ResumeItem, TailoredItem, useCosts } from "./ResumeItem";
 import { ResumesList, type Tab } from "./ResumesList";
+import { StyleReferenceHost } from "./StyleReference";
 import { EXPLAIN, type Overview, type Row, type TailoredRow, resumeHref, tailoredName, toUpdate } from "./words";
 
 // Resumes: the base resume, one per direction and every tailored one, as a list and the one open beside it
@@ -190,7 +191,9 @@ export function Resumes() {
       : undefined;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PaneLayout list={list} item={item} third={third} />
+      <StyleReferenceHost>
+        {(editing) => <PaneLayout list={list} item={item} third={editing && size !== "large" ? undefined : third} />}
+      </StyleReferenceHost>
     </div>
   );
 }

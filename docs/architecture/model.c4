@@ -2696,8 +2696,8 @@ model {
 
   // ---- Google Drive and ratings (M6 finish) ----
   careerbot.ui.settingsScreen -[calls]-> careerbot.pursue.driveApi 'Google Drive: connect, folder, sync, disconnect'
-  careerbot.ui.goalsScreen -[calls]-> careerbot.pursue.driveApi 'Taste: get public Picker configuration without a sync connection'
-  careerbot.ui.goalsScreen -[calls]-> googleDrive 'Read the chosen Doc once into an editable preview. Token and file id stay in the browser. Only Analyze sample submits text to Taste.'
+  careerbot.ui.goalsScreen -[calls]-> careerbot.pursue.driveApi 'Taste: public Picker configuration and an optional hint for the connected account, no sync required'
+  careerbot.ui.goalsScreen -[calls]-> googleDrive 'Google web Picker with drive.file only. Reuse a valid grant in memory on this screen for at most five minutes, or explicitly switch accounts. Read the selected Doc once for preview. Only Analyze sample sends text to Taste.'
   careerbot.ui.resumeScreen -[calls]-> careerbot.pursue.driveApi 'In Drive: status and link'
   careerbot.pursue.driveApi -[calls]-> googleDrive 'create and update Docs and folders'
   careerbot.pursue.driveApi -[reads]-> careerbot.data.tResumes 'kept versions to write'

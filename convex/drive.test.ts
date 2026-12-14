@@ -260,7 +260,7 @@ test("Taste can open Google's picker without connecting Drive or enabling resume
   vi.stubEnv("GOOGLE_PICKER_KEY", "browser-key");
   await expect(t.query(api.drive.samplePicker, {})).rejects.toThrow("Sign in");
   expect(await asA.query(api.drive.samplePicker, {})).toEqual({
-    clientId: "123456-abc.apps.googleusercontent.com", appId: "123456", apiKey: "browser-key",
+    clientId: "123456-abc.apps.googleusercontent.com", appId: "123456", apiKey: "browser-key", account: null,
   });
   expect((await asA.query(api.drive.status, {})).connected).toBeNull();
   vi.stubEnv("GOOGLE_PICKER_KEY", "");
@@ -290,6 +290,11 @@ test("connecting keeps the tokens sealed, for the workspace and browser that sta
   expect(status.connected).toMatchObject({ account: "a@example.com", place: "My Drive" });
   expect(JSON.stringify(status)).not.toMatch(/at-first|rt-secret|sealed/);
   expect(await s.asB.query(api.drive.status, {})).toMatchObject({ connected: null });
+  vi.stubEnv("GOOGLE_PICKER_KEY", "browser-key");
+  const picker = await s.asA.query(api.drive.samplePicker, {});
+  expect(picker?.account).toBe("a@example.com");
+  expect(JSON.stringify(picker)).not.toMatch(/at-first|rt-secret|sealed/);
+  expect((await s.asB.query(api.drive.samplePicker, {}))?.account).toBeNull();
   // A link used, made up, or finished in another browser does nothing.
   expect((await s.t.fetch("/google/drive/callback?code=c0de&state=guess")).headers.get("location")).toBe("https://dev.example.com/settings?section=connections&drive=failed");
   expect((await connect(s.t, s.asB, { cookie: false })).back).toBe("https://dev.example.com/settings?section=connections&drive=failed");

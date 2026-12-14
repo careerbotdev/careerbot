@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+
 // Google Picker grants drive.file access to the file or folder the person selects. The browser requests its own
 // short-lived token. It never sees the server's stored tokens, and Taste doesn't need a sync connection at all.
 
@@ -11,19 +13,35 @@ type PickerBuilder = {
   setDeveloperKey(key: string): PickerBuilder;
   setAppId(id: string): PickerBuilder;
   setTitle(title: string): PickerBuilder;
+  enableFeature(feature: string): PickerBuilder;
+  setSize(width: number, height: number): PickerBuilder;
   setCallback(fn: (data: PickerData) => void): PickerBuilder;
-  build(): { setVisible(on: boolean): void };
+  build(): { setVisible(on: boolean): void; dispose(): void };
 };
 type Google = {
   accounts: {
     oauth2: {
-      initTokenClient(config: { client_id: string; scope: string; hint?: string; callback: (r: { access_token?: string }) => void; error_callback?: () => void }): { requestAccessToken(o?: { prompt?: string }): void };
+      initTokenClient(config: {
+        client_id: string;
+        scope: string;
+        include_granted_scopes: false;
+        login_hint?: string;
+        callback: (r: { access_token?: string; expires_in?: number; error?: string }) => void;
+        error_callback: (error: { type: string }) => void;
+      }): { requestAccessToken(o: { prompt: "" | "select_account" }): void };
     };
   };
   picker: {
     Action: { PICKED: string; CANCEL: string };
     ViewId: { FOLDERS: string; DOCS: string };
-    DocsView: new (id: string) => { setSelectFolderEnabled(on: boolean): unknown; setIncludeFolders(on: boolean): unknown; setMimeTypes(types: string): unknown };
+    DocsViewMode: { LIST: string };
+    Feature: { NAV_HIDDEN: string };
+    DocsView: new (id: string) => {
+      setSelectFolderEnabled(on: boolean): void;
+      setIncludeFolders(on: boolean): void;
+      setMimeTypes(types: string): void;
+      setMode(mode: string): void;
+    };
     PickerBuilder: new () => PickerBuilder;
   };
 };
@@ -56,57 +74,67 @@ function script(src: string) {
 
 export type PickerConfig = { clientId: string; apiKey: string; appId: string };
 
-async function startPicker(config: PickerConfig, account?: string) {
+const DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
+type Grant = { token: string; until: number; clientId: string; account?: string };
+
+let loading: Promise<Google> | undefined;
+
+async function loadSdk() {
   await Promise.all([script("https://apis.google.com/js/api.js"), script("https://accounts.google.com/gsi/client")]);
   const ready = Promise.withResolvers<void>();
   window.gapi!.load("picker", ready.resolve);
   await ready.promise;
-  const google = window.google!;
-
-  const granted = Promise.withResolvers<string>();
-  google.accounts.oauth2
-    .initTokenClient({
-      client_id: config.clientId,
-      scope: "https://www.googleapis.com/auth/drive.file",
-      ...(account ? { hint: account } : {}),
-      callback: (r) => (r.access_token ? granted.resolve(r.access_token) : granted.reject(new Error(NOT_OPENED))),
-      error_callback: () => granted.reject(new Error(NOT_OPENED)),
-    })
-    .requestAccessToken({ prompt: "" });
-  const token = await granted.promise;
-  return { google, token, config };
+  return window.google!;
 }
 
-// The folder they chose, or null when they closed the Picker.
-export async function pickFolder(config: PickerConfig, account: string): Promise<PickerDoc | null> {
-  const { google, token } = await startPicker(config, account);
-  const chosen = Promise.withResolvers<PickerDoc | null>();
-  const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS);
-  view.setSelectFolderEnabled(true);
-  view.setIncludeFolders(true);
-  view.setMimeTypes("application/vnd.google-apps.folder");
-  new google.picker.PickerBuilder()
-    .addView(view)
-    .setOAuthToken(token)
-    .setDeveloperKey(config.apiKey)
-    .setAppId(config.appId)
-    .setTitle("Choose where your CareerBot folder goes")
-    .setCallback((data) => {
-      if (data.action === google.picker.Action.PICKED && data.docs?.[0]) chosen.resolve({ id: data.docs[0].id, name: data.docs[0].name });
-      else if (data.action === google.picker.Action.CANCEL) chosen.resolve(null);
-    })
-    .build()
-    .setVisible(true);
-  return chosen.promise;
+function loadGoogle() {
+  return loading ??= loadSdk().catch((error: unknown) => {
+    loading = undefined;
+    throw error;
+  });
 }
 
-function chooseDoc({ google, token, config }: { google: Google; token: string; config: PickerConfig }, title: string) {
+// Prepare on intent, not on every page visit. Once ready, authorization runs directly in the click gesture.
+function prepare() {
+  if (!loading) void loadGoogle().catch(() => { /* The click retries and reports any load error. */ });
+}
+const preparePicker = { onPointerEnter: prepare, onFocus: prepare };
+
+function authorize(google: Google, clientId: string, account: string | undefined, switchAccount: boolean) {
+  const granted = Promise.withResolvers<Grant | null>();
+  google.accounts.oauth2.initTokenClient({
+    client_id: clientId,
+    scope: DRIVE_FILE,
+    include_granted_scopes: false,
+    ...(account && !switchAccount ? { login_hint: account } : {}),
+    callback: ({ access_token, expires_in, error }) => {
+      if (error === "access_denied") return granted.resolve(null);
+      if (!access_token) return granted.reject(new Error(NOT_OPENED));
+      // Reuse a grant only for nearby picks, and never during the last minute of its lifetime.
+      const seconds = Math.min(300, (expires_in ?? 0) - 60);
+      granted.resolve({ token: access_token, until: Date.now() + seconds * 1000, clientId, account });
+    },
+    error_callback: ({ type }) => {
+      if (type === "popup_closed") granted.resolve(null);
+      else granted.reject(new Error(NOT_OPENED));
+    },
+  }).requestAccessToken({ prompt: switchAccount ? "select_account" : "" });
+  return granted.promise;
+}
+
+// The drive.file grant doesn't cover thumbnails for files the user hasn't chosen yet.
+async function choose(google: Google, config: PickerConfig, token: string, kind: "doc" | "folder", title: string, signal: AbortSignal) {
   const chosen = Promise.withResolvers<PickerDoc | null>();
-  const view = new google.picker.DocsView(google.picker.ViewId.DOCS);
-  view.setIncludeFolders(false);
-  view.setMimeTypes("application/vnd.google-apps.document");
-  new google.picker.PickerBuilder()
+  const folder = kind === "folder";
+  const view = new google.picker.DocsView(folder ? google.picker.ViewId.FOLDERS : google.picker.ViewId.DOCS);
+  view.setMode(google.picker.DocsViewMode.LIST);
+  view.setIncludeFolders(folder);
+  if (folder) view.setSelectFolderEnabled(true);
+  view.setMimeTypes(folder ? "application/vnd.google-apps.folder" : "application/vnd.google-apps.document");
+
+  const builder = new google.picker.PickerBuilder()
     .addView(view)
+    .enableFeature(google.picker.Feature.NAV_HIDDEN)
     .setOAuthToken(token)
     .setDeveloperKey(config.apiKey)
     .setAppId(config.appId)
@@ -114,29 +142,89 @@ function chooseDoc({ google, token, config }: { google: Google; token: string; c
     .setCallback((data) => {
       if (data.action === google.picker.Action.PICKED && data.docs?.[0]) chosen.resolve({ id: data.docs[0].id, name: data.docs[0].name });
       else if (data.action === google.picker.Action.CANCEL) chosen.resolve(null);
-    })
-    .build()
-    .setVisible(true);
-  return chosen.promise;
+    });
+  // Below Google's minimum dialog size (566 × 350), leave sizing to its mobile UI.
+  if (window.innerWidth >= 598 && window.innerHeight >= 382) {
+    builder.setSize(Math.min(760, window.innerWidth - 32), Math.min(480, window.innerHeight - 32));
+  }
+  const picker = builder.build();
+  const cancel = () => chosen.resolve(null);
+  signal.addEventListener("abort", cancel);
+  try {
+    picker.setVisible(true);
+    return await chosen.promise;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    picker.dispose();
+  }
 }
 
-export async function pickDoc(config: PickerConfig, account: string): Promise<PickerDoc | null> {
-  return chooseDoc(await startPicker(config, account), "Choose a Google Doc to match its writing style");
-}
+// One grant per mounted chooser, never in browser storage or shared across screens. A sign-out, navigation
+// or change of connected Drive account also cancels a picker that is still waiting for Google's callback.
+export function useDrivePicker(account?: string) {
+  const grant = useRef<Grant | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const expiry = useRef<number | undefined>(undefined);
+  const [canSwitch, setCanSwitch] = useState(false);
+  useEffect(() => {
+    const clear = () => {
+      window.clearTimeout(expiry.current);
+      grant.current = null;
+      request.current?.abort();
+    };
+    window.addEventListener("pagehide", clear);
+    return () => {
+      window.removeEventListener("pagehide", clear);
+      clear();
+    };
+  }, [account]);
 
-// Taste is a one-time import, not a linked reference. Keep both the browser token and the Doc id here.
-export async function pickWritingSample(config: PickerConfig) {
-  const session = await startPicker(config);
-  const doc = await chooseDoc(session, "Choose a writing sample for Taste");
-  if (!doc) return null;
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(doc.id)}/export?mimeType=text%2Fplain`, {
-    headers: { Authorization: `Bearer ${session.token}` },
-    cache: "no-store",
-  });
-  if (res.status === 403) throw new Error("Google blocked this export. Choose a Doc you can download or paste its text.");
-  if (!res.ok) throw new Error("Couldn’t read that Google Doc. Choose it again or paste its text.");
-  // Drive limits exported Docs to 10 MB. A longer sample can be trimmed in the preview.
-  const text = (await res.text()).trim();
-  if (!text) throw new Error("That Google Doc has no readable text. Choose another Doc or paste text.");
-  return { text, label: doc.name.slice(0, 120) };
+  async function pick(config: PickerConfig, kind: "doc" | "folder", title: string, switchAccount = false) {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    const google = window.google?.picker && window.google.accounts ? window.google : await loadGoogle();
+    if (signal.aborted) return null;
+    let active = grant.current;
+    if (switchAccount || !active || active.clientId !== config.clientId || active.account !== account || active.until <= Date.now()) {
+      active = await authorize(google, config.clientId, account, switchAccount);
+      if (!active || signal.aborted) return null;
+      window.clearTimeout(expiry.current);
+      grant.current = active;
+      expiry.current = window.setTimeout(() => { grant.current = null; }, active.until - Date.now());
+      if (!account) setCanSwitch(true);
+    }
+    const doc = await choose(google, config, active.token, kind, title, signal);
+    return doc && !signal.aborted ? { doc, active, signal } : null;
+  }
+
+  // Taste reads one copy in the browser. Neither the file id nor the grant goes to the application server.
+  async function pickWritingSample(config: PickerConfig, switchAccount = false) {
+    const selection = await pick(config, "doc", "Choose a writing sample", switchAccount);
+    if (!selection) return null;
+    const { doc, active, signal } = selection;
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(doc.id)}/export?mimeType=text%2Fplain`, {
+      headers: { Authorization: `Bearer ${active.token}` },
+      cache: "no-store",
+      signal,
+    });
+    if (res.status === 401) {
+      grant.current = null;
+      throw new Error("Google access expired. Choose the Doc again to reconnect.");
+    }
+    if (res.status === 403) throw new Error("Google blocked this export. Choose a Doc you can download or paste its text.");
+    if (!res.ok) throw new Error("Couldn’t read that Google Doc. Choose it again or paste its text.");
+    const text = (await res.text()).trim();
+    if (!text) throw new Error("That Google Doc has no readable text. Choose another Doc or paste text.");
+    return { text, label: doc.name.slice(0, 120) };
+  }
+
+  return {
+    preparePicker,
+    canSwitch,
+    pickWritingSample,
+    pickFolder: async (config: PickerConfig) => (await pick(config, "folder", "Choose a parent folder"))?.doc,
+    pickDoc: async (config: PickerConfig) => (await pick(config, "doc", "Choose a style reference"))?.doc,
+  };
 }

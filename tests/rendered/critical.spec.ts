@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { expectInViewport, expectNothingPastTheEdge, expectTabReaches, openStory, PHONE, THEMES, WIDTHS } from "./helpers";
 
 // The critical paths, from the built Storybook, at every width in light and dark: each screen renders without errors,
@@ -75,15 +75,18 @@ const PAGES = [
   ["screens-questions--large", "Get notified"],
 ] as const;
 
-// Only Google is simulated. Drive sync and resume-style APIs aren't connected in the Taste fixture.
-test("Taste: a Google Doc is an editable one-time sample, not an automatic preference", async ({ page }) => {
-  const errors = await openStory(page, "screens-taste--empty", { width: 390, height: 844 }, "light");
-  const doc = "I worked with customers to simplify how they ordered their parts. ".repeat(5).trim();
-  const requests: string[] = [];
+async function simulatePicker(page: Page, closeFirstSignIn: boolean) {
+  const auth: string[] = [];
+  await page.exposeFunction("accountPrompt", (prompt: string) => auth.push(prompt));
   await page.route("https://accounts.google.com/gsi/client", (route) => route.fulfill({
     contentType: "application/javascript",
-    body: `window.google = { accounts: { oauth2: { initTokenClient: opts => ({
-      requestAccessToken: () => opts.callback({access_token: 'test-picker-grant'})
+    body: `let grants = 0;
+    window.google = { accounts: { oauth2: { initTokenClient: opts => ({
+      requestAccessToken: async ({prompt}) => {
+        await window.accountPrompt(prompt);
+        if (++grants === 1 && ${closeFirstSignIn}) return opts.error_callback({type:'popup_closed'});
+        opts.callback({access_token: 'test-picker-grant-' + grants, expires_in: grants === 2 ? 120 : 3600});
+      }
     }) } } };`,
   }));
   await page.route("https://apis.google.com/js/api.js", (route) => route.fulfill({
@@ -91,21 +94,71 @@ test("Taste: a Google Doc is an editable one-time sample, not an automatic prefe
     body: `window.gapi = { load(_, ready) {
       window.google.picker = {
         Action: {PICKED: 'picked', CANCEL: 'cancel'}, ViewId: {DOCS: 'docs'},
-        DocsView: class { setIncludeFolders() {} setMimeTypes() {} },
+        DocsViewMode: {LIST: 'list'}, Feature: {NAV_HIDDEN: 'navhidden'},
+        DocsView: class { setIncludeFolders() {} setMimeTypes() {} setMode() {} },
         PickerBuilder: class {
           addView() { return this } setOAuthToken() { return this } setDeveloperKey() { return this }
           setAppId() { return this } setTitle() { return this } setCallback(cb) { this.cb = cb; return this }
-          build() { return {setVisible: () => this.cb({action: 'picked', docs: [{id: 'sample-doc', name: 'My resume'}]})} }
+          enableFeature() { return this } setSize() { return this }
+          build() {
+            const cancel = document.createElement('button');
+            cancel.textContent = 'Cancel Google selection';
+            cancel.style.cssText = 'position:fixed;inset:10px auto auto 10px;z-index:100';
+            cancel.onclick = () => this.cb({action:'cancel'});
+            return {
+              setVisible: () => {
+                if (!window.openedOnce) {
+                  window.openedOnce = true;
+                  document.body.append(cancel);
+                } else this.cb({action: 'picked', docs: [{id: 'sample-doc', name: 'My resume'}]});
+              },
+              dispose: () => cancel.remove()
+            };
+          }
         }
       }; ready();
     } };`,
   }));
+  return auth;
+}
+
+test("Resumes: the Layout sheet releases the Google picker and returns to the form on cancel", async ({ page }) => {
+  const errors = await openStory(page, "screens-resumes--layout-voice", { width: 390, height: 844 }, "light");
+  await simulatePicker(page, false);
+  await page.getByRole("button", { name: "Add a reference resume" }).click();
+  await page.getByRole("dialog").last().getByText("Google Doc", { exact: true }).click();
+  const pick = page.getByRole("button", { name: "Pick a Google Doc" });
+  await pick.click();
+  await page.getByRole("button", { name: "Cancel Google selection" }).click();
+  await expect(pick).toBeEnabled();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Add a reference resume" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+// Only Google is simulated. Drive sync and resume-style APIs aren't connected in the Taste fixture.
+test("Taste: a Google Doc is an editable one-time sample, not an automatic preference", async ({ page }) => {
+  const errors = await openStory(page, "screens-taste--empty", { width: 390, height: 844 }, "light");
+  const doc = "I worked with customers to simplify how they ordered their parts. ".repeat(5).trim();
+  const requests: string[] = [];
+  const auth = await simulatePicker(page, true);
+  const start = new Date("2026-01-01T12:00:00Z");
+  await page.clock.setFixedTime(start);
   await page.route("https://www.googleapis.com/drive/**", (route) => {
     const req = route.request();
     requests.push(`${req.method()} ${new URL(req.url()).pathname}`);
-    return route.fulfill({ status: requests.length === 1 ? 403 : 200, contentType: "text/plain", headers: { "access-control-allow-origin": "*" }, body: doc });
+    const status = requests.length === 1 ? 403 : requests.length === 4 ? 401 : 200;
+    return route.fulfill({ status, contentType: "text/plain", headers: { "access-control-allow-origin": "*" }, body: doc });
   });
   const choose = page.getByRole("button", { name: "Choose a Google Doc" });
+  await choose.click();
+  await expect(choose).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await choose.click();
+  const cancel = page.getByRole("button", { name: "Cancel Google selection" });
+  await cancel.click();
+  await expect(cancel).toHaveCount(0);
+  expect(requests).toEqual([]);
   await choose.click();
   await expect(page.getByRole("alert")).toContainText("Google blocked this export");
   await page.getByRole("button", { name: "Add a sample" }).click();
@@ -119,15 +172,28 @@ test("Taste: a Google Doc is an editable one-time sample, not an automatic prefe
   await expect(preview).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add a sample", exact: true })).toBeVisible();
   await expect(page.getByRole("switch")).toHaveCount(0);
+  expect(auth).toEqual(["", ""]); // Closed sign-in, then one grant across cancel, denial and retry.
+  await page.clock.setFixedTime(new Date(start.getTime() + 121_000));
   await choose.click();
   await expect(name).toHaveValue("My resume");
+  expect(auth).toEqual(["", "", ""]);
+  await preview.getByRole("button", { name: "Cancel" }).click();
+  await choose.click();
+  await expect(page.getByRole("alert")).toContainText("Google access expired");
+  await choose.click();
+  await expect(name).toHaveValue("My resume");
+  expect(auth).toEqual(["", "", "", ""]);
+  await preview.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Use another Google account" }).click();
+  await expect(name).toHaveValue("My resume");
+  expect(auth.at(-1)).toBe("select_account");
   await name.fill("Customer work");
   await preview.getByRole("button", { name: "Analyze sample" }).click();
   await expect(page.getByText("From Customer work")).toBeVisible();
   await expect(page.getByRole("switch")).toHaveCount(0);
   await page.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(page.getByRole("switch")).toBeChecked();
-  expect(requests).toEqual(Array(3).fill("GET /drive/v3/files/sample-doc/export"));
+  expect(requests).toEqual(Array(6).fill("GET /drive/v3/files/sample-doc/export"));
   expect(errors).toEqual([]);
 });
 

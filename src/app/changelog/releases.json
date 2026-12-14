@@ -1,5 +1,45 @@
 [
   {
+    "version": "0.55.2",
+    "date": "2026-12-14",
+    "title": "Find a Google Doc by name",
+    "summary": "See more of each document name when you pick a writing sample, without giving CareerBot wider access to your Drive.",
+    "items": [
+      {
+        "kind": "better",
+        "area": "Goals",
+        "note": "Choose a Google Doc from a compact list of names instead of a grid of blank previews in Taste and Resumes.",
+        "where": "/goals/taste",
+        "guide": "/docs/integrations/google-drive"
+      },
+      {
+        "kind": "better",
+        "area": "Goals",
+        "note": "Pick another Doc in Taste without a fresh authorization request while your permission is still valid, or choose a different Google account.",
+        "where": "/goals/taste",
+        "guide": "/docs/integrations/google-drive"
+      },
+      {
+        "kind": "fixed",
+        "area": "Resumes",
+        "note": "On a phone, canceling Google’s picker returns you to the style reference form instead of closing it.",
+        "where": "/resumes",
+        "guide": "/docs/integrations/google-drive"
+      }
+    ],
+    "new": [],
+    "better": [
+      "Choose a Google Doc from a compact list of names instead of a grid of blank previews in Taste and Resumes.",
+      "Pick another Doc in Taste without a fresh authorization request while your permission is still valid, or choose a different Google account."
+    ],
+    "fixed": [
+      "On a phone, canceling Google’s picker returns you to the style reference form instead of closing it."
+    ],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.55.1",
     "date": "2026-12-14",
     "title": "Use a Google Doc in Taste",

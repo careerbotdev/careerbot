@@ -1,10 +1,9 @@
 "use client";
 
 import { useAction, useMutation, useQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { LENGTHS, type ResumeLength } from "../../../convex/resumeDoc";
@@ -21,11 +20,12 @@ import { Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
 import { useSmall } from "@/components/useSmall";
 import { aboutUsd } from "../costs";
-import { pickDoc } from "../settings/drivePicker";
+import { useDrivePicker } from "../settings/drivePicker";
 import { parseReferenceFile, REFERENCE_ACCEPT } from "./parseReference";
 import { day } from "./words";
 
-type StyleData = FunctionReturnType<typeof api.styleReferences.get>;
+type ReferenceForm = { replacing: boolean; cost: string };
+const OpenReference = createContext<((form: ReferenceForm) => void) | null>(null);
 type InputTab = "paste" | "file" | "drive";
 type LinkedDoc = { fileId: string; name: string; url: string; account: string; modifiedTime: string };
 
@@ -44,6 +44,17 @@ const BROKEN_COPY: Record<"account" | "trashed" | "gone" | "noExport", string> =
   gone: "CareerBot can no longer reach this Google Doc. Choose it again or stop following it.",
   noExport: "This Google Doc no longer allows exporting. Paste its text or choose another doc.",
 };
+
+// Only one modal at a time: Layout's drawer, the reference form, or Google's iframe.
+export function StyleReferenceHost({ children }: { children: (editing: boolean) => ReactNode }) {
+  const [form, setForm] = useState<ReferenceForm | null>(null);
+  return (
+    <OpenReference value={setForm}>
+      {children(!!form)}
+      {form && <StyleReferenceDialog {...form} onOpenChange={(open) => { if (!open) setForm(null); }} />}
+    </OpenReference>
+  );
+}
 
 // Resume-only style reference, right under Voice in Resumes → Layout.
 export function StyleReference({
@@ -67,7 +78,7 @@ export function StyleReference({
   const checkUpdate = useAction(api.styleReferences.checkDriveUpdate);
   const refreshDrive = useAction(api.styleReferences.refreshFromDrive);
 
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const openReference = useContext(OpenReference)!;
   const [learnedOpen, setLearnedOpen] = useState(false);
   const [ignoredOpen, setIgnoredOpen] = useState(false);
   const [checkingDrive, setCheckingDrive] = useState(false);
@@ -81,6 +92,7 @@ export function StyleReference({
   const extracting = data.extractJob?.status === "queued" || data.extractJob?.status === "running";
   const previewing = data.exampleJob?.status === "queued" || data.exampleJob?.status === "running";
   const ref = data.reference;
+  const openForm = () => openReference({ replacing: !!ref, cost: extractCost });
 
   const value: "on" | "off" = (every ? data.recordOn : (data.own ?? data.recordOn)) ? "on" : "off";
 
@@ -148,7 +160,7 @@ export function StyleReference({
           hint: extractCost,
           detail: "Choose a different resume by pasting, uploading a file, or picking a Google Doc.",
           note: `${extractCost}. From your AI budget.`,
-          onSelect: () => setDialogOpen(true),
+          onSelect: openForm,
         },
         ...(ref.drive
           ? [
@@ -213,7 +225,7 @@ export function StyleReference({
             loadingLabel="Learning style"
             detail="Paste text, upload a PDF/Word/text file, or link a read-only Google Doc so CareerBot learns its writing cadence without copying claims."
             note={`${extractCost}. From your AI budget.`}
-            onClick={() => setDialogOpen(true)}
+            onClick={openForm}
           >
             Add a reference resume
           </Button>
@@ -256,7 +268,7 @@ export function StyleReference({
               <span className="text-text">{BROKEN_COPY[ref.drive.broken]}</span>
               <span className="text-label leading-label text-muted">Your learned style stays active until you change or remove it.</span>
               <div className="flex flex-wrap gap-2 pt-0.5">
-                <Button size="sm" detail="Pick a Google Doc, upload a file, or paste a reference resume." note={`${extractCost}. From your AI budget.`} onClick={() => setDialogOpen(true)}>
+                <Button size="sm" detail="Pick a Google Doc, upload a file, or paste a reference resume." note={`${extractCost}. From your AI budget.`} onClick={openForm}>
                   Choose again
                 </Button>
                 <Button size="sm" variant="ghost" detail="Keeps the learned style and stops watching Drive." note="Free" onClick={() => void stopFollowing({}).catch(failed)}>
@@ -384,22 +396,16 @@ export function StyleReference({
           )}
         </div>
       )}
-
-      {dialogOpen && <StyleReferenceDialog onOpenChange={setDialogOpen} data={data} cost={extractCost} />}
     </section>
   );
 }
 
-function StyleReferenceDialog({
-  onOpenChange,
-  data,
-  cost,
-}: {
+function StyleReferenceDialog({ onOpenChange, replacing, cost }: ReferenceForm & {
   onOpenChange: (open: boolean) => void;
-  data: StyleData;
-  cost: string;
 }) {
+  const [choosingDoc, setChoosingDoc] = useState(false);
   const driveStatus = useQuery(api.drive.status);
+  const { pickDoc, preparePicker } = useDrivePicker(driveStatus?.connected?.account);
   const readDriveDoc = useAction(api.drive.readReferenceDoc);
   const addRef = useMutation(api.styleReferences.add);
 
@@ -455,7 +461,8 @@ function StyleReferenceDialog({
     setWarning(null);
     setLoadingInput(true);
     try {
-      const picked = await pickDoc(driveStatus.picker, driveStatus.connected.account);
+      setChoosingDoc(true);
+      const picked = await pickDoc(driveStatus.picker);
       if (!picked || request.current !== id) return;
       const doc = await readDriveDoc({ fileId: picked.id });
       if (request.current !== id) return;
@@ -466,6 +473,7 @@ function StyleReferenceDialog({
     } catch (e) {
       if (request.current === id) setParseError(e instanceof ConvexError ? String(e.data) : e instanceof Error ? e.message : "Couldn’t read that Google Doc.");
     } finally {
+      setChoosingDoc(false);
       if (request.current === id) setLoadingInput(false);
     }
   };
@@ -488,6 +496,8 @@ function StyleReferenceDialog({
       .finally(() => setSubmitting(false));
   };
 
+  // Unmount the sheet immediately. Its exit animation would treat a quick Picker cancel as an outside tap.
+  if (choosingDoc) return null;
   const words = text.trim() ? text.trim().split(/\s+/).filter(Boolean).length : 0;
   const canSubmit = !loadingInput && !submitting && words >= 120;
 
@@ -495,7 +505,7 @@ function StyleReferenceDialog({
     <Dialog
       open
       onOpenChange={onOpenChange}
-      title={data.reference ? "Replace style reference" : "Add a style reference"}
+      title={replacing ? "Replace style reference" : "Add a style reference"}
       footer={
         <>
           <Button variant="ghost" detail="Closes without changing your style reference." note="Free" onClick={() => onOpenChange(false)}>
@@ -563,6 +573,7 @@ function StyleReferenceDialog({
                     loadingLabel="Reading Doc"
                     detail="Choose a Google Doc. CareerBot reads it for style and checks for changes without editing it."
                     note="Free · Read-only"
+                    {...preparePicker}
                     onClick={() => void handlePickDrive()}
                   >
                     {linkedDoc ? "Pick a different Google Doc" : "Pick a Google Doc"}

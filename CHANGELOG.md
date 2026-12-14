@@ -2,6 +2,21 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.55.2 · 2026-12-14 — Find a Google Doc by name
+
+See more of each document name when you pick a writing sample, without giving CareerBot wider access to your Drive.
+
+### Better
+
+- **Goals:** Choose a Google Doc from a compact list of names instead of a grid of blank previews in Taste and Resumes. ([Guide](https://careerbot.dev/docs/integrations/google-drive))
+- **Goals:** Pick another Doc in Taste without a fresh authorization request while your permission is still valid, or choose a different Google account. ([Guide](https://careerbot.dev/docs/integrations/google-drive))
+
+### Fixed
+
+- **Resumes:** On a phone, canceling Google’s picker returns you to the style reference form instead of closing it. ([Guide](https://careerbot.dev/docs/integrations/google-drive))
+
+All releases: https://careerbot.dev/changelog#v0.55.2
+
 ## 0.55.1 · 2026-12-14 — Use a Google Doc in Taste
 
 Preview a resume or letter from Google Drive and decide which suggestions should guide all your writing.

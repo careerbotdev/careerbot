@@ -12,7 +12,7 @@ import { Text } from "@/components/Text";
 import { toast, type Toast } from "@/components/Toast";
 import { DRIVE_EXPLAINER } from "../resumes/Drive";
 import { useConfirm } from "../shell/ShellContext";
-import { pickFolder } from "./drivePicker";
+import { useDrivePicker } from "./drivePicker";
 import { DRIVE_TOUR } from "../tours/drive";
 import { useConnectionReturn } from "../shell/useConnectionReturn";
 import { useTour } from "../shell/useTour";
@@ -35,6 +35,7 @@ const time = (at: number) => `${monthDay(at)}, ${new Date(at).toLocaleTimeString
 
 export function Drive({ size }: { size: ScreenSize }) {
   const status = useQuery(api.drive.status);
+  const { pickFolder, preparePicker } = useDrivePicker(status?.connected?.account);
   const connect = useMutation(api.drive.connect);
   const disconnect = useAction(api.drive.disconnect);
   const syncNow = useMutation(api.drive.syncNow);
@@ -82,7 +83,7 @@ export function Drive({ size }: { size: ScreenSize }) {
     if (!status.picker) return;
     setChoosing(true);
     try {
-      const folder = await pickFolder(status.picker, c.account);
+      const folder = await pickFolder(status.picker);
       if (!folder) return;
       const before = await setFolder({ parentId: folder.id, parentName: folder.name });
       saved(`CareerBot folder moving to ${folder.name}`, () => void unsetFolder(before).catch((e: unknown) => fail(e, "Couldn’t move it back. Try again.")));
@@ -126,7 +127,7 @@ export function Drive({ size }: { size: ScreenSize }) {
                 {c.failed ? "Try again" : "Sync now"}
               </Button>
             )}
-            <Menu label="More for Google Drive" title="Google Drive" items={more} trigger={<Button size={btn} variant="ghost" iconOnly icon="more" aria-label="More for Google Drive" />} />
+            <Menu label="More for Google Drive" title="Google Drive" items={more} trigger={<Button size={btn} variant="ghost" iconOnly icon="more" aria-label="More for Google Drive" {...(status.picker && preparePicker)} />} />
           </>
         }
       >

@@ -213,12 +213,15 @@ export const syncNow = mutation({
 
 // ---- Status ----
 
-// Taste reads the chosen Doc once in the browser. No stored Drive connection, sync or file list needed.
+// Taste does not require sync. When connected, suggest the same Google account as the folder chooser.
 export const samplePicker = query({
   args: {},
   handler: async (ctx) => {
-    await requireWorkspace(ctx);
-    return pickerConfig();
+    const { workspaceId } = await requireWorkspace(ctx);
+    const config = pickerConfig();
+    if (!config) return null;
+    const connection = await connectionOf(ctx, workspaceId);
+    return { ...config, account: connection && !connection.broken ? connection.account : null };
   },
 });
 

@@ -15,7 +15,7 @@ import { Taste } from "./Taste";
 function Fixture({ state = "done" }: { state?: TasteState }) {
   const [answers] = useState(() => ({
     ...tasteFixtures(state),
-    ...answer(api.drive.samplePicker, () => ({ clientId: "1-story.apps.googleusercontent.com", apiKey: "story", appId: "1" })),
+    ...answer(api.drive.samplePicker, () => ({ clientId: "1-story.apps.googleusercontent.com", apiKey: "story", appId: "1", account: state === "empty" ? null : "wren@example.com" })),
     ...answer(api.estimates.costs, () => ({ tasteSample: state === "empty" ? null : 0.012 }) as FunctionReturnType<typeof api.estimates.costs>),
   }));
   return (

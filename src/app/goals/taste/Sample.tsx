@@ -17,7 +17,7 @@ import { toast } from "@/components/Toast";
 import { aboutUsd } from "../../costs";
 import { wordCount, wordsLabel } from "../../record/story/words";
 import { parseReferenceFile, REFERENCE_ACCEPT } from "../../resumes/parseReference";
-import { pickWritingSample } from "../../settings/drivePicker";
+import { useDrivePicker } from "../../settings/drivePicker";
 import { useConfirm } from "../../shell/ShellContext";
 import { failed, inlineLink, Notice, Section } from "../ui";
 
@@ -27,15 +27,16 @@ const maxSize = `${SAMPLE_MAX_BYTES / 1024} KB`;
 
 export function Sample({ sample }: { sample: Current }) {
   const picker = useQuery(api.drive.samplePicker, {});
+  const { pickWritingSample, canSwitch, preparePicker } = useDrivePicker(picker?.account ?? undefined);
   const [form, setForm] = useState<{ text: string; label: string } | null>(null);
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState<string>();
-  const chooseDoc = async () => {
+  const chooseDoc = async (switchAccount = false) => {
     if (!picker || picking) return;
     setPickError(undefined);
     setPicking(true);
     try {
-      const doc = await pickWritingSample(picker);
+      const doc = await pickWritingSample(picker, switchAccount);
       if (doc) setForm(doc);
     } catch (e) {
       setPickError(e instanceof Error ? e.message : "Couldn’t open Google Drive. Try again.");
@@ -51,7 +52,8 @@ export function Sample({ sample }: { sample: Current }) {
       reason={picker === undefined ? "Checking Google Drive…" : !picker ? "Google Picker isn’t set up here. Paste text or upload a file instead." : undefined}
       detail="Read a Google Doc once and edit the preview. This doesn’t connect Drive sync or change your resume settings."
       note="Free to preview"
-      onClick={chooseDoc}
+      {...(picker && preparePicker)}
+      onClick={() => void chooseDoc()}
     >
       Choose a Google Doc
     </Button>
@@ -90,7 +92,12 @@ export function Sample({ sample }: { sample: Current }) {
         {docButton}
         {sample && <Button disabled={picking} variant="ghost" detail="Stops analysis and removes this sample’s suggestions. Saved preferences stay." note="Free · Asks first · can’t be undone" onClick={clear}>Remove sample</Button>}
       </div>
-      <Text size="sm" muted>We read the Doc once. Preferences you accept guide future resumes, letters, answers and messages.</Text>
+      <Text size="sm" muted>
+        We read the Doc once. Preferences you accept guide future resumes, letters, answers and messages.
+        {picker && (picker.account || canSwitch) && !picking && (
+          <> <button type="button" className={`tap ${inlineLink}`} {...preparePicker} onClick={() => void chooseDoc(true)}>Use another Google account</button></>
+        )}
+      </Text>
       {!form && pickError && <div role="alert"><ErrorLine>{pickError}</ErrorLine></div>}
       {/* Google's picker lives outside the app. Release the dialog's focus trap and pointer lock while it's open. */}
       {form && !picking && <SampleForm replacing={!!sample} initial={form} docButton={docButton} pickError={pickError} onClose={() => { setForm(null); setPickError(undefined); }} />}
