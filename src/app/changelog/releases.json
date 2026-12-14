@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.49.1",
+    "date": "2026-12-14",
+    "title": "Faster stale-role updates and accurate banner",
+    "summary": "Roles blocked by firm limits no longer appear on the stale-roles banner, and clicking Update reads stale rows directly from the index so the job appears in Activity right away.",
+    "items": [
+      {
+        "kind": "fixed",
+        "area": "Pursuits",
+        "note": "Exclude roles blocked by firm limits from the stale-roles banner and jump straight to stale rows when clicking Update so the job starts immediately instead of scanning every posting.",
+        "where": "/pursuits"
+      }
+    ],
+    "new": [],
+    "better": [],
+    "fixed": [
+      "Exclude roles blocked by firm limits from the stale-roles banner and jump straight to stale rows when clicking Update so the job starts immediately instead of scanning every posting."
+    ],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.49.0",
     "date": "2026-12-13",
     "title": "Auto-updating scores and honest cost notes",

@@ -2,6 +2,16 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.49.1 · 2026-12-14 — Faster stale-role updates and accurate banner
+
+Roles blocked by firm limits no longer appear on the stale-roles banner, and clicking Update reads stale rows directly from the index so the job appears in Activity right away.
+
+### Fixed
+
+- **Pursuits:** Exclude roles blocked by firm limits from the stale-roles banner and jump straight to stale rows when clicking Update so the job starts immediately instead of scanning every posting.
+
+All releases: https://careerbot.dev/changelog#v0.49.1
+
 ## 0.49.0 · 2026-12-13 — Auto-updating scores and honest cost notes
 
 CareerBot now quietly refreshes small direction edits and reworded limits in the background by default, shows exact stale counts and costs on the Pursuits banner with targeted updates and dismiss, and fixes misleading Free labels on role checks and limit forms.

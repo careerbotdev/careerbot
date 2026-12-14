@@ -2104,3 +2104,37 @@ test("rankAgain with staleOnly updates only stale roles for changed directions, 
   expect(sorted.slice(beforeSorted)).toEqual([{ title: "Old AE", directions: ["Sales"] }]);
   expect(judged.slice(beforeJudged).map((j) => j.directionIds)).toEqual([[s.direction]]);
 });
+
+test("stale roles blocked by a firm limit are not counted in overview.staleDirections and do not trigger an un-clearable banner", async () => {
+  const s = await setup({ design: true });
+  // Start with a US-only firm location limit (remote/hybrid/onsite), rank a Costa Mesa onsite role as sortedOut, then
+  // tighten the firm Location limit to remote-only so that role is now blocked by a firm limit.
+  const { sorted } = stubWorld(
+    { jobs: [{ id: 1, title: "Onsite Engineer", location: "Costa Mesa, CA" }] },
+    () => [],
+  );
+  await s.pass("2026-09-20T09:00:00Z");
+  expect(sorted).toHaveLength(1);
+  await s.asA.mutation(api.discovery.setAutoAdapt, { on: false });
+
+  await s.t.run(async (ctx) => {
+    const [p] = await ctx.db.query("postings").collect();
+    await ctx.db.patch(p._id, { boardDetails: { setup: "onsite", locations: ["Costa Mesa, CA"] } });
+    const [loc] = (await ctx.db.query("items").collect()).filter((i) => i.workspaceId === s.a.w && i.kind === "limit");
+    await ctx.db.patch(loc._id, {
+      data: {
+        kind: "location",
+        label: "Location",
+        value: "Remote or hybrid in Austin, TX",
+        firm: true,
+        rule: { countries: ["US"], modes: ["remote", "hybrid"], places: [{ place: "Austin, TX" }] },
+      },
+    });
+  });
+
+  vi.setSystemTime(Date.parse("2026-09-20T12:00:00Z"));
+  await s.asA.mutation(api.goals.edit, { id: s.direction, fields: { summary: "Updated Sales." } });
+  const ov = await s.asA.query(api.roles.overview, {});
+  expect(ov.stale).toBe(false);
+  expect(ov.staleDirections).toEqual([]);
+});

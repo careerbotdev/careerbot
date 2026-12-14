@@ -1872,6 +1872,44 @@ export const atCompany = query({
   },
 });
 
+// Count stale roleRanks rows for one direction that are actually eligible to re-rank under current firm limits and
+// work countries (so roles already blocked by a firm limit or outside work countries never produce an un-clearable
+// stale banner or empty pass). Scans a bounded window so overview and auto-adapt stay fast even on huge workspaces.
+const STALE_SCAN_CAP = 500;
+async function eligibleStaleCount(
+  ctx: QueryCtx,
+  workspaceId: Id<"workspaces">,
+  directionId: Id<"items">,
+  changedAt: number,
+  cap: number,
+  choices: Choices,
+  companyNameOf: (id: Id<"companies">) => Promise<string | undefined>,
+) {
+  const limit = Math.max(cap + 1, STALE_SCAN_CAP);
+  const rows = await ctx.db
+    .query("roleRanks")
+    .withIndex("by_ranked", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).lt("at", changedAt))
+    .take(limit);
+  if (!rows.length) return { count: 0, more: false };
+  const hasFirm = choices.saved.some((l) => l.firm === true);
+  const hasCountries = choices.saved.some((l) => l.kind === "location" && !l.when && Array.isArray(l.rule?.countries) && l.rule.countries.length > 0);
+  let count = 0;
+  for (const row of rows) {
+    if (row.state === "against") continue;
+    if (hasFirm || hasCountries) {
+      const p = await ctx.db.get(row.postingId);
+      if (!p || p.closedAt !== undefined) continue;
+      const { facts, assess } = choices.inspect(p, choices.byEmployer ? await companyNameOf(p.companyId) : undefined);
+      const { judged, unscored } = assess(choices.saved, directionId);
+      const choice = judged[0] ?? unscored[0];
+      if (!choice || choice.decision.conflicts.length || !inWorkCountries(choices.saved, { ...facts, direction: choice.name })) continue;
+    }
+    count++;
+    if (count > cap) return { count: cap, more: true };
+  }
+  return { count, more: false };
+}
+
 // The Roles page apart from its roles. The approved directions; for the one asked for, or all of them: whether any
 // roles were ranked, whether some were ranked before a direction last changed (stale; rankAgain ranks them afresh),
 // how many were sorted out, and how many are set apart for being against a firm limit (against).
@@ -1884,17 +1922,17 @@ export const overview = query({
     const { workspaceId } = await requireWorkspace(ctx);
     const directions = await scopeOf(ctx, workspaceId, directionId);
     const companies = (await ctx.db.query("companies").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect()).filter(watched);
+    const companyNames = new Map(companies.map((c) => [String(c._id), c.name]));
+    const companyNameOf = async (id: Id<"companies">) => companyNames.get(String(id)) ?? (await ctx.db.get(id))?.name;
     const settings = await settingsOf(ctx, workspaceId);
     const dismissed = new Map((settings?.staleDismissed ?? []).map((x) => [String(x.directionId), x.changedAt]));
+    const choices = await roleChoices(ctx, workspaceId);
     const staleDirections: { id: Id<"items">; name: string; changedAt: number; count: number; more: boolean }[] = [];
     for (const d of directions.filter((x) => !directionId || x._id === directionId)) {
       const changedAt = d.data.changedAt ?? d.at;
       if (dismissed.get(String(d._id)) === changedAt) continue;
-      const rows = await ctx.db
-        .query("roleRanks")
-        .withIndex("by_ranked", (q) => q.eq("workspaceId", workspaceId).eq("directionId", d._id).lt("at", changedAt))
-        .take(COUNT_CAP + 1);
-      if (rows.length) staleDirections.push({ id: d._id, name: d.data.name, changedAt, count: Math.min(COUNT_CAP, rows.length), more: rows.length > COUNT_CAP });
+      const stale = await eligibleStaleCount(ctx, workspaceId, d._id, changedAt, STALE_SCAN_CAP, choices, companyNameOf);
+      if (stale.count) staleDirections.push({ id: d._id, name: d.data.name, changedAt, count: stale.count, more: stale.more });
     }
     const out = await ctx.db.query("roleRanks").withIndex("by_newest", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "sortedOut")).take(COUNT_CAP + 1);
     const against = await ctx.db.query("roleRanks").withIndex("by_newest", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "against")).take(COUNT_CAP + 1);
@@ -1997,25 +2035,47 @@ export const rankAgainPage = internalMutation({
     const ratings = await watchedRatings(ctx, workspaceId);
     const rank = await ranker(ctx, workspaceId, ratings);
     const { approved } = rank;
-    const asked = new Set<string>(directionIds.filter((d) => approved.has(d)));
-    if (!asked.size) return;
+    const activeDirs = directionIds.filter((d) => approved.has(d));
+    if (!activeDirs.length) return;
+    // Targeted stale updates read straight from roleRanks's by_ranked index (instant even on 25,000+ posting
+    // workspaces, instead of paging every posting before Activity shows the job).
+    if (staleOnly) {
+      const current = activeDirs[0];
+      const changedAt = approved.get(current)!;
+      const page = await ctx.db
+        .query("roleRanks")
+        .withIndex("by_ranked", (q) => q.eq("workspaceId", workspaceId).eq("directionId", current).lt("at", changedAt))
+        .paginate({ cursor, numItems: RERANK_PAGE });
+      for (const row of page.page) {
+        if (row.state === "against") continue;
+        const p = await ctx.db.get(row.postingId);
+        if (!p || p.workspaceId !== workspaceId || p.closedAt !== undefined) continue;
+        if (!p.sort && p.fitAt === undefined) continue;
+        const at = standing(p, current).at;
+        if (at === null || at >= changedAt) continue;
+        const rerank = [...new Set([...(p.rerank ?? []), current])];
+        const next = { ...p, rerank };
+        const queue = ratings.has(p.companyId) ? await rank.step(next) : undefined;
+        if (!queue) continue;
+        await ctx.db.patch(p._id, { rerank, queue, claimedAt: undefined, claimedBy: undefined, failed: undefined });
+      }
+      if (!page.isDone) await ctx.scheduler.runAfter(0, internal.roles.rankAgainPage, { workspaceId, directionIds: activeDirs, cursor: page.continueCursor, origin, staleOnly: true });
+      else if (activeDirs.length > 1) await ctx.scheduler.runAfter(0, internal.roles.rankAgainPage, { workspaceId, directionIds: activeDirs.slice(1), cursor: null, origin, staleOnly: true });
+      else await startPass(ctx, workspaceId, origin, false);
+      return;
+    }
+    const asked = new Set<string>(activeDirs);
     const page = await ctx.db.query("postings").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId).eq("closedAt", undefined)).paginate({ cursor, numItems: RERANK_PAGE });
     for (const p of page.page) {
       // Not ranked yet: the pass ranks it for every direction anyway.
       if (!p.sort && p.fitAt === undefined) continue;
-      const targets = staleOnly
-        ? ([...asked] as Id<"items">[]).filter((d) => {
-            const at = standing(p, d).at;
-            return at !== null && at < approved.get(d)!;
-          })
-        : ([...asked] as Id<"items">[]);
-      if (!targets.length) continue;
-      const rerank = [...new Set([...(p.rerank ?? []), ...targets])];
+      const rerank = [...new Set([...(p.rerank ?? []), ...(asked as Set<Id<"items">>)])];
       const next = { ...p, rerank };
       const queue = ratings.has(p.companyId) ? await rank.step(next) : undefined;
+      if (!queue) continue;
       await ctx.db.patch(p._id, { rerank, queue, claimedAt: undefined, claimedBy: undefined, failed: undefined });
     }
-    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.roles.rankAgainPage, { workspaceId, directionIds, cursor: page.continueCursor, origin, ...(staleOnly ? { staleOnly: true } : {}) });
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.roles.rankAgainPage, { workspaceId, directionIds: activeDirs, cursor: page.continueCursor, origin });
     else await startPass(ctx, workspaceId, origin, false);
   },
 });
@@ -2066,14 +2126,17 @@ export const autoAdaptDirection = internalMutation({
     const d = await ctx.db.get(directionId);
     if (!d || d.workspaceId !== workspaceId || d.kind !== "direction" || d.status !== "approved") return { skipped: "missing" as const };
     if ((d.data.changedAt ?? d.at) !== changedAt) return { skipped: "superseded" as const };
-    const staleRows = await ctx.db
-      .query("roleRanks")
-      .withIndex("by_ranked", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).lt("at", changedAt))
-      .take(AUTO_ADAPT_MAX + 1);
-    if (!staleRows.length) return { skipped: "fresh" as const };
-    if (staleRows.length > AUTO_ADAPT_MAX) return { skipped: "overCap" as const, count: staleRows.length };
+    const choices = await roleChoices(ctx, workspaceId);
+    const names = new Map<string, string | undefined>();
+    const companyNameOf = async (id: Id<"companies">) => {
+      if (!names.has(String(id))) names.set(String(id), (await ctx.db.get(id))?.name);
+      return names.get(String(id));
+    };
+    const stale = await eligibleStaleCount(ctx, workspaceId, directionId, changedAt, AUTO_ADAPT_MAX, choices, companyNameOf);
+    if (!stale.count) return { skipped: "fresh" as const };
+    if (stale.more) return { skipped: "overCap" as const, count: stale.count };
     await rankAgainFor(ctx, workspaceId, "automatic", directionId, true);
-    return { queued: staleRows.length };
+    return { queued: stale.count };
   },
 });
 
