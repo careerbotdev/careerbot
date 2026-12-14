@@ -2,6 +2,7 @@ import { likesOf } from "./discovery";
 import { compareVersions } from "./releases";
 import { VERSION } from "./version";
 import { newer, NEWER_FORMAT, WRONG_FILE } from "./exportRules";
+import { TASTE_CHARS, TASTE_LIMIT } from "./tasteRules";
 import { CARRIED, type Row } from "./workspaceCopy";
 
 // The file Settings, Your data exports and imports (yourData.ts, yourDataRun.ts): careerbot-export.json, at the top of
@@ -77,6 +78,9 @@ export function readExport(text: string, here = { format: FORMAT, version: VERSI
   if (!isObject(tables) || !isObject(outside) || !isObject(files) || typeof exportedAt !== "string") throw new Refusal(WRONG_FILE);
   for (const [table, rows] of Object.entries(tables)) {
     if (!CARRIED.includes(table) || !Array.isArray(rows)) throw new Refusal(WRONG_FILE);
+    if (table === "tastePreferences" && (rows.length > TASTE_LIMIT || rows.some((p) => typeof p?.text !== "string" || !p.text.trim() || p.text.length > TASTE_CHARS))) {
+      throw new Refusal("This file exceeds the limits for writing preferences.");
+    }
     for (const r of rows) if (!isObject(r) || typeof r._id !== "string" || typeof r._creationTime !== "number") throw new Refusal(WRONG_FILE);
   }
   checkHistory(tables as Record<string, Row[]>);
@@ -115,6 +119,7 @@ export function checkHistory(tables: Record<string, Row[]>) {
 // How much of each kind a file holds, as the import's preview lists it.
 const KINDS: [string, string[]][] = [
   ["Stories", ["narratives"]],
+  ["Writing preferences", ["tastePreferences"]],
   ["Record items", ["items"]],
   ["Companies", ["companies"]],
   ["Roles", ["postings"]],
@@ -202,6 +207,7 @@ export const STEPS: Record<string, string> = {
   resumes: "Resumes",
   resumeMessages: "Resumes",
   styleReferences: "Resumes",
+  tastePreferences: "Taste",
   notes: "Notes",
   jobs: "History",
   usage: "Spending",

@@ -440,6 +440,7 @@ const CLEARS: { key: keyof FunctionReturnType<typeof api.accountReset.counts>["g
   { key: "record", label: "Record: facts, roles, projects and background", short: "Record" },
   { key: "review", label: "Waiting in Review", short: "Waiting in Review" },
   { key: "goals", label: "Directions and limits", short: "Directions and limits" },
+  { key: "taste", label: "Writing preferences and samples", short: "Taste and samples" },
   { key: "companies", label: "Companies and the roles found at them", short: "Companies and roles found" },
   { key: "likes", label: "Companies you like", short: "Companies you like" },
   { key: "pursuits", label: "Pursuits, with their people, letters and follow-ups", short: "Pursuits, with people and letters" },

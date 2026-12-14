@@ -2,6 +2,17 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.55.0 · 2026-12-14 — Teach CareerBot your taste
+
+Choose what CareerBot emphasizes and how it sounds when it writes for you. Keep the suggestions you like or teach it a lesson from a draft, without changing anything you already wrote.
+
+### New
+
+- **Goals:** In Taste, describe what you want your writing to emphasize or show CareerBot an example and choose which suggestions to keep. ([Guide](https://careerbot.dev/docs/using/goals#taste))
+- **Resumes:** Choose Teach beside a draft to save a writing preference for next time without changing the draft in front of you. ([Guide](https://careerbot.dev/docs/using/resumes))
+
+All releases: https://careerbot.dev/changelog#v0.55.0
+
 ## 0.54.0 · 2026-12-14 — Resume style reference
 
 Teach CareerBot the rhythm and bullet shape of a resume you already like while keeping every fact grounded in your stories. You can inspect and toggle each learned trait, compare with vs. without on one of your own stories, and optionally follow a Google Doc read-only for updates.

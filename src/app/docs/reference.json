@@ -63,7 +63,8 @@
       "paths": [
         "/goals",
         "/goals/directions",
-        "/goals/limits"
+        "/goals/limits",
+        "/goals/taste"
       ],
       "page": "/docs/using/goals"
     },
@@ -600,6 +601,26 @@
       "screens": []
     },
     {
+      "id": "tasteSample",
+      "name": "Read a writing sample",
+      "stage": "writing",
+      "starts": "You choose Analyze sample in Taste.",
+      "reads": [
+        {
+          "text": "The sample you chose, with email addresses, phone numbers and links masked",
+          "filter": "unreviewed"
+        }
+      ],
+      "may": "Suggest choices about emphasis and phrasing that you can review, change or dismiss.",
+      "mayNot": "Save a preference for you, read your career record or treat the sample as evidence about you.",
+      "tasks": [
+        "Writing resumes"
+      ],
+      "screens": [
+        "goals"
+      ]
+    },
+    {
       "id": "referenceStyle",
       "name": "Learn resume style",
       "stage": "writing",
@@ -649,6 +670,10 @@
       "stage": "writing",
       "starts": "You choose Write, Write again or Update all on Resumes, Write the resume or Rewrite on Goals, or Tailor a resume on a direction or a role.",
       "reads": [
+        {
+          "text": "The writing preferences you saved and have switched on, for emphasis and wording only",
+          "filter": "approved"
+        },
         {
           "text": "Your stories, whole, as your own account to write from",
           "filter": "yours"
@@ -728,6 +753,10 @@
       "starts": "You choose Write a cover letter in a pursuit.",
       "reads": [
         {
+          "text": "The writing preferences you saved and have switched on, for emphasis and wording only",
+          "filter": "approved"
+        },
+        {
           "text": "The job description saved with this pursuit, when you confirmed one",
           "filter": "unreviewed"
         },
@@ -783,6 +812,10 @@
       "stage": "writing",
       "starts": "You ask a question in a pursuit.",
       "reads": [
+        {
+          "text": "The writing preferences you saved and have switched on, for emphasis and wording only",
+          "filter": "approved"
+        },
         {
           "text": "The job description saved with this pursuit, when you confirmed one",
           "filter": "unreviewed"
@@ -848,6 +881,10 @@
       "starts": "You choose Draft a message for a person in a pursuit.",
       "reads": [
         {
+          "text": "The writing preferences you saved and have switched on, for emphasis and wording only",
+          "filter": "approved"
+        },
+        {
           "text": "The job description saved with this pursuit, when you confirmed one",
           "filter": "unreviewed"
         },
@@ -899,6 +936,10 @@
       "stage": "writing",
       "starts": "A follow-up is due after a quiet application or an interview, and you choose Write the follow-up in its pursuit or Write follow-up on Today.",
       "reads": [
+        {
+          "text": "The writing preferences you saved and have switched on, for emphasis and wording only",
+          "filter": "approved"
+        },
         {
           "text": "The job description saved with this pursuit, when you confirmed one",
           "filter": "unreviewed"
@@ -977,6 +1018,10 @@
       "starts": "You choose Rewrite summary or Rewrite bullet on a resume, with optional guidance.",
       "reads": [
         {
+          "text": "The writing preferences you saved and have switched on, for emphasis and wording only",
+          "filter": "approved"
+        },
+        {
           "text": "Your stories as they read now, and the passages that summary or bullet rests on",
           "filter": "yours"
         },
@@ -1025,6 +1070,10 @@
           "filter": "approved"
         },
         {
+          "text": "The writing preferences you saved and have switched on, for emphasis and wording only",
+          "filter": "approved"
+        },
+        {
           "text": "Your current resume draft (or waiting revision)",
           "filter": null
         },
@@ -1056,6 +1105,10 @@
       "stage": "writing",
       "starts": "You choose Update lines on a document whose lines rest on a story that changed (Story changed since) or that you rejected (Story rejected).",
       "reads": [
+        {
+          "text": "The writing preferences you saved and have switched on, for emphasis and wording only",
+          "filter": "approved"
+        },
         {
           "text": "Each story the lines rest on, as it reads now",
           "filter": "yours"
@@ -1104,6 +1157,10 @@
       "stage": null,
       "starts": "You choose Compare in Settings, AI.",
       "reads": [
+        {
+          "text": "For a resume comparison, the writing preferences you have switched on",
+          "filter": "approved"
+        },
         {
           "text": "One story, without your record",
           "filter": "yours"
@@ -2174,6 +2231,54 @@
       "note": "Free"
     },
     {
+      "screen": "goals",
+      "label": "Remove sample",
+      "detail": "Stops analysis and removes this sample’s suggestions. Saved preferences stay.",
+      "note": "Free · Asks first · can’t be undone"
+    },
+    {
+      "screen": "goals",
+      "label": "Edit",
+      "detail": "Change the wording for future drafts.",
+      "note": "Free"
+    },
+    {
+      "screen": "goals",
+      "label": "Delete",
+      "detail": "Removes this preference without changing existing drafts.",
+      "note": "Free · Asks first · can’t be undone"
+    },
+    {
+      "screen": "goals",
+      "label": "Accept",
+      "detail": "Adds this to your preferences for future drafts. You can change or remove it later.",
+      "note": "Free"
+    },
+    {
+      "screen": "goals",
+      "label": "Edit",
+      "detail": "Change the suggestion before accepting it.",
+      "note": "Free"
+    },
+    {
+      "screen": "goals",
+      "label": "Dismiss",
+      "detail": "Removes this suggestion without changing your preferences.",
+      "note": "Free · Can’t be undone"
+    },
+    {
+      "screen": "goals",
+      "label": "Previous",
+      "detail": "Shows the previous suggestion without deciding.",
+      "note": "Free"
+    },
+    {
+      "screen": "goals",
+      "label": "Next",
+      "detail": "Shows the next suggestion without deciding.",
+      "note": "Free"
+    },
+    {
       "screen": "settings",
       "label": "Allow",
       "detail": "Lets this chat read your record, stories, goals and any extras you selected. It can’t change anything. Disconnect any time in Settings, Connections.",
@@ -2508,6 +2613,18 @@
       "label": "Delete my account",
       "detail": "Deletes your account and everything in this workspace, and signs you out.",
       "note": "Free · Can’t be undone"
+    },
+    {
+      "screen": "shell",
+      "label": "Teach",
+      "detail": "Tell CareerBot what to keep doing or change in future writing. This copy stays as it is.",
+      "note": "Free · Undo after saving"
+    },
+    {
+      "screen": "shell",
+      "label": "Save preference",
+      "detail": "Saves your words as a writing preference. You can edit or turn it off in Taste.",
+      "note": "Free · Undo after saving"
     },
     {
       "screen": "shell",

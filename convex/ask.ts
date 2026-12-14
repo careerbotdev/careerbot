@@ -13,9 +13,9 @@ import { change, own } from "./pursuits";
 import { answersOf } from "./pursuitHistory";
 import { claimSources, requireCurrent, STORY_QUOTES } from "./recordContext";
 import { factsOn } from "./factsSwitch";
-import { storiesOf, storiesText } from "./resume";
+import { learnedFrom, storiesOf, storiesText } from "./resume";
 import { storySource } from "./resumeDoc";
-import { DOCUMENT_HONESTY, PLAIN_LANGUAGE, STORIES } from "./writingGuides";
+import { DOCUMENT_HONESTY, draftMessages, PLAIN_LANGUAGE, STORIES } from "./writingGuides";
 import { requireWorkspace } from "./workspaces";
 import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
 
@@ -28,12 +28,12 @@ const SYSTEM = `You help someone applying for one job. You get their stories and
 
 Answer so they can use it. An application question gets an answer they can paste as it is, in the first person, sounding like them on a good day. Use only what they told; never claim a skill, number, tool, title or experience their stories and record don't show. When nothing they told supports what a question asks for, say so plainly and answer with what does. For the role and the company, use the posting, and say when something isn't in it rather than guessing.
 
-An answer they paste into an application is a document they send, written by the same rule as their resume and letter:
+Use any Taste preferences only in an answer they can paste into an application, never in advice, analysis or "learned". That application answer is a document they send, written by the same rule as their resume and letter:
 ${DOCUMENT_HONESTY}
 
 ${STORIES} Set framing true only for advice, questions and posting details without any claim about their work. Only these may omit quotes.
 
-If their latest message tells you something about themselves that their stories and record don't have (something they did, know, hold or achieved), list each such thing in "learned", in their own words. Don't use it in your answer as a claim: it goes to their record first, and you can say so. Leave out questions, views about the company, and anything they already told.
+If their latest message tells you something about themselves that their stories and record don't have (something they did, know, hold or achieved), list each such thing in "learned" as an exact passage copied from that message alone. Don't use it in your answer as a claim: it goes to their record first, and you can say so. Leave out questions, views about the company, and anything they already told.
 
 ${PLAIN_LANGUAGE}
 
@@ -150,20 +150,18 @@ export async function runAsk(ctx: ActionCtx, job: Doc<"jobs">) {
     model: choice.model,
     reasoning: choice.reasoning,
     schema: ASK_SCHEMA,
-    messages: [
-      { role: "system", content: SYSTEM },
-      {
-        role: "user",
-        content: `Their approved record:\n${JSON.stringify(g.record)}\n\n${storiesText(g.stories, g.goals)}\n\nThe resume they are sending:\n${g.resume ? JSON.stringify(g.resume) : "(none tailored yet)"}\n\nThe job posting: ${g.role.title} at ${g.role.company}${g.role.location ? ` · ${g.role.location}` : ""}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}\n\n${g.role.description ?? "(no description)"}${g.internal ? `\n\nThis is a move inside the company they work at now: advise them as a colleague applying internally, not an outside applicant.${g.known.length ? ` What they told you about it, which they approved (context for your advice; never a claim about their record, and never to be put in an application answer as fact):\n${JSON.stringify(g.known)}` : ""}` : ""}\n\nThe conversation so far:\n${JSON.stringify(earlier)}\n\nTheir latest message:\n${latest.text}`,
-      },
-    ],
+    messages: draftMessages(
+      g,
+      SYSTEM,
+      `Their approved record:\n${JSON.stringify(g.record)}\n\n${storiesText(g.stories, g.goals)}\n\nThe resume they are sending:\n${g.resume ? JSON.stringify(g.resume) : "(none tailored yet)"}\n\nThe job posting: ${g.role.title} at ${g.role.company}${g.role.location ? ` · ${g.role.location}` : ""}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}\n\n${g.role.description ?? "(no description)"}${g.internal ? `\n\nThis is a move inside the company they work at now: advise them as a colleague applying internally, not an outside applicant.${g.known.length ? ` What they told you about it, which they approved (context for your advice; never a claim about their record, and never to be put in an application answer as fact):\n${JSON.stringify(g.known)}` : ""}` : ""}\n\nThe conversation so far:\n${JSON.stringify(earlier)}\n\nTheir latest message:\n${latest.text}`,
+    ),
   });
   const out = reply.out;
   const answer = typeof out.answer === "string" ? out.answer.trim() : "";
   if (!answer) throw new Error("The reply had no answer. Try again.");
   const sources = claimSources(g.stories, out.quotes, { framing: out.framing === true });
-  const told = (Array.isArray(out.learned) ? out.learned : []).filter((x): x is string => typeof x === "string" && !!x.trim());
-  const learned = told.length > 0;
-  await ctx.runMutation(internal.ask.save, { runId: job._id, messageId, answer, sources, learned, ...(learned ? { about: told[0] } : {}) });
+  const about = learnedFrom(latest.text, out.learned);
+  const learned = !!about;
+  await ctx.runMutation(internal.ask.save, { runId: job._id, messageId, answer, sources, learned, ...(about ? { about } : {}) });
   return { learned, costUsd: reply.costUsd, model: reply.model };
 }

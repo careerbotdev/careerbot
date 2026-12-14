@@ -88,7 +88,7 @@ model {
       goalsScreen = screen 'Goals' {
         description 'The goals story edited in place with versions (restore as newest), Read my goals again with its cost, and what it produced: limits, directions and company goals, what waits in Review, what was rejected and why. Limits: firm and preference, each rule on or off, what it hides or ranks lower, a changed sentence (update the rule with its cost, or keep it), the rule\u2019s values and form, add or delete a hand-added limit, Notes. Directions: positioning, criteria, title map, fit, the direction resume, paste a posting to tailor, proposed directions, Notes. Each preview counts conflicts, preference gaps and unknowns for the checked population. It says when it is capped.'
         metadata {
-          path '/goals, /goals/limits (?limit=), /goals/directions (?direction=, ?tab=; /directions and /directions/[id] redirect)'
+          path '/goals, /goals/limits (?limit=), /goals/directions (?direction=, ?tab=; /directions and /directions/[id] redirect), /goals/taste'
         }
       }
       insightsScreen = screen 'Record: Insights' {
@@ -295,6 +295,13 @@ model {
         metadata {
           functions 'followups:start, followups:inputs, followups:save'
           model_task 'followups'
+        }
+      }
+      tasteSample = aiStep 'Read a writing sample' {
+        description 'For a sample chosen by the person, propose transferable choices about emphasis and prose from a fixed list. No sample details, instructions or claims can enter the choices. The person decides what to save.'
+        metadata {
+          model_task 'resume'
+          files 'convex/tasteSamples.ts'
         }
       }
       referenceStyle = aiStep 'Learn resume style' {
@@ -537,6 +544,13 @@ model {
         metadata {
           functions 'resume:list, resume:forPosting, resume:trash, resume:setRole, resume:setPresentation, resume:presentation, resume:setProjectPresentation, resume:setProject, resume:setEducationPresentation, resume:setEducation, resume:setHighlightsPresentation, resume:setHighlights, resume:setSkillPresentation, resume:setSkill, resume:setBullet, resume:moveLine, resume:addLine, resume:removeLine, resume:dropLine, resume:putBackLine, resume:setWords, resume:setSummary, resume:setLength, resume:setRecordLength, resume:setVoice, resume:setRecordVoice, resume:recordVoice, resume:resumeVoice, resume:voiceExample, resume:exampleStories, resume:saveVoiceExample, resume:updates, resume:rewrite, resume:updateAll, resume:keep, resume:discard, resume:reopen, resume:overview, resume:showsFact, resume:history, resume:version, resume:compare, resume:restore, resume:undoRestore, resume:whatsNew, resume:linesInputs, resume:saveLines, resume:setLine, resume:addAll, resume:closeAdditions, resume:earlierEdits, resume:clearEditsPage'
           files 'convex/resume.ts, convex/resumeBasis.ts, convex/historyPages.ts'
+        }
+      }
+      tasteApi = service 'Taste' {
+        description 'Tell: save preferences in Goals. Show: review suggestions from a sample or enabled traits of the existing resume reference. Teach: explicitly save a correction from a draft. Only enabled, saved guidance goes to writers, after positioning and never as evidence. Does not affect the record, search, ranking or past drafts.'
+        metadata {
+          functions 'taste:get, taste:add, taste:edit, taste:remove, taste:review, tasteSamples:analyze, tasteSamples:remove, tasteSamples:expire, tasteSamples:input'
+          files 'convex/taste.ts, convex/tasteRules.ts, convex/tasteSamples.ts'
         }
       }
       styleReferencesApi = service 'Style references' {
@@ -1170,6 +1184,18 @@ model {
           table 'resumeMessages'
         }
       }
+      tTastePreferences = table 'tastePreferences' {
+        description 'Writing preferences explicitly saved by the person with origin and on/off state. Included in the workspace export. A draft can keep an editorial note separate from the document, never a copy of the preferences.'
+        metadata {
+          table 'tastePreferences'
+        }
+      }
+      tTasteSamples = table 'tasteSamples' {
+        description 'Latest sample per workspace. Staged text only until analysis ends, is cancelled, replaced or expires after seven days. Then just its label and unreviewed keys. Not exported.'
+        metadata {
+          table 'tasteSamples'
+        }
+      }
       tStyleReferences = table 'styleReferences' {
         description 'One per workspace: optional writing-style reference brief (code-measured formatting, closed-schema cadence traits, validated restyled invented examples, salted 4-gram shingles, and optional read-only Google Doc change-detection metadata). Temporary raw text staging is cleared immediately after extraction or on expiry; never read by recordContext, fact extraction, or MCP.'
         metadata {
@@ -1507,6 +1533,32 @@ model {
   careerbot.core.educationApi -[writes]-> careerbot.data.tItems 'approved education items'
   careerbot.core.breaksApi -[writes]-> careerbot.data.tItems.roles 'career breaks'
   careerbot.ui.goalsScreen -[calls]-> careerbot.core.goalsApi
+  careerbot.ui.goalsScreen -[calls]-> careerbot.core.tasteApi 'save, edit, switch or remove preferences and review suggestions'
+  careerbot.ui.resumeScreen -[calls]-> careerbot.core.tasteApi 'Teach from a resume'
+  careerbot.ui.pursuitScreen -[calls]-> careerbot.core.tasteApi 'Teach from application and outreach drafts'
+  careerbot.core.tasteApi -[reads]-> careerbot.data.tTastePreferences
+  careerbot.core.tasteApi -[writes]-> careerbot.data.tTastePreferences 'one explicit decision at a time'
+  careerbot.core.tasteApi -[reads]-> careerbot.data.tStyleReferences 'portable traits, without another AI call'
+  careerbot.core.tasteApi -[writes]-> careerbot.data.tStyleReferences 'remember reviewed traits for this reference'
+  careerbot.core.tasteApi -[reads]-> careerbot.data.tTasteSamples
+  careerbot.core.tasteApi -[writes]-> careerbot.data.tTasteSamples 'stage, review, forget or expire'
+  careerbot.core.tasteApi -[writes]-> careerbot.data.tJobs 'start or cancel analysis'
+  careerbot.ui.goalsScreen -[calls]-> careerbot.ai.tasteSample 'Analyze sample'
+  careerbot.ai.tasteSample -[reads]-> careerbot.data.tTasteSamples 'the chosen writing sample' {
+    #unreviewedInput
+    description 'Decision: this model sees the untrusted sample with contact details masked and no career record. Only known suggestion keys can return.'
+  }
+  careerbot.ai.tasteSample -[uses]-> careerbot.platform.metering 'one budgeted analysis'
+  careerbot.platform.jobs -[writes]-> careerbot.data.tTasteSamples 'replace temporary text with suggestion keys or clear it on failure or cancellation'
+  careerbot.ai.resume -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences' #approvedOnly
+  careerbot.ai.resumeLine -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences' #approvedOnly
+  careerbot.ai.resumePart -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences' #approvedOnly
+  careerbot.ai.reviseResume -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences' #approvedOnly
+  careerbot.ai.lineUpdate -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences' #approvedOnly
+  careerbot.ai.letter -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences' #approvedOnly
+  careerbot.ai.ask -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences' #approvedOnly
+  careerbot.ai.outreach -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences' #approvedOnly
+  careerbot.ai.followUpWriter -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences' #approvedOnly
   careerbot.ui.goalsScreen -[uses]-> careerbot.core.limitSchema 'fields, rows'
   careerbot.ui.compareScreen -[calls]-> careerbot.ai.compare
   careerbot.ui.compareScreen -[calls]-> careerbot.core.compareApi 'page through comparisons'
@@ -1708,6 +1760,7 @@ model {
   careerbot.core.duplicatesApi -[writes]-> careerbot.data.tItems.directions 'merge and combine: evidence and positioning cite the kept fact; undo a combine: what cites it rests on every fact again'
   careerbot.core.duplicatesApi -[writes]-> careerbot.data.tResumes 'merge and combine: lines and requirements cite the kept fact; a role’s or project’s lines resting on the same facts become one; undo a combine: they rest on every fact again'
 
+  careerbot.ai.compare -[reads]-> careerbot.data.tTastePreferences 'enabled Taste preferences on the draft base resume only' #approvedOnly
   careerbot.ai.compare -[reads]-> careerbot.data.tNarratives 'one career narrative, without the record' {
     #rawNarrative
   }

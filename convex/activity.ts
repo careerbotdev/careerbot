@@ -29,6 +29,7 @@ const LABELS: Record<Job["kind"], (what: string | null) => [string, string, stri
   followups: () => ["Writing follow-up questions", "Wrote follow-up questions", "Couldn’t write follow-up questions"],
   resume: (w) => [`Writing ${w ?? "your resume"}`, `Wrote ${w ?? "your resume"}`, `Couldn’t write ${w ?? "your resume"}`],
   style: (w) => (w === "example" ? ["Previewing your writing style", "Previewed your writing style", "Couldn’t preview your writing style"] : ["Learning your writing style", "Learned your writing style", "Couldn’t learn your writing style"]),
+  taste: () => ["Reading a writing sample", "Read a writing sample", "Couldn’t read a writing sample"],
   directions: (w) => (w ? [`Filling in ${w}`, `Filled in ${w}`, `Couldn’t fill in ${w}`] : ["Suggesting directions", "Suggested directions", "Couldn’t suggest directions"]),
   duplicates: (w) => (w ? ["Combining facts", "Combined facts", "Couldn’t combine facts"] : ["Looking for duplicates", "Looked for duplicates", "Couldn’t look for duplicates"]),
   discover: () => ["Finding companies", "Found companies", "Couldn’t find companies"],

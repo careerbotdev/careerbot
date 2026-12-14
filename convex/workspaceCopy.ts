@@ -19,9 +19,10 @@ export const CARRIED = [
   "letters", "lineUpdates", "narrativeVersions", "narratives", "notes", "postingTexts", "postings", "postingCrawls", "profiles", "pursuitMessages",
   "pursuitPostings",
   "comparisonOutputs", "pursuitEvents", "pursuitMaterials", "resumeEdits", "rubricPages",
-  "pursuits", "reminderSettings", "resumeMessages", "resumeSettings", "resumes", "roleRanks", "rubricRuns", "spendTotals", "styleReferences", "tallies", "usage",
+  "pursuits", "reminderSettings", "resumeMessages", "resumeSettings", "resumes", "roleRanks", "rubricRuns", "spendTotals", "styleReferences", "tallies", "tastePreferences", "usage",
 ];
 export const LEFT_OUT: Record<string, string> = {
+  tasteSamples: "temporary writing samples and unaccepted suggestions stay out of copies",
   apiKeys: "keys are secrets, added again in the copy",
   githubInstalls: "a GitHub connection belongs to the copy it was made on",
   githubLinks: "one-time GitHub links",

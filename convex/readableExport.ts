@@ -28,6 +28,7 @@ Exported ${f.exportedAt.slice(0, 10)} from CareerBot ${f.careerbotVersion}.
 
 - **careerbot-export.json**: everything in your workspace, in the format CareerBot imports (format ${f.format}). Import it into an empty workspace on any copy of CareerBot: Settings, Your data.
 - **Record.md**, **Goals.md**, **Companies.md**, **Stories/** and **Pursuits/** (and **Notes.md**, when you wrote notes on anything but a pursuit): the same, readable: what you approved and wrote.
+- **Taste.md**: your saved writing preferences, when you have any.
 - **Resumes and letters/**: your current resumes, cover letters and answers, as Word and Markdown files.
 - **files/**: files you stored in CareerBot, if any.
 
@@ -197,6 +198,12 @@ export function readableFiles(f: ExportFile, withFacts = factsOn()): TextFile[] 
     { path: "Goals.md", text: goals(items, narratives) },
     { path: "Companies.md", text: companies(t.companies ?? []) },
   ];
+  if (t.tastePreferences?.length) {
+    files.push({
+      path: "Taste.md",
+      text: "# Writing preferences\n\n" + t.tastePreferences.map((p) => `- [${p.on ? "x" : " "}] ${str(p.text)}`).join("\n") + "\n",
+    });
+  }
   const taken = new Set<string>();
   // Two of the same name become "Name (2)", in the order they were made.
   const unique = (path: string) => {

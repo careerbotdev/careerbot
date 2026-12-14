@@ -130,6 +130,7 @@ const cases: Case[] = [
     schema: REVISE_SCHEMA,
     reads: {
       reply: "Tightened the summary.",
+      editorialNote: "",
       resume: {
         summary: "Customer success leader.",
         summaryQuotes: [{ story: "n1", quote: "onboarding" }],
@@ -140,7 +141,7 @@ const cases: Case[] = [
       },
       learned: [],
     },
-    refuses: { reply: "Tightened.", resume: { summary: "x" }, learned: [] },
+    refuses: { reply: "Tightened.", resume: { summary: "x" }, editorialNote: "", learned: [] },
   },
   { step: "duplicates", schema: DUPLICATES_SCHEMA, reads: { groups: [{ ids: ["f1", "f2"], story: false, combined: "" }] }, refuses: { groups: [["f1", "f2"]] } },
 ];

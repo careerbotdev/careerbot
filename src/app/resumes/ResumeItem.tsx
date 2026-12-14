@@ -22,6 +22,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { toast } from "@/components/Toast";
 import { WriteAgain } from "@/components/WriteAgain";
 import { useBar, useConfirm } from "../shell/ShellContext";
+import { EditorialNote, TeachTaste } from "../shell/TeachTaste";
 import { Compare, choicesOf } from "./Compare";
 import { DriveProperty } from "./Drive";
 import { EditSheet } from "./EditSheet";
@@ -81,7 +82,7 @@ function Top({ nav, small, menu, title, pane, onPane }: { nav: ItemNav; small: b
   return <ItemTop small={small} position={nav} back={nav.back} menu={menu} title={title} actions={onPane ? pane : undefined} />;
 }
 
-function Head({ mark, title, line, tag, children, small }: { mark: ReactNode; title: string; line: string; tag?: ReactNode; children: ReactNode; small: boolean }) {
+function Head({ mark, title, line, tag, children, small, canTeach }: { mark: ReactNode; title: string; line: string; tag?: ReactNode; children: ReactNode; small: boolean; canTeach: boolean }) {
   return (
     <div className={`flex flex-col gap-4 border-b pb-6 ${small ? "px-4 pt-1" : "px-8"}`}>
       <div className="flex items-start gap-3.5">
@@ -91,6 +92,7 @@ function Head({ mark, title, line, tag, children, small }: { mark: ReactNode; ti
           <p className="text-body-sm leading-body-sm text-muted">{line}</p>
           {tag && <div className="flex pt-1.5">{tag}</div>}
         </div>
+        {canTeach && <TeachTaste source="resume" />}
       </div>
       {!small && <div data-tour="resumes.actions" className="flex flex-wrap items-center gap-2 pl-[54px]">{children}</div>}
     </div>
@@ -326,6 +328,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
       small={small}
       mark={<Mark icon={row.directionId ? "directions" : "resumes"} size={40} />}
       title={row.name}
+      canTeach={inMain}
       line={
         current
           ? [row.directionId ? "Direction resume" : null, `${row.directionId ? "written" : "Written"} ${day(current.at)}`, current.counts && plural(current.counts.roles, "role"), uses?.short].filter(Boolean).join(" · ")
@@ -434,7 +437,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
             }
           >
             {writeButton(true, "md")}
-            {row.state === "changed" && !row.voiceOnly && factsOn() && (
+            {row.state === "changed" && !row.voiceOnly && !row.writingOnly && factsOn() && (
               <span className="md:ml-2">
                 <CostAction amount={costs.lines} budget="From your AI budget" icon="add" detail={EXPLAIN.addNew} onClick={addNew}>
                   Add what’s new
@@ -444,6 +447,7 @@ export function ResumeItem({ row, overview, view, setView, nav, small, contact }
           </Banner>
         )}
         {data.lines?.status === "failed" && !adds && <Banner tone="caution" title="Couldn’t write lines for what’s new" line={data.lines.error ?? undefined} />}
+        <EditorialNote note={current.editorialNote} />
         <FactChanges target={{ kind: "resume", id: current.id }} />
         {current.doc ? (
           <EditSheet
@@ -635,7 +639,7 @@ export function TailoredItem({ row, view, setView, nav, small, contact }: { row:
         onPane={() => setView({ pane: view.pane ? null : "posting" })}
         pane={<Button variant="ghost" iconOnly icon="thirdPane" aria-label="Posting" aria-pressed={view.pane === "posting"} className="aria-pressed:bg-border" detail={EXPLAIN.posting} note="Free" onClick={() => setView({ pane: view.pane === "posting" ? null : "posting" })} />}
       />
-      <Head small={small} mark={<Avatar name={row.company ?? row.title} company size={40} />} title={row.title} line={[row.company, `tailored from ${row.direction}`, day(row.at)].filter(Boolean).join(" · ")}>
+      <Head small={small} canTeach mark={<Avatar name={row.company ?? row.title} company size={40} />} title={row.title} line={[row.company, `tailored from ${row.direction}`, day(row.at)].filter(Boolean).join(" · ")}>
         <ExportButton items={exportItems} primary={!linesWaiting} />
         {againButton("md", "header")}
         <span className="flex-1" />
@@ -651,6 +655,7 @@ export function TailoredItem({ row, view, setView, nav, small, contact }: { row:
                   {againButton()}
                 </Banner>
               )}
+              <EditorialNote note={t.editorialNote} />
               <FactChanges target={{ kind: "resume", id: t.id }} />
               <EditSheet
                 id={t.id}

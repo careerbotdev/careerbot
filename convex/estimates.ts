@@ -73,6 +73,7 @@ export const costs = query({
       resumeLines: average("resume lines"),
       voiceExample: average("voice example"),
       styleReference: average("style reference"),
+      tasteSample: average("taste"),
       styleExample: average("style example"),
       resumeLine: average("resume line"),
       resumeSummaryRewrite: average("resume summary rewrite"),

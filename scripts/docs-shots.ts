@@ -52,6 +52,7 @@ export const SPECS: Spec[] = [
   { id: "story-read", story: "screens-story--read-results", width: 1000, height: 520, crop: ITEM },
   { id: "goals", story: "screens-goals--produced", width: 1000, height: 720, crop: ITEM },
   { id: "direction", story: "screens-directions--direction", width: 1000, height: 640, crop: ITEM },
+  { id: "taste", story: "screens-taste--populated", width: 1000, height: 770 },
   { id: "role", story: "screens-pursuits--role", width: 820, height: 680 },
   { id: "role-tab", story: "screens-pursuits--pursuit-role", width: 1000, height: 700, crop: ITEM },
   { id: "choose-path", story: "screens-pursuits--choose-path", width: 1000, height: 540, crop: ITEM },

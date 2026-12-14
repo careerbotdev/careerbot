@@ -18,6 +18,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
 import { aboutUsd } from "../costs";
+import { TeachTaste } from "../shell/TeachTaste";
 
 // The follow-up to a pursuit's contact, when an application goes quiet: written from their stories, the role,
 // the pursuit's timeline and the contact; Copy and open Mail puts it in their own email; Mark as sent keeps it as sent,
@@ -201,6 +202,7 @@ export function FollowUpDraft({ f, send = false }: { f: FollowUp; send?: boolean
                   </Button>
                 </>
               )}
+              <TeachTaste source="pursuit" />
             </div>
           )}
           {!d.writing && d.failed && (

@@ -455,6 +455,7 @@ export const commitBrief = internalMutation({
       shingles,
       extractor: STYLE_EXTRACTOR_VERSION,
       brief,
+      reviewedTaste: undefined,
       example: undefined,
       pending: undefined,
       at: Date.now(),

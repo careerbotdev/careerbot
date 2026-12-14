@@ -16,7 +16,8 @@ import { jobsOfKind } from "./jobQueries";
 import { answersOf, appendEvent, sentOf, timelinePage, undoEvent, writeAnswers } from "./pursuitHistory";
 import { CLOSED_REASONS, type ClosedReason, DONE, isSent, PATHS, pathOf, PURSUIT_STATUSES, reachedOf, REMINDER_RULES, type ReminderRule, wentOut } from "./pursuitSteps";
 import { backgroundNarratives, countedRecord, goalsInWords } from "./recordContext";
-import { currentOf, forWriters, resumeShower, shownResume, storiesOf } from "./resume";
+import { aimOf, currentOf, forWriters, resumeShower, shownResume, storiesOf } from "./resume";
+import { tasteOf } from "./taste";
 import { syncSoon } from "./driveSoon";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
 
@@ -278,14 +279,16 @@ export const grounding = internalQuery({
     const resumeId = p.sent ? (p.sent.resumeId ?? null) : await resumeOf(ctx, p);
     const resume = p.sent ? ((await sentOf(ctx, p))?.resume ?? null) : resumeId ? await shownFor(ctx, p, resumeId) : null;
     const profile = await ctx.db.query("profiles").withIndex("by_workspace", (q) => q.eq("workspaceId", p.workspaceId)).unique();
+    const items = await countedRecord(ctx, p.workspaceId);
     return {
       workspaceId: p.workspaceId,
-      record: forWriters(await countedRecord(ctx, p.workspaceId)),
+      record: forWriters(items),
+      taste: await tasteOf(ctx, p.workspaceId),
+      aim: aimOf(items.directions.find((d) => d._id === p.directionId)),
       stories: await backgroundNarratives(ctx, p.workspaceId),
       // Their goals in their own words: framing, never evidence (resume.storiesText).
       goals: await goalsInWords(ctx, p.workspaceId),
       role: { title: saved?.title ?? p.title, company: p.company, companySummary: company?.details?.summary ?? null, location: (saved ?? posting)?.location ?? null, description: saved?.description ?? text?.clean ?? text?.text ?? null, open: !!posting },
-      direction: p.direction ?? null,
       resumeId,
       resume,
       name: profile?.name ?? null,

@@ -15,7 +15,12 @@ views {
 
   view screens {
     title 'Screens and what they call'
-    include person, careerbot.ui.*, careerbot.core.*, careerbot.ai.*, careerbot.pursue.*, careerbot.platform.keys, careerbot.platform.aiSettings, careerbot.platform.budgetsApi
+    include person, careerbot.ui.*
+    include careerbot.ui.* -> careerbot.core.*
+    include careerbot.ui.* -> careerbot.ai.*
+    include careerbot.ui.* -> careerbot.pursue.*
+    include careerbot.ui.* -> careerbot.platform.*
+    autoLayout LeftRight
   }
 
   view platform {
@@ -167,6 +172,18 @@ views {
     include careerbot.data.** -> careerbot.ai.followups
     include careerbot.ui.* -> careerbot.ai.followups
     include careerbot.core.* -> careerbot.ai.followups
+  }
+
+  view step_tasteSample of careerbot.ai.tasteSample {
+    title 'AI step: Read a writing sample'
+    include careerbot.ui.* -> careerbot.ai.tasteSample
+    include careerbot.ai.tasteSample -> careerbot.data.** where tag is #unreviewedInput with {
+      color red
+    }
+    include careerbot.ai.tasteSample -> careerbot.platform.metering
+    include careerbot.platform.jobs -> careerbot.data.tTasteSamples
+    include careerbot.core.tasteApi -> careerbot.data.tTasteSamples
+    include careerbot.core.tasteApi -> careerbot.data.tTastePreferences
   }
 
   view step_resume of careerbot.ai.resume {

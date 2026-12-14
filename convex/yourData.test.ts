@@ -249,6 +249,31 @@ test("operator totals are local: importing usage counts it once here and exporti
   expect(file.tables).not.toHaveProperty("adminTotals");
 });
 
+test("Taste travels with an account, but a staged sample and its job never travel with it", async () => {
+  const t = convexTest(schema, modules);
+  const a = await person(t, "Writer");
+  const b = await person(t, "Fresh copy");
+  const text = "Say who the work helped.";
+  const id = await a.as.mutation(api.taste.add, { source: "pursuit", text });
+  await a.as.mutation(api.taste.edit, { id, on: false });
+  await t.run(async (ctx) => {
+    const jobId = await ctx.db.insert("jobs", { workspaceId: a.w, kind: "taste", status: "paused", args: {} });
+    await ctx.db.insert("tasteSamples", { workspaceId: a.w, jobId, text: "Private example", label: "Private title", at: Date.now() });
+  });
+  const { bytes, zip } = await exportOf(t, a.as);
+  expect(await zip.file("Taste.md")!.async("string")).toContain(`- [ ] ${text}`);
+  const file = await fileIn(zip);
+  expect(JSON.stringify(file)).not.toContain("Private");
+  expect(file.tables.tasteSamples).toBeUndefined();
+  expect(file.tables.jobs ?? []).toEqual([]);
+  const preview = await choose(t, b.as, bytes);
+  await b.as.mutation(api.yourData.startImport, { importId: preview.id });
+  await settle(t);
+  expect(await b.as.query(api.taste.get, {})).toMatchObject({ preferences: [{ text, source: "pursuit", on: false }], sample: null });
+  const tooMany = { ...file, tables: { tastePreferences: Array(17).fill(file.tables.tastePreferences[0]) } };
+  expect(() => readExport(JSON.stringify(tooMany))).toThrow(/limits for writing preferences/);
+});
+
 test("a workspace exported and imported into a fresh one on another account holds the same data; keys stay behind", async () => {
   const t = convexTest(schema, modules);
   const a = await person(t, "Renata Alvarez");

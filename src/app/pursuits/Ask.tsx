@@ -17,6 +17,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
 import { aboutUsd } from "../costs";
+import { TeachTaste } from "../shell/TeachTaste";
 import { PausedRequest } from "./PausedRequest";
 import { day } from "./dates";
 import type { Pursuit } from "./words";
@@ -66,9 +67,10 @@ export function Ask({ pursuitId, saved }: { pursuitId: Id<"pursuits">; saved: Pu
           ) : (
             <div key={m.id} className="flex flex-col gap-2">
               <Text className="whitespace-pre-line">{m.text}</Text>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {lineSources(m, data.facts, data.stories).length > 0 && <BuiltOnPeek sources={lineSources(m, data.facts, data.stories)} />}
                 <span className="flex-1" />
+                <TeachTaste source="pursuit" />
                 {m.kept ? (
                   <StatusTag tone="good" icon="approve">
                     Kept

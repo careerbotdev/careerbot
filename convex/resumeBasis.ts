@@ -34,6 +34,8 @@ export const resumeBasis = v.object({
   voice: v.optional(v.string()),
   // The active style reference prompt fingerprint (styleReferenceRules.renderStyleBlock.mark); unset = no style ref.
   style: v.optional(v.string()),
+  // Fingerprint only: no active preferences is the same as a version from before Taste.
+  taste: v.optional(v.string()),
 });
 
 export type Basis = Infer<typeof resumeBasis>;
@@ -60,6 +62,8 @@ export function markOf(content: unknown): string {
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
+
+export const tasteMark = (preferences: string[]) => preferences.length ? markOf(preferences) : undefined;
 
 type RoleIn = {
   _id: ItemId;
@@ -93,12 +97,14 @@ export function basisOf(
   voice?: Voice,
   stories?: { id: Id<"narratives">; version: number }[],
   style?: string,
+  taste?: string,
 ): Basis {
   return {
     ...(length ? { length } : {}),
     ...(placement ? { placement } : {}),
     ...(voice ? { voice } : {}),
     ...(style ? { style } : {}),
+    ...(taste ? { taste } : {}),
     roles: items.roles.map((r) => {
       const d = r.data;
       return { id: r._id, mark: markOf([d.employer, d.title, d.alternateTitles, d.start, d.end, d.location, d.skills, d.tools, d.break, d.reason]) };
@@ -138,6 +144,7 @@ export type Changes = {
   voice: Voice | null;
   // Whether the active style reference (or its enabled traits) changed since this resume was written.
   style: boolean;
+  taste: boolean;
 };
 
 function compare<I>(before: { id: I; mark: string }[], now: { id: I; mark: string }[]) {
@@ -195,11 +202,12 @@ export function changesSince(before: Basis, now: Basis): Changes {
     placement: placementChanges(before.placement, now.placement),
     voice: (now.voice ?? DEFAULT_VOICE) !== (before.voice ?? DEFAULT_VOICE) ? ((now.voice ?? DEFAULT_VOICE) as Voice) : null,
     style: (now.style ?? "") !== (before.style ?? ""),
+    taste: now.taste !== before.taste,
   };
 }
 
 export const hasChanges = (c: Changes) =>
-  c.direction || !!c.length || !!c.voice || c.style || c.placement.length > 0 || [c.stories, c.projects, c.education, c.roles, c.insights, c.skills].some((group) => Object.values(group).some((ids) => ids.length > 0));
+  c.direction || !!c.length || !!c.voice || c.style || c.taste || c.placement.length > 0 || [c.stories, c.projects, c.education, c.roles, c.insights, c.skills].some((group) => Object.values(group).some((ids) => ids.length > 0));
 
 function placementChanges(before: Placed[] | undefined, now: Placed[] | undefined): Changes["placement"] {
   if (!before || !now) return [];
@@ -261,6 +269,7 @@ export function describeChanges(c: Changes, labels: Labels): string {
   }
   if (c.voice) parts.push(`voice changed to ${c.voice.charAt(0).toUpperCase()}${c.voice.slice(1)}`);
   if (c.style) parts.push("style reference changed");
+  if (c.taste) parts.push("writing preferences changed");
   const text = parts.join(", ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

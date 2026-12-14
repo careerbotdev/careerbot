@@ -76,6 +76,13 @@
     "width": 679,
     "height": 640
   },
+  "taste": {
+    "story": "screens-taste--populated",
+    "source": "src/app/goals/taste/Taste.stories.tsx",
+    "export": "Populated",
+    "width": 1000,
+    "height": 770
+  },
   "role": {
     "story": "screens-pursuits--role",
     "source": "src/app/pursuits/Pursuits.stories.tsx",

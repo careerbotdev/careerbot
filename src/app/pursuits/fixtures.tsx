@@ -15,6 +15,7 @@ import {
 } from "../../../convex/pursuitSteps";
 import type { ResumeDoc, StorySource } from "../../../convex/resumeDoc";
 import { answer, type Answers } from "../storyConvex";
+import { tasteFixtures } from "../goals/taste/fixtures";
 
 // Fixture data for the Pursuits stories: Orchard Forecasting's demand-planning role not started, eight pursuits under
 // way (Meridian Coldchain's follow-up due, Loadstar's panel, Parcelpoint's offer, Lumen Planning's answers, Kestrel,
@@ -1396,6 +1397,7 @@ export function pursuitsFixtures({
   };
 
   return {
+    ...tasteFixtures(),
     ...answer(api.pursuits.list, () => ({
       rules: { followUp: true, prepare: true, stale: true },
       pursuits: seeds
@@ -1529,6 +1531,7 @@ export function pursuitsFixtures({
               {
                 id: `res-${s.key}` as Id<"resumes">,
                 doc: DOC,
+                editorialNote: "I put the rollout first to show how you get planners using new software, not just how you build it.",
                 layout: null,
                 postingTitles: {},
                 posting: s.title,
@@ -1683,6 +1686,7 @@ export function pursuitsFixtures({
       resumeBulletRewrite: null,
       voiceExample: null,
       styleReference: null,
+      tasteSample: null,
       styleExample: null,
       goals: null,
       limitRule: null,

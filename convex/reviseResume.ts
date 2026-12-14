@@ -10,7 +10,8 @@ import { addNarrative } from "./narratives";
 import { titleOf } from "./storyAdditions";
 import { backgroundNarratives, claimSources, countedRecord, goalsInWords, workPassages } from "./recordContext";
 import { factsOn } from "./factsSwitch";
-import { basisOf, resumeBasis } from "./resumeBasis";
+import { basisOf, resumeBasis, tasteMark } from "./resumeBasis";
+import { tasteOf } from "./taste";
 import {
   type BulletScope,
   cleanDoc,
@@ -29,7 +30,9 @@ import {
   checkDraft,
   currentOf,
   DOC_SCHEMA,
+  editorialNoteOf,
   forWriters,
+  learnedFrom,
   NO_STORIES,
   noPartDrafts,
   settingsOf,
@@ -41,7 +44,7 @@ import {
   writing,
 } from "./resume";
 import { syncSoon } from "./driveSoon";
-import { PLAIN_LANGUAGE, resumeStyle, STORIES } from "./writingGuides";
+import { draftMessages, PLAIN_LANGUAGE, resumeStyle, STORIES } from "./writingGuides";
 import { resolveStyle } from "./styleReferences";
 import { findReferenceOverlaps } from "./styleReferenceRules";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
@@ -57,21 +60,22 @@ const SYSTEM = (style: string) => `You revise someone's resume in conversation w
 Apply what they asked for in their latest message across the whole resume (summary, Highlights, Experience, Projects, Skills) while keeping everything else they didn't ask to change strong and coherent.
 Write only from what their stories and approved record show; never invent a claim, number, tool, title or outcome. Every claim in the summary, Highlights and every bullet must quote the exact passages of their stories it rests on.
 
-If their latest message tells you something new about themselves that their stories and approved record do not already contain (a metric, project, accomplishment, skill or role detail), list each such item in "learned" in their own words. Do not put unverified new claims into the resume yet — tell them in "reply" that you saved what they shared as a note in their stories so they can include it in the next revision.
+If their latest message tells you something new about themselves that their stories and approved record do not already contain (a metric, project, accomplishment, skill or role detail), list each such item in "learned" as an exact passage copied from that message alone. Do not put unverified new claims into the resume yet — tell them in "reply" that you saved what they shared as a note in their stories so they can include it in the next revision.
 
 In "reply", briefly explain what you changed (2–4 concise sentences, plain language, no markdown headings).
 
 ${style}
 ${PLAIN_LANGUAGE}
 
-Reply with JSON only: {"reply": "...", "resume": <the full revised resume in the shape below>, "learned": ["..."]}.
-${DOC_SPEC.replace("Reply with JSON only, in this shape:", "Resume shape:")}`;
+Reply with JSON only: {"reply": "...", "resume": <the full revised resume in the shape below>, "editorialNote": "...", "learned": ["..."]}.
+${DOC_SPEC}`;
 
 export const REVISE_SCHEMA: ReplySchema = {
   name: "revise_resume",
   schema: strictObject({
     reply: string,
     resume: DOC_SCHEMA,
+    editorialNote: string,
     learned: strings,
   }),
 };
@@ -196,8 +200,10 @@ export const inputs = internalQuery({
     const earlier = all.slice(Math.max(0, at - 12), at).map((m) => ({ from: m.from === "you" ? "them" : "you", text: m.text }));
     const shown = present(base.doc as ResumeDoc, { roles: settings?.roles ?? [], projects: settings?.projects ?? [], skills: settings?.skills ?? [] }, base.layout);
     const style = await resolveStyle(ctx, workspaceId, directionId);
+    const taste = await tasteOf(ctx, workspaceId);
     return {
       record,
+      taste,
       direction,
       length,
       voice,
@@ -209,7 +215,7 @@ export const inputs = internalQuery({
       shown,
       earlier,
       latest: latest.text,
-      writtenFrom: basisOf(items, d, length, placement, voice, stories, style.mark),
+      writtenFrom: basisOf(items, d, length, placement, voice, stories, style.mark, tasteMark(taste)),
     };
   },
 });
@@ -222,13 +228,14 @@ export const save = internalMutation({
     directionId: v.optional(v.id("items")),
     reply: v.string(),
     doc: resumeDoc,
+    editorialNote: v.optional(v.string()),
     writtenFrom: resumeBasis,
     styleOverlaps: v.optional(v.array(v.string())),
     model: v.string(),
     learned: v.boolean(),
     about: v.optional(v.string()),
   },
-  handler: async (ctx, { workspaceId, runId, messageId, directionId, reply, doc, writtenFrom, styleOverlaps, model, learned, about }) => {
+  handler: async (ctx, { workspaceId, runId, messageId, directionId, reply, doc, editorialNote, writtenFrom, styleOverlaps, model, learned, about }) => {
     if (await ctx.db.query("resumeMessages").withIndex("by_run", (q) => q.eq("runId", runId)).first()) return null;
     const msg = await ctx.db.get(messageId);
     if (!msg || msg.workspaceId !== workspaceId) return null;
@@ -251,6 +258,7 @@ export const save = internalMutation({
       workspaceId,
       runId,
       doc,
+      ...(editorialNote ? { editorialNote } : {}),
       writtenFrom,
       ...(styleOverlaps?.length ? { styleOverlaps } : {}),
       toReview: true,
@@ -300,29 +308,23 @@ export async function runRevise(ctx: ActionCtx, job: Doc<"jobs">) {
     insights: input.record.insights.map((i) => i.text),
   });
   const highlightsNote = input.hideHighlights ? ' Highlights are hidden for this resume: return "highlights": [] and keep those results under their roles.' : "";
-  const reply = await chatJson<{ reply?: unknown; resume?: unknown; learned?: unknown }>(ctx, {
+  const reply = await chatJson<{ reply?: unknown; resume?: unknown; editorialNote?: unknown; learned?: unknown }>(ctx, {
     workspaceId: job.workspaceId,
     purpose: "resume revise",
     model: choice.model,
     reasoning: choice.reasoning,
     maxTokens: LONG_REPLY_TOKENS,
     schema: REVISE_SCHEMA,
-    messages: [
-      {
-        role: "system",
-        content: `${SYSTEM(resumeStyle(input.voice, input.styleBlock))}\n\nLength: ${LENGTH_NOTE[input.length]} Skills: the strongest 12 to 20 approved ones.${highlightsNote}\n\n${STORIES}`,
-      },
-      {
-        role: "user",
-        content:
-          `${input.direction ? `The direction and its approved positioning:\n${JSON.stringify(input.direction)}\n\n` : ""}` +
-          `The current resume draft to revise:\n${JSON.stringify(input.shown)}\n\n` +
-          `Their approved record:\n${recordText}\n\n` +
-          `${storiesText(input.stories, input.goals)}\n\n` +
-          `Conversation so far:\n${JSON.stringify(input.earlier)}\n\n` +
-          `Their latest message:\n${input.latest}`,
-      },
-    ],
+    messages: draftMessages(
+      input,
+      `${SYSTEM(resumeStyle(input.voice, input.styleBlock))}\n\nLength: ${LENGTH_NOTE[input.length]} Skills: the strongest 12 to 20 approved ones.${highlightsNote}\n\n${STORIES}`,
+      `${input.direction ? `The direction and its approved positioning:\n${JSON.stringify(input.direction)}\n\n` : ""}` +
+        `The current resume draft to revise:\n${JSON.stringify(input.shown)}\n\n` +
+        `Their approved record:\n${recordText}\n\n` +
+        `${storiesText(input.stories, input.goals)}\n\n` +
+        `Conversation so far:\n${JSON.stringify(input.earlier)}\n\n` +
+        `Their latest message:\n${input.latest}`,
+    ),
   });
   const out = reply.out;
   const text = typeof out.reply === "string" ? out.reply.trim() : "";
@@ -332,8 +334,8 @@ export async function runRevise(ctx: ActionCtx, job: Doc<"jobs">) {
   const doc = raw ? cleanDoc(raw, cite, input.record.roles, input.record.projects, skills, input.record.education) : null;
   if (doc?.summary && raw) doc.summarySources = claimSources(input.stories, raw.summaryQuotes, { text: doc.summary });
   if (!text || !doc) throw new Error("The model's reply wasn't a valid revision. Try again.");
-  const told = (Array.isArray(out.learned) ? out.learned : []).filter((x): x is string => typeof x === "string" && !!x.trim());
-  const learned = told.length > 0;
+  const about = learnedFrom(input.latest, out.learned);
+  const learned = !!about;
   const styleOverlaps = input.styleAudit
     ? findReferenceOverlaps(
         [doc.summary, ...(doc.highlights ?? []).map((b) => b.text), ...doc.experience.flatMap((e) => e.bullets.map((b) => b.text)), ...(doc.projects ?? []).flatMap((p) => p.bullets.map((b) => b.text))].join("\n"),
@@ -349,11 +351,12 @@ export async function runRevise(ctx: ActionCtx, job: Doc<"jobs">) {
     directionId,
     reply: text,
     doc,
+    editorialNote: editorialNoteOf(out.editorialNote, input.taste),
     writtenFrom: input.writtenFrom,
     ...(styleOverlaps.length ? { styleOverlaps } : {}),
     model: reply.model ?? choice.model,
     learned,
-    ...(learned ? { about: told[0] } : {}),
+    ...(about ? { about } : {}),
   });
   return { proposedId, learned, costUsd: reply.costUsd, model: reply.model };
 }

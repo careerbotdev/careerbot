@@ -11,9 +11,9 @@ import { type ChatReply, chatJson, LONG_REPLY_TOKENS } from "./metering";
 import { boolean, listOf, type ReplySchema, replyOf, string, strictObject, strings } from "./replyJson";
 import { internalAt } from "./internalMove";
 import { isSkill, type ItemOf, itemsOf, liveDirection, recordRedirect, SKILL_KINDS, skillsOf } from "./itemShapes";
-import { backgroundNarratives, citedIn, claimSources, type CountedRecord, counted, countedRecord, evidenceOf, FACTS_OFF, goalsInWords, recordOf, requireCurrent, sourceCheck, STORY_QUOTES, type ToldStory, workPassages } from "./recordContext";
+import { backgroundNarratives, citedIn, claimSources, type CountedRecord, counted, countedRecord, evidenceOf, FACTS_OFF, goalsInWords, passageIn, recordOf, requireCurrent, sourceCheck, STORY_QUOTES, type ToldStory, workPassages } from "./recordContext";
 import { factsOn } from "./factsSwitch";
-import { type Basis, basisOf, type Changes, changesSince, describeChanges, followMerges, hasChanges, type Labels, markOf, resumeBasis } from "./resumeBasis";
+import { type Basis, basisOf, type Changes, changesSince, describeChanges, followMerges, hasChanges, type Labels, markOf, resumeBasis, tasteMark } from "./resumeBasis";
 import { entriesOf, entryWith, type FactStatus, lineFlags, partRevision, versionChanges, wordingRevision } from "./resumeHistory";
 import {
   arrange,
@@ -63,7 +63,8 @@ import { placementOf, writerRecord } from "./resumePlacement";
 import { connections } from "./sameWork";
 import { dayOf, tally } from "./tallies";
 import { reach } from "./funnel";
-import { DEFAULT_VOICE, DOCUMENT_HONESTY, guidanceOf, PLAIN_LANGUAGE, resumeStyle, type Voice, VOICES, voiceLevel, STORIES } from "./writingGuides";
+import { DEFAULT_VOICE, DOCUMENT_HONESTY, draftMessages, guidanceOf, PLAIN_LANGUAGE, resumeStyle, type Voice, VOICES, voiceLevel, STORIES } from "./writingGuides";
+import { tasteOf } from "./taste";
 import { resolveStyle } from "./styleReferences";
 import { findReferenceOverlaps, type StyleBlock } from "./styleReferenceRules";
 import { syncSoon } from "./driveSoon";
@@ -94,6 +95,7 @@ It's a resume a hiring manager takes in within about two minutes, not the whole 
 ${style}
 ${PLAIN_LANGUAGE}
 
+Reply with JSON only: {"resume": <the resume in the shape below>, "editorialNote": "..."}.
 ${DOC_SPEC}`;
 
 // A direction resume: the same record, aimed at one kind of work.
@@ -108,6 +110,7 @@ When this direction is a change from the work their past titles show (a move the
 ${style}
 ${PLAIN_LANGUAGE}
 
+Reply with JSON only: {"resume": <the resume in the shape below>, "editorialNote": "..."}.
 ${DOC_SPEC}`;
 
 // Writing for a role at the company they work at now: colleagues read it, who know the company and can check it.
@@ -132,8 +135,8 @@ And suggest a title per role (not career breaks) for this posting: a title what 
 ${style}
 ${PLAIN_LANGUAGE}
 
-Reply with JSON only: {"resume": <the resume in the shape below>, "requirements": [{"requirement": "...", "strength": "...", "quotes": [{"story": "...", "quote": "..."}], "note": "..."}], "titles": [{"roleKey": "...", "title": "..."}]}.
-${DOC_SPEC.replace("Reply with JSON only, in this shape:", "Resume shape:")}`;
+Reply with JSON only: {"resume": <the resume in the shape below>, "editorialNote": "...", "requirements": [{"requirement": "...", "strength": "...", "quotes": [{"story": "...", "quote": "..."}], "note": "..."}], "titles": [{"roleKey": "...", "title": "..."}]}.
+${DOC_SPEC}`;
 
 // DOC_SPEC's shape as a schema (structured output, metering.chat), and a tailored reply's around it.
 const bullets = listOf({ text: string, quotes: STORY_QUOTES });
@@ -145,11 +148,12 @@ export const DOC_SCHEMA = strictObject({
   projects: listOf({ projectKey: string, bullets }),
   skills: listOf({ group: string, items: strings }),
 });
-const RESUME_SCHEMA: ReplySchema = { name: "resume", schema: DOC_SCHEMA };
+const RESUME_SCHEMA: ReplySchema = { name: "resume", schema: strictObject({ resume: DOC_SCHEMA, editorialNote: string }) };
 const TAILORED_SCHEMA: ReplySchema = {
   name: "tailored_resume",
   schema: strictObject({
     resume: DOC_SCHEMA,
+    editorialNote: string,
     requirements: listOf({ requirement: string, strength: { type: "string", enum: ["strong", "partial", "thin"] }, quotes: STORY_QUOTES, note: string }),
     titles: listOf({ roleKey: string, title: string }),
   }),
@@ -324,8 +328,10 @@ export const inputs = internalQuery({
         })
       : [];
     const style = await resolveStyle(ctx, workspaceId, directionId);
+    const taste = await tasteOf(ctx, workspaceId);
     return {
       record,
+      taste,
       direction,
       length,
       voice,
@@ -333,7 +339,7 @@ export const inputs = internalQuery({
       styleAudit: style.block && style.ref ? { shingles: style.ref.shingles, salt: style.ref.salt } : null,
       hideHighlights,
       evidence,
-      writtenFrom: basisOf(items, d, length, placement, voice, stories, style.mark),
+      writtenFrom: basisOf(items, d, length, placement, voice, stories, style.mark, tasteMark(taste)),
       // The lines they pinned on the current version, each with the passages it rests on: the writer keeps them.
       pinned: (current?.layout?.bullets ?? []).flatMap((pin) => {
         if (pin.state !== "pinned" || !current?.doc) return [];
@@ -366,6 +372,7 @@ export const save = internalMutation({
     workspaceId: v.id("workspaces"),
     runId: v.id("jobs"),
     doc: resumeDoc,
+    editorialNote: v.optional(v.string()),
     writtenFrom: v.optional(resumeBasis),
     toReview: v.optional(v.literal(true)),
     model: v.string(),
@@ -438,6 +445,33 @@ export async function checkDraft(ctx: QueryCtx, workspaceId: Id<"workspaces">, d
 const quotesOf = (sources: StorySource[] | undefined) => (sources ?? []).flatMap((s) => s.quotes.map((quote) => ({ story: String(s.narrativeId), quote })));
 // A line's sources and facts, carried onto a choice made on it (a pin, a hide, its place in the order).
 const citesOf = (b: Pick<Bullet, "factIds" | "sources">) => ({ factIds: b.factIds, ...(b.sources?.length ? { sources: b.sources } : {}) });
+
+// A writer working on a smaller piece still needs to know which direction wins over general preferences.
+export function aimOf(d: Doc<"items"> | null | undefined) {
+  if (d?.kind !== "direction" || d.status !== "approved") return null;
+  const detail = d.data.detailStatus === "approved" ? d.data.detail : null;
+  return { name: d.data.name, ...(detail ? { positioning: detail.positioning, vocabulary: detail.vocabulary } : {}) };
+}
+
+// In a mixed writing/conversation turn, only words from their actual message can start a new story.
+export function learnedFrom(message: string, learned: unknown) {
+  if (Array.isArray(learned)) {
+    for (const item of learned) {
+      if (typeof item !== "string") continue;
+      const passage = passageIn(message, item);
+      if (passage) return passage;
+    }
+  }
+  return null;
+}
+
+// Never put review copy in the document. If the writer quoted a preference, omit the note.
+export function editorialNoteOf(raw: unknown, taste: string[]) {
+  if (typeof raw !== "string") return;
+  const note = raw.replace(/\s+/g, " ").trim();
+  if (!note || note.length > 240 || taste.some((text) => passageIn(note, text))) return;
+  return note;
+}
 
 // The approved record as every writer reads it: everything but facts. Their stories are what they write from.
 export function forWriters(items: CountedRecord) {
@@ -1099,8 +1133,8 @@ export const oneLineInputs = internalQuery({
       resume: toPlain(present(resume.doc, resume.layout)),
       // What the resume is aimed at: its direction (with its approved positioning and vocabulary), the posting a
       // tailored one was written for, and whether that's at the company they work at now.
-      direction: d?.kind === "direction" ? d.data.name : null,
-      aim: d?.kind === "direction" && d.status === "approved" && d.data.detailStatus === "approved" && d.data.detail ? { positioning: d.data.detail.positioning, vocabulary: d.data.detail.vocabulary } : null,
+      aim: aimOf(d),
+      taste: await tasteOf(ctx, workspaceId),
       posting: r.posting ?? null,
       internalMove: r.postingId ? !!(await internalAt(ctx, workspaceId, r.postingId)) : false,
       fact: { id: String(fact._id), text: fact.data.text ?? "" },
@@ -1162,10 +1196,11 @@ async function writeOneLine(ctx: ActionCtx, job: Doc<"jobs">, { resumeId, factId
     model: choice.model,
     reasoning: choice.reasoning,
     schema: ONE_LINE_SCHEMA,
-    messages: [
-      { role: "system", content: `${ONE_LINE(resumeStyle(voice, styleBlock))}${input.internalMove ? `\n\n${COLLEAGUES}` : ""}${input.stories.length ? `\n\n${FACT_STORY}` : ""}` },
-      { role: "user", content: `${input.direction ? `This resume is aimed at: ${input.direction}${input.aim ? `\n${JSON.stringify(input.aim)}` : ""}\n\n` : ""}${input.posting ? `The posting it's tailored to:\n${input.posting}\n\n` : ""}The resume as it stands:\n${input.resume}\n\nThe line goes under ${input.entry}. The approved fact:\n${input.fact.text}${input.stories.length ? `\n\n${storiesText(input.stories)}` : ""}` },
-    ],
+    messages: draftMessages(
+      input,
+      `${ONE_LINE(resumeStyle(voice, styleBlock))}${input.internalMove ? `\n\n${COLLEAGUES}` : ""}${input.stories.length ? `\n\n${FACT_STORY}` : ""}`,
+      `${input.posting ? `The posting it's tailored to:\n${input.posting}\n\n` : ""}The resume as it stands:\n${input.resume}\n\nThe line goes under ${input.entry}. The approved fact:\n${input.fact.text}${input.stories.length ? `\n\n${storiesText(input.stories)}` : ""}`,
+    ),
   });
   const text = typeof reply.out.text === "string" ? reply.out.text.replace(/\s+/g, " ").trim() : "";
   if (!text) throw new Error("The model's reply had no line. Try again.");
@@ -1330,6 +1365,7 @@ export const partInputs = internalQuery({
       posting: r.posting ?? null,
       voice: voiceOf(await settingsOf(ctx, workspaceId), r.directionId).voice,
       styleBlock: (await resolveStyle(ctx, workspaceId, r.directionId)).block,
+      taste: await tasteOf(ctx, workspaceId),
     };
   },
 });
@@ -1338,15 +1374,16 @@ async function writePart(ctx: ActionCtx, job: Doc<"jobs">, target: NonNullable<R
   const { resumeId, ...at } = target;
   const input = await ctx.runQuery(internal.resume.partInputs, { workspaceId: job.workspaceId, id: resumeId, runId: job._id, ...at });
   const choice = await modelFor(ctx, job.workspaceId, "resume");
-  const { styleBlock, ...modelInput } = input;
+  const { styleBlock, taste, ...modelInput } = input;
   const reply = await chatJson<{ text: string; quotes: unknown; changedClaim: boolean }>(ctx, {
     workspaceId: job.workspaceId, purpose: target.text === undefined ? "resume summary rewrite" : "resume line rewrite",
     model: choice.model, reasoning: choice.reasoning,
     schema: { name: "resume_rewrite", schema: strictObject({ text: string, quotes: STORY_QUOTES, changedClaim: boolean }) },
-    messages: [
-      { role: "system", content: `Rewrite only ${target.text === undefined ? "the summary" : "the selected bullet for its original roleKey or projectKey, even if folded"}. Keep the meaning; correct it where the current stories differ. The surrounding resume, guidance, posting and positioning are context, not evidence. Quote each assertion from the current stories, with its subject, scope, estimates, numbers and signs. Preserve a team's role and the person's actual part. Set changedClaim true for any new or changed assertion, including ownership, certainty or outcome. ${STORIES} ${resumeStyle(input.voice, styleBlock)}\n${PLAIN_LANGUAGE}\nReply with JSON only: {"text":"the new wording","quotes":[{"story":"id","quote":"exact passage"}],"changedClaim":false}.` },
-      { role: "user", content: JSON.stringify(modelInput) + guidanceOf(note) },
-    ],
+    messages: draftMessages(
+      { taste },
+      `Rewrite only ${target.text === undefined ? "the summary" : "the selected bullet for its original roleKey or projectKey, even if folded"}. Keep the meaning; correct it where the current stories differ. The surrounding resume, guidance, posting and positioning are context, not evidence. Quote each assertion from the current stories, with its subject, scope, estimates, numbers and signs. Preserve a team's role and the person's actual part. Set changedClaim true for any new or changed assertion, including ownership, certainty or outcome. ${STORIES} ${resumeStyle(input.voice, styleBlock)}\n${PLAIN_LANGUAGE}\nReply with JSON only: {"text":"the new wording","quotes":[{"story":"id","quote":"exact passage"}],"changedClaim":false}.`,
+      JSON.stringify(modelInput) + guidanceOf(note),
+    ),
   });
   if (!reply.out.text?.trim()) throw new Error("No wording was returned. Try again.");
   const sources = claimSources(input.stories, reply.out.quotes, { text: reply.out.text, at: target });
@@ -1497,7 +1534,7 @@ async function writeResume(ctx: ActionCtx, job: Doc<"jobs">, { directionId, post
     return { ...tailored, costUsd: first.costUsd + tailored.costUsd };
   }
   const choice = await modelFor(ctx, job.workspaceId, "resume");
-  const { doc, requirements, postingTitles, reply } = await draftResume(ctx, job.workspaceId, inputs, { directionId, posting, note }, choice);
+  const { doc, editorialNote, requirements, postingTitles, reply } = await draftResume(ctx, job.workspaceId, inputs, { directionId, posting, note }, choice);
   const styleOverlaps = inputs.styleAudit
     ? findReferenceOverlaps(toPlain(doc), inputs.styleAudit.shingles, inputs.styleAudit.salt, stories.map((s) => s.body).join("\n"))
     : [];
@@ -1507,6 +1544,7 @@ async function writeResume(ctx: ActionCtx, job: Doc<"jobs">, { directionId, post
     workspaceId: job.workspaceId,
     runId: job._id,
     doc,
+    editorialNote,
     ...kept,
     model: reply.model ?? choice.model,
     directionId,
@@ -1524,7 +1562,7 @@ export const NO_STORIES = "Tell your story first; the resume is written from you
 
 type ResumeInputs = FunctionReturnType<typeof internal.resume.inputs>;
 // A resume as one call wrote it, read into a structured doc (with, for a posting, the requirements map and titles).
-export type ResumeDraft = { doc: ResumeDoc; requirements?: Req[]; postingTitles?: { roleKey: string; title: string }[]; reply: ChatReply };
+export type ResumeDraft = { doc: ResumeDoc; editorialNote?: string; requirements?: Req[]; postingTitles?: { roleKey: string; title: string }[]; reply: ChatReply };
 
 // Operator-only: write again what a resume was written for (its direction, and its posting when it's tailored) without
 // saving anything, to judge prompt and model changes on real data. Spends the workspace's AI budget like any write.
@@ -1567,7 +1605,7 @@ export async function draftBaseResume(ctx: ActionCtx, workspaceId: Id<"workspace
 async function draftResume(
   ctx: ActionCtx,
   workspaceId: Id<"workspaces">,
-  { record, direction, length, voice, styleBlock, hideHighlights, directionResume, pinned, evidence, internalMove, stories, goals }: ResumeInputs,
+  { record, direction, length, voice, styleBlock, taste, hideHighlights, directionResume, pinned, evidence, internalMove, stories, goals }: ResumeInputs,
   { directionId, posting, note }: { directionId?: Id<"items">; posting?: string; note?: string },
   choice: ModelChoice,
   purpose?: string,
@@ -1598,18 +1636,15 @@ async function draftResume(
     reasoning: choice.reasoning,
     maxTokens: LONG_REPLY_TOKENS,
     schema: posting ? TAILORED_SCHEMA : RESUME_SCHEMA,
-    messages: [
-      { role: "system", content: `${(posting ? TAILOR : directionId ? DIRECTION : SYSTEM)(resumeStyle(voice, styleBlock))}\n\nLength${posting ? " (at most: it's no longer than the direction resume)" : ""}: ${LENGTH_TARGET[length]} Skills: the strongest 12 to 20 approved ones.${highlightsNote}${posting && internalMove ? `\n\n${INTERNAL_MOVE(internalMove.roleKeys)}` : ""}\n\n${STORIES}` },
-      {
-        role: "user",
-        content:
-          (posting
-            ? `Their direction resume (start from this):\n${JSON.stringify(directionResume)}\n\nThe direction:\n${JSON.stringify(direction)}\n\nTheir approved record:\n${recordText}\n\nThe job posting:\n${posting}`
-            : directionId
-              ? `The direction and its approved positioning:\n${JSON.stringify(direction)}\n\nTheir approved record:\n${recordText}`
-              : `Their approved record:\n${recordText}`) + `\n\n${storiesText(stories, goals)}` + pinnedNote + evidenceNote + guidanceOf(note),
-      },
-    ],
+    messages: draftMessages(
+      { taste },
+      `${(posting ? TAILOR : directionId ? DIRECTION : SYSTEM)(resumeStyle(voice, styleBlock))}\n\nLength${posting ? " (at most: it's no longer than the direction resume)" : ""}: ${LENGTH_TARGET[length]} Skills: the strongest 12 to 20 approved ones.${highlightsNote}${posting && internalMove ? `\n\n${INTERNAL_MOVE(internalMove.roleKeys)}` : ""}\n\n${STORIES}`,
+      (posting
+        ? `Their direction resume (start from this):\n${JSON.stringify(directionResume)}\n\nThe direction:\n${JSON.stringify(direction)}\n\nTheir approved record:\n${recordText}\n\nThe job posting:\n${posting}`
+        : directionId
+          ? `The direction and its approved positioning:\n${JSON.stringify(direction)}\n\nTheir approved record:\n${recordText}`
+          : `Their approved record:\n${recordText}`) + `\n\n${storiesText(stories, goals)}` + pinnedNote + evidenceNote + guidanceOf(note),
+    ),
   });
   const cite = (quotes: unknown, at?: At, text?: string) => workPassages(stories, quotes, at, text);
   const out = reply.out;
@@ -1646,7 +1681,7 @@ async function draftResume(
         return role && first && title && !internalMove?.roleKeys.includes(roleKey) && title.toLowerCase() !== resumeTitle(role)?.text.toLowerCase() ? [{ roleKey, title }] : [];
       })
     : undefined;
-  return { doc, requirements, postingTitles, reply };
+  return { doc, editorialNote: editorialNoteOf(out.editorialNote, taste), requirements, postingTitles, reply };
 }
 
 // What showing resumes reads: their stories by id (title and kind, for each line's Built on) and the approved facts
@@ -1748,6 +1783,7 @@ async function tailoredOf(ctx: QueryCtx, r: Doc<"resumes">, doc: ResumeDoc | und
   return {
     id: r._id,
     doc: doc ?? null,
+    ...(r.editorialNote ? { editorialNote: r.editorialNote } : {}),
     layout: r.layout ? withoutGoneSkills(currentChecks(r.layout, now), liveSkills) : null,
     postingTitles: Object.fromEntries((r.postingTitles ?? []).map((t) => [t.roleKey, t.title])),
     posting: r.posting!,
@@ -1847,6 +1883,7 @@ export const list = query({
         return {
           id: r._id,
           doc,
+          ...(r.editorialNote ? { editorialNote: r.editorialNote } : {}),
           layout,
           text: r.text ?? (doc ? toPlain(present(doc, settings, layout)) : ""),
           // How much it was written from; unknown for versions from before that was kept.
@@ -1949,10 +1986,11 @@ async function pending(ctx: QueryCtx, workspaceId: Id<"workspaces">, items: Coun
   const shown = check ? await shownWith(ctx, workspaceId, check) : null;
   const liveSkills = check ? (await pickableSkills(ctx, workspaceId, check)).liveSkills : null;
   const out: Pending[] = [];
+  const taste = tasteMark(await tasteOf(ctx, workspaceId));
   for (const { target, direction } of targets) {
     const { current, waiting } = await versionsOf(ctx, workspaceId, target.directionId);
     const style = await resolveStyle(ctx, workspaceId, target.directionId);
-    const now = basisOf(items, direction, lengthOf(settings, target.directionId).length, placementFor(items, settings, current, !target.directionId), voiceOf(settings, target.directionId).voice, stories, style.mark);
+    const now = basisOf(items, direction, lengthOf(settings, target.directionId).length, placementFor(items, settings, current, !target.directionId), voiceOf(settings, target.directionId).voice, stories, style.mark, taste);
     const entry = { target, writing: running.some((j) => writes(j, target.directionId)) };
     if (waiting) {
       // What the waiting version picked up since the current one, and how it reads.
@@ -2020,6 +2058,8 @@ export async function updatesOf(ctx: QueryCtx, workspaceId: Id<"workspaces">, re
     ...entry,
     summary: changes && hasChanges(changes) ? describeChanges(changes, labels) : null,
     voiceOnly: !!changes?.voice && !hasChanges({ ...changes, voice: null }),
+    // Changing how to write isn't new material for Add what's new.
+    ...(changes && (changes.taste || changes.style) && !hasChanges({ ...changes, taste: false, voice: null, style: false }) ? { writingOnly: true } : {}),
   }));
 }
 
@@ -2055,6 +2095,7 @@ export const overview = query({
         state,
         summary: u?.summary ?? null,
         voiceOnly: u?.state === "changed" && u.voiceOnly,
+        ...(u?.state === "changed" && u.writingOnly ? { writingOnly: true } : {}),
         versionId: u?.state === "review" ? (u.versionId ?? null) : null,
         writing: running.some((j) => writes(j, directionId)),
         blocked: d && d.data.detailStatus !== "approved" ? "Approve this direction's positioning first." : null,
@@ -2326,6 +2367,7 @@ export const version = query({
       current: r.posting !== undefined || (await currentOf(ctx, workspaceId, r.directionId))?._id === id,
       waiting: !!r.toReview,
       doc,
+      ...(r.editorialNote ? { editorialNote: r.editorialNote } : {}),
       written,
       layout,
       stories,
@@ -2510,7 +2552,7 @@ export const linesInputs = internalQuery({
     const voice = (found.current.writtenFrom?.voice as Voice | undefined) ?? DEFAULT_VOICE;
     const styleBlock = found.current.writtenFrom?.style ? (await resolveStyle(ctx, workspaceId, directionId)).block : null;
     const stories = (await backgroundNarratives(ctx, workspaceId)).filter((s) => found.facts.some((f) => f.sources.some((x) => x.narrativeId === s.id)));
-    return { versionId: found.current._id, doc: found.doc, direction: found.direction?.data.name ?? null, basis: found.now, facts, voice, styleBlock, stories };
+    return { versionId: found.current._id, doc: found.doc, aim: aimOf(found.direction), taste: await tasteOf(ctx, workspaceId), basis: found.now, facts, voice, styleBlock, stories };
   },
 });
 
@@ -2530,13 +2572,11 @@ async function writeLines(ctx: ActionCtx, job: Doc<"jobs">, directionId: Id<"ite
     model: choice.model,
     reasoning: choice.reasoning,
     schema: LINES_SCHEMA,
-    messages: [
-      { role: "system", content: `${LINES(resumeStyle(input.voice, input.styleBlock))}${input.stories.length ? `\n\n${FACT_STORY.replace("the story this fact was", "the stories these facts were")}` : ""}` },
-      {
-        role: "user",
-        content: `${input.direction ? `This resume is aimed at: ${input.direction}\n\n` : ""}The resume as it stands:\n${toPlain(input.doc)}\n\nIts entries:\n${JSON.stringify(entries)}\n\nThe new or reworded approved facts (cite them by id):\n${JSON.stringify(input.facts)}${input.stories.length ? `\n\n${storiesText(input.stories)}` : ""}`,
-      },
-    ],
+    messages: draftMessages(
+      input,
+      `${LINES(resumeStyle(input.voice, input.styleBlock))}${input.stories.length ? `\n\n${FACT_STORY.replace("the story this fact was", "the stories these facts were")}` : ""}`,
+      `The resume as it stands:\n${toPlain(input.doc)}\n\nIts entries:\n${JSON.stringify(entries)}\n\nThe new or reworded approved facts (cite them by id):\n${JSON.stringify(input.facts)}${input.stories.length ? `\n\n${storiesText(input.stories)}` : ""}`,
+    ),
   });
   const offered = new Map(input.facts.map((f) => [f.id, f]));
   const out = reply.out;
@@ -2710,7 +2750,7 @@ export const voiceExample = mutation({
 
 export const exampleStories = internalQuery({
   args: { workspaceId: v.id("workspaces") },
-  handler: (ctx, { workspaceId }) => backgroundNarratives(ctx, workspaceId),
+  handler: async (ctx, { workspaceId }) => ({ stories: await backgroundNarratives(ctx, workspaceId), taste: await tasteOf(ctx, workspaceId) }),
 });
 
 export const saveVoiceExample = internalMutation({
@@ -2725,7 +2765,7 @@ export const saveVoiceExample = internalMutation({
 });
 
 async function writeVoiceExample(ctx: ActionCtx, job: Doc<"jobs">) {
-  const stories = await ctx.runQuery(internal.resume.exampleStories, { workspaceId: job.workspaceId });
+  const { stories, taste } = await ctx.runQuery(internal.resume.exampleStories, { workspaceId: job.workspaceId });
   if (!stories.length) throw new Error(NO_STORIES);
   const choice = await modelFor(ctx, job.workspaceId, "resume");
   const reply = await chatJson<{ story?: unknown; quote?: unknown; plain?: unknown; confident?: unknown }>(ctx, {
@@ -2734,10 +2774,7 @@ async function writeVoiceExample(ctx: ActionCtx, job: Doc<"jobs">) {
     model: choice.model,
     reasoning: choice.reasoning,
     schema: EXAMPLE_SCHEMA,
-    messages: [
-      { role: "system", content: EXAMPLE },
-      { role: "user", content: storiesText(stories) },
-    ],
+    messages: draftMessages({ taste }, EXAMPLE, storiesText(stories)),
   });
   const out = reply.out;
   const [cited] = citedIn(stories, [{ story: out.story, quote: out.quote }]);

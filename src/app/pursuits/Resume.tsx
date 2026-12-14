@@ -17,6 +17,7 @@ import { Requirements, strongOf } from "../resumes/Requirements";
 import { ResumeSheet } from "../resumes/Sheet";
 import { resumeHref } from "../resumes/words";
 import { FactChanges } from "../resumes/FactChanges";
+import { EditorialNote, TeachTaste } from "../shell/TeachTaste";
 import { day } from "./dates";
 import { useThird } from "./third";
 import { aboutUsd } from "../costs";
@@ -77,7 +78,11 @@ export function ResumePane({ postingId, company, title, p }: { postingId: Id<"po
       {p?.sent ? (
         p.sent.resume ? (
           <>
-            <ExportMenu doc={p.sent.resume} contact={contact ?? null} name={name} resumeId={p.sent.resumeId ?? undefined} />
+            <div className="flex flex-wrap items-center gap-2">
+              <ExportMenu doc={p.sent.resume} contact={contact ?? null} name={name} resumeId={p.sent.resumeId ?? undefined} />
+              <TeachTaste source="pursuit" />
+            </div>
+            <EditorialNote note={t?.editorialNote} />
             <ResumeSheet doc={p.sent.resume} contact={contact ?? null} small />
           </>
         ) : (
@@ -88,10 +93,12 @@ export function ResumePane({ postingId, company, title, p }: { postingId: Id<"po
           <>
             <div className="flex flex-wrap items-center gap-2">
               <ExportMenu doc={arrange(t.doc, data.settings, t.layout).doc} contact={contact ?? null} name={name} resumeId={t.id} />
+              <TeachTaste source="pursuit" />
               <a href={resumeHref(t.id)} className="tap text-body-sm leading-body-sm text-text underline decoration-border underline-offset-3 hover:decoration-text">
                 Titles and layout in Resumes
               </a>
             </div>
+            <EditorialNote note={t.editorialNote} />
             <FactChanges target={{ kind: "resume", id: t.id }} />
             <EditSheet
               key={t.id}

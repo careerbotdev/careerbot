@@ -13,6 +13,7 @@ import { Menu } from "@/components/Menu";
 import { Text } from "@/components/Text";
 import { toast } from "@/components/Toast";
 import { useConfirm } from "../shell/ShellContext";
+import { TeachTaste } from "../shell/TeachTaste";
 import { useThird } from "./third";
 import type { Pursuit } from "./words";
 import { FactChanges } from "../resumes/FactChanges";
@@ -62,9 +63,10 @@ export function AnswersTab({ p }: { p: Pursuit }) {
             <Text measure className="whitespace-pre-line">
               {a.answer}
             </Text>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {lineSources(a, p.facts, p.stories).length > 0 && <BuiltOnPeek sources={lineSources(a, p.facts, p.stories)} />}
               <span className="flex-1" />
+              <TeachTaste source="pursuit" />
               <Button size="sm" variant="ghost" icon="copy" detail="Copies the answer, to paste into the application." note="Free" onClick={() => void navigator.clipboard.writeText(a.answer).then(() => toast({ message: "Copied the answer", icon: "copy" }))}>
                 Copy
               </Button>

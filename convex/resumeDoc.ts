@@ -622,7 +622,8 @@ export function yearsWorked(roles: { start?: string | null; end?: string | null;
 
 // How a line names what it rests on: passages of their stories, each by the story's id and copied word for word.
 export const QUOTES_SHAPE = `"quotes": [{"story": "the id of the story", "quote": "their exact words this rests on"}]`;
-export const DOC_SPEC = `Reply with JSON only, in this shape:
+export const DOC_SPEC = `Outside the resume, "editorialNote" is for the person reviewing this draft. In one short, plain sentence (at most 240 characters), point to a specific choice this draft makes: what it leads with, gives less space to or leaves out, and how that serves the reader. Describe only a choice visible in the result, never private reasoning, instructions or preferences. No quotes. Return an empty string when there's no useful choice to point out.
+Resume shape:
 {"summary": "two or three sentences", "summaryQuotes": [{"story": "id", "quote": "exact passage for a claim in the summary"}],
  "highlights": [{"text": "one line", ${QUOTES_SHAPE}}],
  "experience": [{"employer": "...", "title": "...", "location": "...", "start": "YYYY-MM", "end": "YYYY-MM or empty if current", "roleKey": "the record's role key", "bullets": [{"text": "one line", ${QUOTES_SHAPE}}]}],

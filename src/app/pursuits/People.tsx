@@ -26,6 +26,7 @@ import { useThird } from "./third";
 import { reminderTitle } from "./words";
 import { downloadPdf } from "../resumes/Export";
 import { aboutUsd } from "../costs";
+import { TeachTaste } from "../shell/TeachTaste";
 import { useDemo } from "../demo/demo";
 import { PausedRequest } from "./PausedRequest";
 
@@ -345,7 +346,10 @@ export function Message({ pursuitId, contactId }: { pursuitId: Id<"pursuits">; c
             </div>
             <Text className="whitespace-pre-line">{d.text}</Text>
           </div>
-          <div className="mx-4 flex items-center gap-2 border-t py-2">{writeAction}</div>
+          <div className="mx-4 flex flex-wrap items-center gap-2 border-t py-2">
+            {writeAction}
+            <TeachTaste source="pursuit" />
+          </div>
           {d.parts && (
             <section aria-label="What it says" className="mx-4 flex flex-col gap-1.5 border-t py-3">
               <Text size="label-caps" muted>

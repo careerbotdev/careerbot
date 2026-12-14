@@ -1697,6 +1697,7 @@ export function recordAnswers(state: RecordState): Answers {
     resumeBulletRewrite: null,
     voiceExample: 0.01,
     styleReference: 0.01,
+    tasteSample: 0.01,
     styleExample: 0.01,
     goals: 0.03,
     limitRule: 0.01,

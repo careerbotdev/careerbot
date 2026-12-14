@@ -5,6 +5,7 @@ import { BottomBar } from "@/components/BottomBar";
 import { useScreenSize } from "@/components/Panes";
 import { ShellProvider, useShellState } from "../shell/ShellContext";
 import { inPane } from "../../../.storybook/storyPane";
+import { TASTE_CHARS } from "../../../convex/tasteRules";
 import { StoryConvex, StoryRouter } from "../storyConvex";
 import { resumesFixtures } from "./fixtures";
 import { factChangeAnswers } from "./factChangeFixtures";
@@ -47,6 +48,27 @@ type Story = StoryObj<typeof meta>;
 const page = () => within(document.body);
 
 export const Base: Story = { render: () => <Fixture query="resume=base" /> };
+
+export const TeachFromResume: Story = {
+  name: "Teach from the original draft",
+  render: () => <Fixture query="resume=base" />,
+  play: async ({ canvasElement }) => {
+    const pane = inPane(canvasElement);
+    await expect(await pane.findByText(/I led with the Palletwise launch/)).toBeVisible();
+    await userEvent.click(await pane.findByRole("button", { name: "Teach" }));
+    const dialog = within(await page().findByRole("dialog", { name: "Teach CareerBot" }));
+    const field = dialog.getByRole("textbox");
+    const save = dialog.getByRole("button", { name: "Save preference" });
+    await expect(field).toHaveValue("");
+    await userEvent.click(field);
+    await userEvent.paste("x".repeat(TASTE_CHARS + 1));
+    await expect(save).toHaveAttribute("aria-disabled", "true");
+    await userEvent.clear(field);
+    await userEvent.paste("Lead with the impact on the team before naming a tool I built.");
+    await expect(save).not.toHaveAttribute("aria-disabled", "true");
+    await expect(dialog.getByRole("link", { name: "Manage Taste" })).toHaveAttribute("href", "/goals/taste");
+  },
+};
 
 export const SummaryRewrite: Story = {
   name: "Summary, reviewable rewrite",

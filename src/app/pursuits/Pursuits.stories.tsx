@@ -309,6 +309,23 @@ export const PausedAsk: Story = {
   },
 };
 
+export const TeachFromSentLetter: Story = {
+  name: "Teach without changing a sent letter",
+  render: () => <Fixture query="status=pursuing&role=post-sc-coldchain" />,
+  play: async ({ canvasElement }) => {
+    const pane = inPane(canvasElement);
+    await userEvent.click(await pane.findByRole("tab", { name: /Letter/ }));
+    const sent = (await pane.findByText(/^Dear hiring team,/)).textContent;
+    await userEvent.click(await pane.findByRole("button", { name: "Teach" }));
+    const dialog = within(await page().findByRole("dialog", { name: "Teach CareerBot" }));
+    await userEvent.type(dialog.getByRole("textbox"), "Open with a specific problem I solved instead of counting years.");
+    await userEvent.click(dialog.getByRole("button", { name: "Save preference" }));
+    await waitFor(() => expect(page().queryByRole("dialog", { name: "Teach CareerBot" })).not.toBeInTheDocument());
+    await expect((await pane.findByText(/^Dear hiring team,/)).textContent).toBe(sent);
+    await expect(pane.getByText(/kept as sent/i)).toBeVisible();
+  },
+};
+
 // The cover letter written again with a note (Pursuits — large, letter, write again with guidance).
 export const LetterWriteAgain: Story = {
   name: "Letter, write again with a note",

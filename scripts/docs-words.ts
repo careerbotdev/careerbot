@@ -33,7 +33,7 @@ export const SCREENS: Record<string, ScreenWords> = {
     paths: ["/record/story", "/record/roles", "/record/projects", "/record/education", "/record/skills", "/record/tools", "/record/certifications", "/record/breaks", "/record/insights"],
     folders: ["src/app/record"],
   },
-  goals: { name: "Goals", elements: ["goalsScreen"], paths: ["/goals", "/goals/directions", "/goals/limits"], folders: ["src/app/goals"] },
+  goals: { name: "Goals", elements: ["goalsScreen"], paths: ["/goals", "/goals/directions", "/goals/limits", "/goals/taste"], folders: ["src/app/goals"] },
   reports: { name: "Reports", elements: ["reportsScreen"], paths: ["/reports"], folders: ["src/app/reports"] },
   // The Activity panel, opened from the frame on every screen; its parts are shared ones (src/components).
   activity: { name: "Activity", elements: [], paths: [], folders: [] },
@@ -75,6 +75,7 @@ const RECORD_FOR_WRITING = "Your roles, projects, context, insights, skills and 
 const RECORD_LABEL = "approved roles, projects, context, insights, skills and directions that count";
 const STORIES_FOR_WRITING = "Your stories, whole, to write from and quote";
 const STORIES_LABEL = "their stories, whole, to write from and quote";
+const TASTE = { "enabled Taste preferences": "The writing preferences you saved and have switched on, for emphasis and wording only" };
 const GOALS_LABEL = "the goals story in their own words, as framing, never quoted";
 const GOALS_WORDS = "Your goals story, in your own words, for what you want next; never quoted";
 
@@ -281,6 +282,16 @@ export const AI_STEPS: Record<string, StepWords> = {
       "roles they turned down, and why, as preferences, never limits": "Roles you turned down, and why, as preferences, never as limits",
     },
   },
+  tasteSample: {
+    name: "Read a writing sample",
+    stage: "writing",
+    starts: "You choose Analyze sample in Taste.",
+    may: "Suggest choices about emphasis and phrasing that you can review, change or dismiss.",
+    mayNot: "Save a preference for you, read your career record or treat the sample as evidence about you.",
+    reads: {
+      "the chosen writing sample": "The sample you chose, with email addresses, phone numbers and links masked",
+    },
+  },
   referenceStyle: {
     name: "Learn resume style",
     stage: "writing",
@@ -309,6 +320,7 @@ export const AI_STEPS: Record<string, StepWords> = {
     may: "Write a base resume, one for each direction and one tailored to a role, from your stories, each line quoting the words it rests on, with how well you cover each requirement: strong, partial or thin.",
     mayNot: "Claim what your stories don’t say. Words it can’t find in a story are never kept as a line’s basis.",
     reads: {
+      ...TASTE,
       "their stories, whole, as their own account to write from": "Your stories, whole, as your own account to write from",
       "enabled writing traits and invented examples": "The writing traits you enabled and fictional examples",
       [GOALS_LABEL]: GOALS_WORDS,
@@ -334,6 +346,7 @@ export const AI_STEPS: Record<string, StepWords> = {
     may: "Write a first-person letter from your stories, each paragraph quoting the words it rests on. Your edits become a new version.",
     mayNot: "Write one before a resume is tailored to the role, or once the pursuit was sent.",
     reads: {
+      ...TASTE,
       "the confirmed posting": "The job description saved with this pursuit, when you confirmed one",
       "additional pages of the same record": null,
       [RECORD_LABEL]: RECORD_FOR_WRITING,
@@ -354,6 +367,7 @@ export const AI_STEPS: Record<string, StepWords> = {
     may: "Answer application questions in the first person, ready to paste, quoting your stories, and say when your stories don’t support something.",
     mayNot: "Claim what your stories don’t support. Anything new you tell it is kept as a note story of yours.",
     reads: {
+      ...TASTE,
       "the confirmed posting": "The job description saved with this pursuit, when you confirmed one",
       "additional pages of the same record": null,
       [RECORD_LABEL]: RECORD_FOR_WRITING,
@@ -376,6 +390,7 @@ export const AI_STEPS: Record<string, StepWords> = {
     may: "Draft a short outreach message signed with your name: who you are, why this role, why you fit, and one small ask, for you to send from your own email.",
     mayNot: "Send anything. You send it, then mark it sent.",
     reads: {
+      ...TASTE,
       "the confirmed posting": "The job description saved with this pursuit, when you confirmed one",
       "additional pages of the same record": null,
       [RECORD_LABEL]: RECORD_FOR_WRITING,
@@ -395,6 +410,7 @@ export const AI_STEPS: Record<string, StepWords> = {
     may: "Draft a short follow-up email signed with your name, for you to send from your own email.",
     mayNot: "Send anything. You send it, then mark it sent.",
     reads: {
+      ...TASTE,
       "the confirmed posting": "The job description saved with this pursuit, when you confirmed one",
       "additional pages of the same record": null,
       [RECORD_LABEL]: RECORD_FOR_WRITING,
@@ -428,6 +444,7 @@ export const AI_STEPS: Record<string, StepWords> = {
     mayNot: "Claim what your stories don’t say, rewrite unrelated lines, keep a draft once a story it rests on changed, or alter a sent application snapshot.",
     reads: {
       "additional pages of the same record": null,
+      ...TASTE,
       "their stories, whole, as they read now, and the passages the summary or chosen bullet rests on": "Your stories as they read now, and the passages that summary or bullet rests on",
       "visible wording, saved posting and original entry identity, draft context only": "The wording you see, including your edits, and the saved posting as context rather than factual authority",
       "approved positioning for the chosen direction": "The direction’s approved positioning",
@@ -446,6 +463,7 @@ export const AI_STEPS: Record<string, StepWords> = {
       [STORIES_LABEL]: STORIES_FOR_WRITING,
       [GOALS_LABEL]: GOALS_WORDS,
       [RECORD_LABEL]: RECORD_FOR_WRITING,
+      ...TASTE,
       "the current resume draft (or waiting revision) to revise": "Your current resume draft (or waiting revision)",
       "the conversation so far and their latest message": "The conversation so far and your latest message",
       "voice, length and presentation settings for this resume": "This resume’s voice, length and layout settings",
@@ -461,6 +479,7 @@ export const AI_STEPS: Record<string, StepWords> = {
     mayNot: "Change a document until you choose Apply.",
     reads: {
       "additional pages of the same record": null,
+      ...TASTE,
       "each story the lines cite, whole, as it reads now": "Each story the lines rest on, as it reads now",
       "how each cited story read at the version the line cites, for context": "How that story read when the lines were written",
       "a cited story rejected or deleted: that it no longer counts, as what to take out": "A story you rejected or deleted, as what to take out",
@@ -479,6 +498,7 @@ export const AI_STEPS: Record<string, StepWords> = {
     may: "Run one of five tasks (reading a story, the base resume, insights, sorting roles or role fit) on up to four models, for you to judge.",
     mayNot: "Add anything to your record, resumes or roles.",
     reads: {
+      "enabled Taste preferences on the draft base resume only": "For a resume comparison, the writing preferences you have switched on",
       "one career narrative, without the record": "One story, without your record",
       "a sample of ranked open roles and their verdicts": "Up to 30 ranked open roles and their verdicts",
       "their descriptions, to sort and judge": "Those roles’ descriptions",

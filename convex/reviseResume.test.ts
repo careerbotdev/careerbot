@@ -99,7 +99,8 @@ test("conversational revision produces grounded toReview drafts, supersedes unke
           projects: [],
           skills: [],
         },
-        learned: ["Won retention award in 2024"],
+        learned: ["won a retention award in 2024"],
+        editorialNote: "Moving churn to Highlights puts the retention result first.",
       }),
     ),
   );
@@ -117,6 +118,8 @@ test("conversational revision produces grounded toReview drafts, supersedes unke
 
   // Uncited bullet was dropped; learned note was saved in narratives.
   const firstDraft = await asA.query(api.resume.version, { id: firstDraftId });
+  expect(firstDraft.editorialNote).toBe("Moving churn to Highlights puts the retention result first.");
+  expect(firstDraft.text).not.toContain("Moving churn");
   expect(firstDraft.doc?.highlights?.map((b) => b.text)).toEqual(["Cut enterprise churn by 20% across 150 accounts."]);
   const notes = await t.run((ctx) => ctx.db.query("narratives").withIndex("by_workspace_kind", (q) => q.eq("workspaceId", wA).eq("kind", "note")).collect());
   expect(notes).toHaveLength(1);
@@ -125,11 +128,14 @@ test("conversational revision produces grounded toReview drafts, supersedes unke
   expect((await asB.query(api.reviseResume.conversation, {})).messages).toEqual([]);
 
   // Turn 2 before Keep: supersedes draft 1 and keeps current untouched.
+  const preference = "Keep one result per sentence.";
+  await asA.mutation(api.taste.add, { text: preference, source: "resume" });
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
       jsonReply({
         reply: "Tightened the summary further.",
+        editorialNote: `Your request: ${preference}`,
         resume: {
           summary: "Cut enterprise churn by 20% across 150 accounts.",
           summaryQuotes: cites("cut churn by 20% across 150 enterprise accounts"),
@@ -152,6 +158,7 @@ test("conversational revision produces grounded toReview drafts, supersedes unke
   expect(convo.messages[1].proposedState).toBe("discarded");
   expect(convo.messages[3].proposedState).toBe("waiting");
   const secondDraftId = convo.messages[3].proposedId as Id<"resumes">;
+  expect((await asA.query(api.resume.version, { id: secondDraftId })).editorialNote).toBeUndefined();
 
   // Keeping draft 2 promotes it to current.
   await asA.mutation(api.resume.keep, { id: secondDraftId });

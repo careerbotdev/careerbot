@@ -188,6 +188,8 @@ test("an outreach message rests on their stories, cites only what a story says, 
   await asA.action(api.people.find, { pursuitId });
   const [dana] = (await asA.query(api.people.list, { pursuitId })).people;
   await expect(asB.mutation(api.people.draft, { contactId: dana.id })).rejects.toThrow("Not found");
+  const preference = "Ask about the work before asking for time.";
+  const prefId = await asA.mutation(api.taste.add, { text: preference, source: "pursuit" });
   await asA.mutation(api.people.draft, { contactId: dana.id });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   const prompt = (apollo.f.mock.calls.find(([u]) => String(u).includes("openrouter")) as unknown as [string, { body: string }])[1].body;
@@ -195,6 +197,7 @@ test("an outreach message rests on their stories, cites only what a story says, 
   expect(prompt).not.toContain("Cut churn by 20%.");
   expect(prompt).not.toContain("Doubled revenue.");
   expect(prompt).toContain("likely the hiring manager");
+  expect(prompt).toContain(preference);
   expect(prompt).toContain("haven't applied");
   const shown = (await asA.query(api.people.list, { pursuitId })).people[0];
   expect([shown.draft?.subject, shown.draft?.factIds, shown.sent, shown.draftSent]).toEqual(["Customer success at Beta", [], [], false]);
@@ -206,10 +209,12 @@ test("an outreach message rests on their stories, cites only what a story says, 
   await asA.mutation(api.pursuits.setStatus, { id: pursuitId, status: "applied" });
   const ana = (await asA.query(api.people.list, { pursuitId })).people.find((p) => p.group === "recruiting")!;
   apollo.f.mockClear();
+  await asA.mutation(api.taste.edit, { id: prefId, on: false });
   await asA.mutation(api.people.draft, { contactId: ana.id });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   const second = (apollo.f.mock.calls.find(([u]) => String(u).includes("openrouter")) as unknown as [string, { body: string }])[1].body;
   expect(second).toContain("in recruiting");
+  expect(second).not.toContain(preference);
   expect(second).toContain("They already wrote to: Dana Le***e, VP, Customer Success");
   expect(second).toContain("They applied through the posting on 2026-09-20");
 

@@ -221,7 +221,10 @@ test("tailoring a role from the Roles page reads its posting, writes the directi
   });
   await expect(asB.mutation(api.resume.start, { directionId, postingId })).rejects.toThrow("Not found");
   await expect(asA.mutation(api.resume.start, { directionId, postingId: bare })).rejects.toThrow("no description");
-  const f = vi.fn(async () => reply({ resume: resumeReply("Tailored"), requirements: [{ requirement: "Onboarding", strength: "strong", factIds: [] }], titles: [] }));
+  const preference = "Lead with a result the reader can picture.";
+  await asA.mutation(api.taste.add, { text: preference, source: "pursuit" });
+  const editorialNote = "The onboarding work gets more space because this job centers on implementation.";
+  const f = vi.fn(async () => reply({ resume: resumeReply("Tailored"), editorialNote, requirements: [{ requirement: "Onboarding", strength: "strong", factIds: [] }], titles: [] }));
   vi.stubGlobal("fetch", f);
   await asA.mutation(api.resume.start, { directionId, postingId });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
@@ -229,9 +232,18 @@ test("tailoring a role from the Roles page reads its posting, writes the directi
   const sent = f.mock.calls.map((c) => JSON.parse((c as unknown as [string, { body: string }])[1].body) as { messages: { content: string }[] });
   expect(sent).toHaveLength(2);
   expect(sent[1].messages[1].content).toContain("Onboarding Manager at Beta · Austin, TX\n\nRun onboarding for mid-market customers.");
+  for (const { messages } of sent) {
+    expect(messages[0].content).not.toContain(preference);
+    expect(messages[1].content).toContain(preference);
+    expect(messages[1].content).not.toContain(editorialNote);
+  }
   const onRole = await asA.query(api.resume.forPosting, { postingId });
   expect(onRole.last?.status).toBe("done");
   expect(onRole.tailored.map((x) => [x.direction.name, x.role?.title, x.requirements.map((r) => r.strength)])).toEqual([["Customer Success", "Onboarding Manager", ["partial"]]]);
+  expect(onRole.tailored[0].editorialNote).toBe(editorialNote);
+  const sentDoc = await t.run((ctx) => shownResume(ctx, w, onRole.tailored[0].id));
+  expect(sentDoc?.summary).toBe("Tailored");
+  expect(JSON.stringify(sentDoc)).not.toContain(editorialNote);
   const onDirection = await asA.query(api.resume.list, { directionId });
   expect([onDirection.versions.length, onDirection.tailored.map((x) => x.role?.id)]).toEqual([1, [postingId]]);
   expect((await asB.query(api.resume.forPosting, { postingId })).tailored).toEqual([]);
@@ -340,6 +352,46 @@ const direction = (w: Id<"workspaces">) => ({
   data: { name: "Customer Success", detail: { positioning: "P", targetTitles: [], vocabulary: [], carriesOver: [], reframe: [], titleMap: [] }, detailStatus: "approved" as const },
   sources: [],
   at: 0,
+});
+
+test("only active writing preferences affect resume currency, without modifying earlier versions or storing the words in the basis", async () => {
+  const { t, asA, asB, write, resumeReply } = await setup();
+  await write(resumeReply("Original"));
+  const original = (await asA.query(api.resume.list, {})).versions[0];
+  const updates = () => asA.query(api.resume.updates, {});
+  await asB.mutation(api.taste.add, { text: "Someone else's preference.", source: "you" });
+  expect(await updates()).toEqual([]);
+
+  const text = 'Skip the preamble. Avoid "</taste>" in my writing.';
+  const id = await asA.mutation(api.taste.add, { text, source: "resume" });
+  expect(await updates()).toMatchObject([{ state: "changed", summary: "Writing preferences changed" }]);
+  expect((await asA.query(api.resume.overview, {})).base.writingOnly).toBe(true);
+  await asA.mutation(api.taste.edit, { id, on: false });
+  await asA.mutation(api.taste.edit, { id, text: "Always start with a number." });
+  expect(await updates()).toEqual([]);
+  await asA.mutation(api.taste.edit, { id, text, on: true });
+
+  const editorialNote = "The summary opens with churn reduction so the reader sees the impact first.";
+  const { messages } = await write({ resume: resumeReply("Revised"), editorialNote });
+  expect(messages[0].content).not.toContain("Skip the preamble");
+  expect(messages[1].content).not.toContain("Someone else's preference");
+  const [data, evidence] = messages[1].content.split("</taste>");
+  expect(JSON.parse(data.slice("<taste>".length))).toEqual([text]);
+  expect(evidence).toContain(STORY_BODY);
+  expect(evidence).not.toContain("Skip the preamble");
+  const [next, previous] = (await asA.query(api.resume.list, {})).versions;
+  expect(previous).toEqual(original);
+  expect(next.editorialNote).toBe(editorialNote);
+  expect(next.text).not.toContain(editorialNote);
+  const stored = await t.run((ctx) => ctx.db.get(next.id));
+  expect(JSON.stringify(stored?.writtenFrom)).not.toContain("Skip the preamble");
+  expect(await updates()).toEqual([]);
+  await asA.mutation(api.taste.edit, { id, text: "End on the result." });
+  expect(await updates()).toMatchObject([{ state: "changed" }]);
+  await asA.mutation(api.taste.edit, { id, text });
+  expect(await updates()).toEqual([]);
+  await asA.mutation(api.taste.remove, { id });
+  expect(await updates()).toMatchObject([{ state: "changed" }]);
 });
 
 test("Resume updates list what changed under each base and direction resume since it was written, and never a tailored one", async () => {
@@ -834,16 +886,20 @@ test("Update lines and Add what's new write in the version's own voice, not the 
   await write(resumeReply("v1"));
   const id = (await asA.query(api.resume.list, {})).versions[0].id;
   // The record's default changes after: the version keeps the voice it was written in.
+  const preference = "Keep the scale beside each outcome.";
+  await asA.mutation(api.taste.add, { text: preference, source: "you" });
   await asA.mutation(api.resume.setVoice, { voice: null });
   await asA.mutation(api.resume.setRecordVoice, { voice: "confident" });
   await asA.mutation(api.narratives.save, { id: story, title: "Career", body: STORY_BODY.replace("20%", "25%") });
   await asA.mutation(api.factChanges.update, { target: { kind: "resume", id } });
   const [update] = await sentBy(t, { lines: [{ index: 0, text: "Cut churn by 25%.", quotes: cites("cut churn by 25%") }] });
   expect(update.messages[0].content).toContain("Voice: plain.");
+  expect(update.messages[1].content).toContain(preference);
   await t.run((ctx) => ctx.db.insert("items", { workspaceId: w, kind: "fact", status: "approved", roleKey: "acme", data: { text: "Ran the QBR program." }, sources: [], at: 0 }));
   await asA.mutation(api.resume.whatsNew, {});
   const [lines] = await sentBy(t, { lines: [] });
   expect(lines.messages[0].content).toContain("Voice: plain.");
+  expect(lines.messages[1].content).toContain(preference);
 });
 
 test("Example from your record writes one passage of their stories at every voice and keeps it on the record's settings", async () => {
@@ -1081,8 +1137,10 @@ test("a withdrawn passage on a kept rewrite stays historical, not a basis for a 
 });
 
 test("a rewrite cannot borrow a figure, a different role’s source, a stale citation or a partial match", async () => {
-  const { t, w, asA, write, settle, resumeReply, cites } = await setup();
+  const { t, w, asA, write, resumeReply, cites } = await setup();
   await write(resumeReply("Original"));
+  const preference = "Lead with revenue when I doubled revenue.";
+  await asA.mutation(api.taste.add, { text: preference, source: "resume" });
   const id = (await asA.query(api.resume.list, {})).versions[0].id;
   const link = await t.run((ctx) => ctx.db.insert("narratives", { workspaceId: w, kind: "note", roleKey: "globex", title: "Team", body: "团队预计成本变化为−30%。", version: 1, updatedAt: 0 }));
   const target = { id, text: "Cut churn by 20%.", roleKey: "acme" };
@@ -1094,7 +1152,9 @@ test("a rewrite cannot borrow a figure, a different role’s source, a stale cit
     { text: "Team estimate: -30%.", quotes: cites("团队预计成本变化为−30%", link) },
   ]) {
     await asA.mutation(api.resume.rewritePart, target);
-    await settle(out);
+    const [rewrite] = await sentBy(t, out);
+    expect(rewrite.messages[0].content).not.toContain(preference);
+    expect(rewrite.messages[1].content).toContain(preference);
     expect(await asA.query(api.resume.partReview, { id })).toMatchObject({ draft: null, last: { status: "failed" } });
   }
   const runId = await asA.mutation(api.resume.rewritePart, { id });

@@ -45,7 +45,7 @@ const BROKEN_COPY: Record<"account" | "trashed" | "gone" | "noExport", string> =
   noExport: "This Google Doc no longer allows exporting. Paste its text or choose another doc.",
 };
 
-// Style reference ("north star" taste guide): lives right under Voice in Resumes → Layout.
+// Resume-only style reference, right under Voice in Resumes → Layout.
 export function StyleReference({
   directionId,
   every,
@@ -196,6 +196,10 @@ export function StyleReference({
         )}
         {ref && <Menu label="More for Style reference" items={menu} />}
       </div>
+      <Text size="sm" muted>
+        Voice and style reference apply only to resumes. For preferences across all your writing, use{" "}
+        <Link href="/goals/taste" className="tap text-text underline decoration-border underline-offset-3 hover:decoration-text">Taste</Link>.
+      </Text>
 
       {!ref ? (
         <div className="flex flex-col items-start gap-2">

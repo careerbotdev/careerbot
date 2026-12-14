@@ -131,8 +131,13 @@ test("a follow-up marked sent is kept exactly as sent; a later draft never chang
   let shown = await s.asA.query(api.followUpEmails.forPursuit, { pursuitId: s.pursuitId });
   expect([shown.draft?.text, shown.draft?.edited, shown.draft?.factIds, shown.sent]).toEqual(["Hi Dana, my own words.", true, [], [first]]);
   await expect(s.asA.mutation(api.followUpEmails.edit, { pursuitId: s.pursuitId, subject: "x", text: "  " })).rejects.toThrow("Write the message first.");
-  stubModel({ subject: "Following up", text: "Hi Dana, following up again." });
+  const preference = "Keep a follow-up to one short question.";
+  await s.asA.mutation(api.taste.add, { text: preference, source: "pursuit" });
+  const rewrite = stubModel({ subject: "Following up", text: "Hi Dana, following up again." });
   await write(s);
+  const { messages } = JSON.parse(rewrite.mock.calls[0][1]!.body!);
+  expect(messages[0].content).not.toContain(preference);
+  expect(messages[1].content).toContain(preference);
   shown = await s.asA.query(api.followUpEmails.forPursuit, { pursuitId: s.pursuitId });
   expect([shown.draft?.text, shown.rewrite?.text]).toEqual(["Hi Dana, my own words.", "Hi Dana, following up again."]);
   await s.asA.mutation(api.followUpEmails.keep, { pursuitId: s.pursuitId });

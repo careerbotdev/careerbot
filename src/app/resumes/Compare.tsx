@@ -7,6 +7,7 @@ import { type Bullet, type BulletScope, type Contact, type ResumeDoc, bulletStat
 import { BuiltOnPeek } from "@/components/BuiltOn";
 import { Select } from "@/components/Select";
 import { StatusTag } from "@/components/StatusTag";
+import { EditorialNote, TeachTaste } from "../shell/TeachTaste";
 import { sourcesOf } from "./EditSheet";
 import { ChangeRow, KeptRow } from "./History";
 import { Line, ResumeSheet } from "./Sheet";
@@ -67,7 +68,11 @@ export function Compare({
       ).filter((x) => kept(at, x.text) === "hidden");
     return (
       <div className="flex min-w-0 flex-1 flex-col gap-3">
-        <Select label={left ? "Older version" : "Newer version"} value={pick as string} onChange={(id) => onPick(id as Id<"resumes">)} options={choices.map((c) => ({ value: c.id as string, label: c.label }))} className="w-60 max-w-full" />
+        <div className="flex flex-wrap items-center gap-2">
+          <Select label={left ? "Older version" : "Newer version"} value={pick as string} onChange={(id) => onPick(id as Id<"resumes">)} options={choices.map((c) => ({ value: c.id as string, label: c.label }))} className="w-60 max-w-full" />
+          <TeachTaste source="resume" />
+        </div>
+        <EditorialNote note={v.editorialNote} />
         {v.doc && other.doc ? (
           <ResumeSheet
             doc={v.doc}

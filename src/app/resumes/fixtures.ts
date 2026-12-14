@@ -15,6 +15,7 @@ import {
 } from "../../../convex/resumeDoc";
 import type { Voice } from "../../../convex/writingGuides";
 import { answer, type Answers } from "../storyConvex";
+import { tasteFixtures } from "../goals/taste/fixtures";
 import type { Overview, ResumeData } from "./words";
 
 // Fixture data for the Resumes stories: the base resume (a pinned line, a hidden one, the Three Rivers Pantry Network
@@ -654,6 +655,10 @@ export function resumesFixtures({
       ).length,
     };
   };
+  const editorialNotes: Record<string, string> = {
+    "v-base-3": "I led with the Palletwise launch because it shows how you turn a planning problem into a tool people use.",
+    "v-solutions-2": "I opened with the rollouts rather than the size of the plants to show how you bring teams onto new software.",
+  };
   const version = (
     id: string,
     atMs: number,
@@ -662,6 +667,7 @@ export function resumesFixtures({
   ): ResumeData["versions"][number] => ({
     id: rid(id),
     doc: docs[id] ?? null,
+    editorialNote: editorialNotes[id],
     layout: layouts[id] ?? { roles: [] },
     text: docs[id] ? "" : "Plain text resume",
     counts: docs[id] ? counts : null,
@@ -703,7 +709,7 @@ export function resumesFixtures({
   ];
   const tailoring = new Set<string>();
   const tailored = (): ResumeData["tailored"] => ([
-    { id: rid("t-meridian"), doc: docs["t-meridian"], layout: null, postingTitles: { bw: "Supply Planning Lead" }, posting: "Product Manager, Cold Chain Planning at Meridian Coldchain\n\n…", role: { id: "post-meridian" as Id<"postings">, title: "Product Manager, Cold Chain Planning", company: "Meridian Coldchain", url: "https://jobs.example.com/meridian-coldchain/4417" }, requirements: REQS, at: at(2), note: "Use the posting’s words for forecasting" },
+    { id: rid("t-meridian"), doc: docs["t-meridian"], editorialNote: "I paired the forecasting results with the tools you built so the product work is easy to spot.", layout: null, postingTitles: { bw: "Supply Planning Lead" }, posting: "Product Manager, Cold Chain Planning at Meridian Coldchain\n\n…", role: { id: "post-meridian" as Id<"postings">, title: "Product Manager, Cold Chain Planning", company: "Meridian Coldchain", url: "https://jobs.example.com/meridian-coldchain/4417" }, requirements: REQS, at: at(2), note: "Use the posting’s words for forecasting" },
     { id: rid("t-loadstar-2"), doc: docs["t-loadstar-2"], layout: null, postingTitles: {}, posting: "Senior Product Manager at Loadstar Systems\n\nLoadstar Systems is looking for a Senior Product Manager to own load planning in its transportation management software.", role: null, requirements: REQS.slice(0, 3), at: at(5, 2), note: null },
     { id: rid("t-loadstar-1"), doc: docs["t-loadstar-1"], layout: null, postingTitles: {}, posting: "Senior Product Manager at Loadstar Systems\n\n…", role: null, requirements: REQS.slice(0, 2), at: at(5, 3), note: null },
   ] as Omit<ResumeData["tailored"][number], "tailoring" | "lastTry">[]).map((t) => ({ ...t, tailoring: tailoring.has(t.role?.id ?? t.posting), lastTry: null }));
@@ -786,6 +792,7 @@ export function resumesFixtures({
         : null,
     current: id === "v-base-3" || id === "v-solutions-1",
     waiting: id === "v-solutions-2",
+    editorialNote: editorialNotes[id],
     // As shown, like the real query: its layout over the resume settings.
     doc: docs[id] ? present(docs[id], SETTINGS, layouts[id]) : null,
     written: docs[id] ?? null,
@@ -814,6 +821,7 @@ export function resumesFixtures({
     } };
   }
   return {
+    ...tasteFixtures(),
     ...answer(api.resume.partReview, ({ id }) => wording[id] ?? { draft: null, history: [], last: null }),
     ...answer(api.resume.rewritePart, ({ id, note, ...target }) => {
       const doc = docs[id];
@@ -882,7 +890,7 @@ export function resumesFixtures({
         links: a.links.map((l) => l.trim()).filter(Boolean),
       };
     }),
-    ...answer(api.estimates.costs, () => ({ followUp: 0.01, outreach: 0.01, letter: 0.02, ask: 0.01, tailor: 0.04, rankPerRole: 0.0001, scoreRole: 0.01, read: 0.05, readRevision: 0.03, storyUpdate: 0.02, rewrite: 0.01, disagreements: 0.02, duplicates: 0.02, sameWork: 0.02, skills: 0.03, insights: 0.05, repository: 0.02, resume: 0.04, directionResume: 0.04, resumeRevise: 0.04, resumeLines: 0.01, resumeLine: 0.01, resumeSummaryRewrite: 0.01, resumeBulletRewrite: 0.01, voiceExample: 0.01, styleReference: 0.01, styleExample: 0.01, goals: 0.03, limitRule: 0.01, directionDetail: 0.02, suggestDirections: 0.03, lineCheck: 0.002, lineUpdate: 0.01, findRelevant: 0.03, findHiringNow: 0.02})),
+    ...answer(api.estimates.costs, () => ({ followUp: 0.01, outreach: 0.01, letter: 0.02, ask: 0.01, tailor: 0.04, rankPerRole: 0.0001, scoreRole: 0.01, read: 0.05, readRevision: 0.03, storyUpdate: 0.02, rewrite: 0.01, disagreements: 0.02, duplicates: 0.02, sameWork: 0.02, skills: 0.03, insights: 0.05, repository: 0.02, resume: 0.04, directionResume: 0.04, resumeRevise: 0.04, resumeLines: 0.01, resumeLine: 0.01, resumeSummaryRewrite: 0.01, resumeBulletRewrite: 0.01, voiceExample: 0.01, styleReference: 0.01, tasteSample: null, styleExample: 0.01, goals: 0.03, limitRule: 0.01, directionDetail: 0.02, suggestDirections: 0.03, lineCheck: 0.002, lineUpdate: 0.01, findRelevant: 0.03, findHiringNow: 0.02})),
     ...answer(api.reviseResume.conversation, () => ({ messages: [], waitingId: null, last: null })),
     ...answer(api.lineCheck.checking, () => checking),
     ...answer(api.lineCheck.check, ({ line }) => {

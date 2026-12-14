@@ -612,7 +612,7 @@ export default defineSchema({
   // from Activity (jobs.cancel); a running one stops at its next step, and what it already finished stays.
   jobs: defineTable({
     workspaceId: v.id("workspaces"),
-    kind: v.union(v.literal("firstCall"), v.literal("extract"), v.literal("storyUpdate"), v.literal("rework"), v.literal("compare"), v.literal("goals"), v.literal("check"), v.literal("limitRule"), v.literal("insights"), v.literal("followups"), v.literal("resume"), v.literal("style"), v.literal("directions"), v.literal("duplicates"), v.literal("discover"), v.literal("enrich"), v.literal("roles"), v.literal("roleFit"), v.literal("project"), v.literal("skills"), v.literal("sameWork"), v.literal("letter"), v.literal("ask"), v.literal("outreach"), v.literal("followUp"), v.literal("driveSync"), v.literal("lineCheck"), v.literal("lineUpdate"), v.literal("merge"), v.literal("unmerge")),
+    kind: v.union(v.literal("firstCall"), v.literal("extract"), v.literal("storyUpdate"), v.literal("rework"), v.literal("compare"), v.literal("goals"), v.literal("check"), v.literal("limitRule"), v.literal("insights"), v.literal("followups"), v.literal("resume"), v.literal("style"), v.literal("taste"), v.literal("directions"), v.literal("duplicates"), v.literal("discover"), v.literal("enrich"), v.literal("roles"), v.literal("roleFit"), v.literal("project"), v.literal("skills"), v.literal("sameWork"), v.literal("letter"), v.literal("ask"), v.literal("outreach"), v.literal("followUp"), v.literal("driveSync"), v.literal("lineCheck"), v.literal("lineUpdate"), v.literal("merge"), v.literal("unmerge")),
     args: v.any(),
     status: v.union(v.literal("queued"), v.literal("running"), v.literal("paused"), v.literal("done"), v.literal("failed"), v.literal("cancelled")),
     pausedFor: v.optional(v.union(v.literal("openrouter"), v.literal("apollo"))),
@@ -1082,6 +1082,8 @@ export default defineSchema({
     runId: v.optional(v.id("jobs")),
     // Optional post-write audit: any 6+ word phrases matching the style reference that weren't in the user's stories/record.
     styleOverlaps: v.optional(v.array(v.string())),
+    // Private explanation of this draft’s emphasis, outside the document and its sent copies.
+    editorialNote: v.optional(v.string()),
     // A direction resume has a direction; a tailored one also has the posting it was tailored to (its text, and the role
     // on the Roles page it came from when it came from one) and a requirements map. Neither: the base resume.
     directionId: v.optional(v.id("items")),
@@ -1408,6 +1410,23 @@ export default defineSchema({
     styles: v.optional(v.array(v.object({ directionId: v.optional(v.id("items")), on: v.boolean() }))),
   }).index("by_workspace", ["workspaceId"]),
 
+  // Only decisions the person saved. Suggestions never share this table or enter a writer directly.
+  tastePreferences: defineTable({
+    workspaceId: v.id("workspaces"),
+    text: v.string(),
+    source: v.union(v.literal("you"), v.literal("sample"), v.literal("resume"), v.literal("pursuit")),
+    on: v.boolean(),
+  }).index("by_workspace", ["workspaceId"]),
+
+  tasteSamples: defineTable({
+    workspaceId: v.id("workspaces"),
+    jobId: v.id("jobs"),
+    label: v.string(),
+    text: v.optional(v.string()),
+    keys: v.optional(v.array(v.string())),
+    at: v.number(),
+  }).index("by_workspace", ["workspaceId"]),
+
   // Optional "north star" writing-style reference (paste, file upload, or read-only Google Doc). Stores only the
   // claim-free extracted style brief, code-measured traits, restyled invented examples, and salted 4-gram shingles;
   // raw source text is held only temporarily in `pending` while an extraction job runs or is budget-paused, then deleted.
@@ -1432,6 +1451,7 @@ export default defineSchema({
     shingles: v.string(),
     extractor: v.number(),
     brief: v.optional(styleBrief),
+    reviewedTaste: v.optional(v.array(v.string())),
     off: v.optional(v.array(v.string())),
     example: v.optional(v.object({
       narrativeId: v.id("narratives"),

@@ -17,6 +17,7 @@ import { lookAgain, runInsights } from "./insights";
 import { runFollowups } from "./followups";
 import { runResume } from "./resume";
 import { clearStylePending, runStyle } from "./styleReferences";
+import { finishSample, runTaste } from "./tasteSamples";
 import { runRevise } from "./reviseResume";
 import { runDirections } from "./directions";
 import { runFind } from "./findCompanies";
@@ -60,6 +61,7 @@ const handlers: Record<Doc<"jobs">["kind"], (ctx: ActionCtx, job: Doc<"jobs">) =
   followups: runFollowups,
   resume: (ctx, job) => (job.args?.revise ? runRevise(ctx, job) : runResume(ctx, job)),
   style: runStyle,
+  taste: runTaste,
   directions: runDirections,
   discover: runFind,
   enrich: runEnrich,
@@ -132,6 +134,14 @@ export const setState = internalMutation({
     const job = await ctx.db.get(jobId);
     // Cancelled from Activity: how the run itself ended doesn't change that.
     if (job?.status === "cancelled") return;
+    if (job?.kind === "taste") {
+      if (job.status === "done" || job.status === "failed") return;
+      if (patch.status === "done" || patch.status === "failed") {
+        if (!(await finishSample(ctx, job, patch.status, patch.result))) return;
+        // Only the removable sample keeps the suggestions, never the job history.
+        patch.result = undefined;
+      }
+    }
     // Paused, a run starts over when it resumes and reads the record afresh: a look asked of it meanwhile is that one.
     if ((job?.kind === "insights" || job?.kind === "skills") && patch.status === "paused" && job.args?.again) await ctx.db.patch(jobId, { args: { ...job.args, again: undefined } });
     // Waiting on calls that have all settled since it was refused: it starts again instead (budgets.aiHeld; on
@@ -186,6 +196,9 @@ export const run = internalAction({
       if (e instanceof ConvexError && (e.data as BudgetReached)?.code === BUDGET_REACHED) {
         const reached = e.data as BudgetReached;
         await ctx.runMutation(internal.jobs.setState, { jobId, status: "paused", pausedFor: reached.service, error: reached.message });
+      } else if (job.kind === "taste") {
+        // A provider error as well as an unreadable answer could quote the sample.
+        await ctx.runMutation(internal.jobs.setState, { jobId, status: "failed", error: "Couldn’t read this writing sample. Check your AI settings and add the sample again." });
       } else {
         // An unreadable reply was still paid for; keep its start so it can be looked at.
         // A malformed style reply can echo the private reference. Never keep it in job history.
@@ -222,6 +235,10 @@ export const cancel = mutation({
     const job = await ctx.db.get(jobId);
     if (!job || job.workspaceId !== workspaceId) throw new ConvexError("Not found.");
     if (job.status !== "queued" && job.status !== "running" && job.status !== "paused") return;
+    if (job.kind === "taste") {
+      await finishSample(ctx, job, "cancelled");
+      return;
+    }
     await ctx.db.patch(jobId, { status: "cancelled", pausedFor: undefined, error: undefined, tallied: true });
     if (job.kind === "rework") await clearReworkPending(ctx, job);
     if (job.kind === "style") await clearStylePending(ctx, job);
@@ -230,7 +247,8 @@ export const cancel = mutation({
 
 // A run can be cut off (a deploy, a crash) and leave its job "running" forever. Convex actions stop after 10 minutes,
 // so anything running for 15 is dead: start it again quietly, up to three tries, then fail it with a plain message.
-// Failed fact rewrites also release their own pending suggestion; lost AI reservations settle in metering's daily check.
+// A private writing sample is discarded on interruption, not sent again. Failed fact rewrites also release their own
+// pending suggestion; lost AI reservations settle in metering's daily check.
 // Every five minutes (crons.ts), only running work started before the cutoff is read, a page a run, each page
 // scheduling the next with the same cutoff.
 export const STALE_MS = 15 * 60 * 1000;
@@ -247,8 +265,10 @@ export const recoverStuck = internalMutation({
       .paginate({ cursor: cursor ?? null, numItems: RECOVER_PAGE });
     for (const job of page.page) {
       if ((job.startedAt ?? job._creationTime) >= cutoff) continue;
-      if ((job.attempts ?? 1) >= 3) {
-        await ctx.db.patch(job._id, { status: "failed", error: "This kept getting interrupted. Try again.", tallied: true });
+      if (job.kind === "taste" || (job.attempts ?? 1) >= 3) {
+        if (job.kind === "taste" && !(await finishSample(ctx, job, "failed"))) continue;
+        const error = job.kind === "taste" ? "Reading stopped. Add the writing sample again." : "This kept getting interrupted. Try again.";
+        await ctx.db.patch(job._id, { status: "failed", error, tallied: true });
         if (job.kind === "rework") await clearReworkPending(ctx, job);
         if (job.kind === "style") await clearStylePending(ctx, job);
         if (!job.tallied) await tally(ctx, job.workspaceId, "jobFailed", dayOf(now), 1, job.kind);

@@ -18,6 +18,7 @@ import { day } from "./dates";
 import { aboutUsd } from "../costs";
 import type { Pursuit } from "./words";
 import { FactChanges } from "../resumes/FactChanges";
+import { TeachTaste } from "../shell/TeachTaste";
 import { PausedRequest } from "./PausedRequest";
 
 // The cover letter: once sent, as it was sent; before that, the newest version, with Write again (with a note on what
@@ -38,6 +39,7 @@ export function LetterTab({ p }: { p: Pursuit }) {
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {p.sent.letter && <StatusTag tone="info">Sent {day(p.sent.at)} · kept as sent</StatusTag>}
+          {p.sent.letter && <TeachTaste source="pursuit" />}
           {p.sent.letter && (
             <Button size="sm" variant="ghost" icon="copy" note="Free" detail="Copies the letter as it was sent." onClick={() => copy(p.sent!.letter!)}>
               Copy
@@ -100,6 +102,7 @@ export function LetterTab({ p }: { p: Pursuit }) {
         {letter && draft === null && (
           <>
             {sources.length > 0 && <BuiltOnPeek align="end" sources={sources} onEdit={() => setDraft(text)} />}
+            <TeachTaste source="pursuit" />
             <Button size="sm" variant="ghost" icon="copy" detail="Copies the letter." note="Free" onClick={() => copy(text)}>
               Copy
             </Button>

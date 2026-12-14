@@ -13,10 +13,11 @@ import { change, letterOf, letterText } from "./pursuits";
 import { answersOf, writeAnswers } from "./pursuitHistory";
 import { pursuitHref } from "./pursuitSteps";
 import { backgroundNarratives, claimSources, passageIn, STORY_QUOTES } from "./recordContext";
-import { currentOf, postingName, storiesOf, voiceOf } from "./resume";
+import { aimOf, currentOf, postingName, storiesOf, voiceOf } from "./resume";
+import { tasteOf } from "./taste";
 import type { Basis } from "./resumeBasis";
 import { type Bullet, type BulletScope, type ResumeDoc, bulletKey, citeStatus, isScoped, type StoriesNow, type StoryMarks, storyMarks, type StorySource, storySource, scopedWords, toPlain, wordsFor } from "./resumeDoc";
-import { DOCUMENT_HONESTY, letterStyle, OUTREACH_STYLE, PLAIN_LANGUAGE, QUOTE_RULE, resumeStyle, type Voice } from "./writingGuides";
+import { DOCUMENT_HONESTY, draftMessages, letterStyle, OUTREACH_STYLE, PLAIN_LANGUAGE, QUOTE_RULE, resumeStyle, type Voice } from "./writingGuides";
 import { resolveStyle } from "./styleReferences";
 import type { StyleBlock } from "./styleReferenceRules";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
@@ -293,10 +294,12 @@ export const inputs = internalQuery({
       t.kind === "resume" && "resume" in doc && doc.resume && (!doc.resume.writtenFrom || !!doc.resume.writtenFrom.style)
         ? (await resolveStyle(ctx, workspaceId, doc.resume.directionId)).block
         : null;
+    const directionId = doc.resume?.directionId ?? doc.pursuit?.directionId;
+    const aim = directionId ? aimOf(await getInWorkspace(ctx, workspaceId, directionId)) : null;
     return { name: doc.name, context: doc.context, stale: stale.map((s) => {
       const { roleKey, projectKey, highlights } = doc.lines[s.index];
       return { ...s, roleKey, projectKey, highlights };
-    }), stories, was, voice, styleBlock };
+    }), stories, was, voice, styleBlock, aim, taste: await tasteOf(ctx, workspaceId) };
   },
 });
 
@@ -333,10 +336,11 @@ export async function runLineUpdate(ctx: ActionCtx, job: Doc<"jobs">) {
     model: choice.model,
     reasoning: choice.reasoning,
     schema: LINE_UPDATE_SCHEMA,
-    messages: [
-      { role: "system", content: LINE_UPDATE_PROMPT(t.kind, input.voice, input.styleBlock) },
-      { role: "user", content: `${input.name} as it stands:\n${input.context}\n\nThe stories as they read now (cite them by id):\n${JSON.stringify(input.stories.map(({ id, title, kind, body }) => ({ id, title, kind, body })))}\n\nThe lines to update:\n${JSON.stringify(lines)}` },
-    ],
+    messages: draftMessages(
+      input,
+      LINE_UPDATE_PROMPT(t.kind, input.voice, input.styleBlock),
+      `${input.name} as it stands:\n${input.context}\n\nThe stories as they read now (cite them by id):\n${JSON.stringify(input.stories.map(({ id, title, kind, body }) => ({ id, title, kind, body })))}\n\nThe lines to update:\n${JSON.stringify(lines)}`,
+    ),
   });
   const out = reply.out;
   const byIndex = new Map<number, { text: string; quotes: unknown }>();

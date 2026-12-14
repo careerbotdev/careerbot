@@ -10,6 +10,7 @@ import { quotesOf, type StoryNames } from "../storyQuotes";
 import { Button } from "@/components/Button";
 import { StatusTag } from "@/components/StatusTag";
 import { toast } from "@/components/Toast";
+import { EditorialNote, TeachTaste } from "../shell/TeachTaste";
 import { sourcesOf } from "./EditSheet";
 import { Line, ResumeSheet } from "./Sheet";
 import { useAgainNote } from "./againNote";
@@ -144,7 +145,9 @@ export function VersionView({ id, contact, small, onCompare, onDone }: { id: Id<
         <Button variant="ghost" icon="switch" detail="Shows this version beside the current one, with what changed." note="Free" onClick={onCompare}>
           Compare with current
         </Button>
+        <TeachTaste source="resume" />
       </Banner>
+      <EditorialNote note={v.editorialNote} />
       <WordingReview id={id} doc={v.written ?? v.doc} stories={v.stories} canEdit={v.current && !v.waiting} />
       <FlaggedSheet doc={v.doc} stories={v.stories} flags={v.flags} contact={contact} small={small} />
     </>

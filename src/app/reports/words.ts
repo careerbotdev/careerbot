@@ -68,6 +68,7 @@ const TASKS: Record<string, string> = {
   "same work": "Finding the same work",
   skills: "Gathering skills",
   goals: "Reading your goals",
+  taste: "Reading writing samples",
   "limit rule": "Reading limits",
   "suggest directions": "Suggesting directions",
   "direction detail": "Writing positioning",
@@ -107,7 +108,7 @@ export const taskName = (task: string) => TASKS[task] ?? task.charAt(0).toUpperC
 // What each area's spending covers.
 export const AREA_LINES: Record<string, string> = {
   Record: "Stories, facts, insights",
-  Goals: "Directions and limits",
+  Goals: "Directions, limits and Taste",
   Companies: "Companies and roles",
   Pursuits: "Letters, outreach, people",
   Resumes: "Resumes and tailoring",
@@ -122,6 +123,7 @@ const KINDS: Record<string, string> = {
   rework: "Rewriting facts",
   compare: "Comparing models",
   goals: "Reading your goals",
+  taste: "Reading writing samples",
   check: "Checking for conflicts",
   limitRule: "Reading limits",
   insights: "Finding insights",

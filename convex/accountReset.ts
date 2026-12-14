@@ -109,6 +109,7 @@ export const counts = query({
       record: items.record,
       review: items.review,
       goals: items.goals + (await countOf(ctx, "narratives", workspaceId, (d) => d.kind === "goals")),
+      taste: (await countOf(ctx, "tastePreferences", workspaceId)) + (await countOf(ctx, "tasteSamples", workspaceId)) + (await countOf(ctx, "styleReferences", workspaceId)),
       companies: (await countOf(ctx, "companies", workspaceId)) + (await countOf(ctx, "postings", workspaceId)),
       likes: likesOf(discovery).length,
       pursuits: await countOf(ctx, "pursuits", workspaceId),

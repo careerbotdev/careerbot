@@ -55,6 +55,7 @@ export const AREAS: Area[][] = [
         { key: "goals", label: "Goals", href: "/goals" },
         { key: "limits", label: "Limits", href: "/goals/limits" },
         { key: "directions", label: "Directions", href: "/goals/directions" },
+        { key: "taste", label: "Taste", href: "/goals/taste" },
       ],
     },
   ],

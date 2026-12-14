@@ -9,7 +9,7 @@ import { boolean, listOf, string, strictObject } from "./replyJson";
 import { change, letterOf, own } from "./pursuits";
 import { claimSources, requireCurrent, STORY_QUOTES } from "./recordContext";
 import { storiesOf, storiesText, TELL_FIRST } from "./resume";
-import { guidanceOf, letterStyle, PLAIN_LANGUAGE, STORIES, voiceLevel } from "./writingGuides";
+import { draftMessages, guidanceOf, letterStyle, PLAIN_LANGUAGE, STORIES, voiceLevel } from "./writingGuides";
 import { storySource } from "./resumeDoc";
 import { requireWorkspace } from "./workspaces";
 import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
@@ -124,13 +124,11 @@ export async function runLetter(ctx: ActionCtx, job: Doc<"jobs">) {
     model: choice.model,
     reasoning: choice.reasoning,
     schema: { name: "cover_letter", schema: strictObject({ paragraphs: listOf({ text: string, framing: boolean, quotes: STORY_QUOTES }) }) },
-    messages: [
-      { role: "system", content: SYSTEM(letterStyle(voice)) },
-      {
-        role: "user",
-        content: `Their name: ${g.name ?? "(not given)"}\n\nTheir approved record:\n${JSON.stringify(g.record)}\n\n${storiesText(g.stories, g.goals)}\n\nThe resume they are sending:\n${JSON.stringify(g.resume)}\n\nThe job posting: ${g.role.title} at ${g.role.company}${g.role.location ? ` · ${g.role.location}` : ""}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}\n\n${g.role.description ?? "(no description)"}${guidanceOf(note)}`,
-      },
-    ],
+    messages: draftMessages(
+      g,
+      SYSTEM(letterStyle(voice)),
+      `Their name: ${g.name ?? "(not given)"}\n\nTheir approved record:\n${JSON.stringify(g.record)}\n\n${storiesText(g.stories, g.goals)}\n\nThe resume they are sending:\n${JSON.stringify(g.resume)}\n\nThe job posting: ${g.role.title} at ${g.role.company}${g.role.location ? ` · ${g.role.location}` : ""}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}\n\n${g.role.description ?? "(no description)"}${guidanceOf(note)}`,
+    ),
   });
   const out = reply.out;
   // A broken work citation fails the draft, not just the citation.

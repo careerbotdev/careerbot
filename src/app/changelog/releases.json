@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.55.0",
+    "date": "2026-12-14",
+    "title": "Teach CareerBot your taste",
+    "summary": "Choose what CareerBot emphasizes and how it sounds when it writes for you. Keep the suggestions you like or teach it a lesson from a draft, without changing anything you already wrote.",
+    "items": [
+      {
+        "kind": "new",
+        "area": "Goals",
+        "note": "In Taste, describe what you want your writing to emphasize or show CareerBot an example and choose which suggestions to keep.",
+        "where": "/goals/taste",
+        "guide": "/docs/using/goals#taste"
+      },
+      {
+        "kind": "new",
+        "area": "Resumes",
+        "note": "Choose Teach beside a draft to save a writing preference for next time without changing the draft in front of you.",
+        "where": "/resumes",
+        "guide": "/docs/using/resumes"
+      }
+    ],
+    "new": [
+      "In Taste, describe what you want your writing to emphasize or show CareerBot an example and choose which suggestions to keep.",
+      "Choose Teach beside a draft to save a writing preference for next time without changing the draft in front of you."
+    ],
+    "better": [],
+    "fixed": [],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": [
+      {
+        "id": "taste",
+        "alt": "In Taste, describe what you want your writing to emphasize or show CareerBot an example and choose which suggestions to keep."
+      }
+    ]
+  },
+  {
     "version": "0.54.0",
     "date": "2026-12-14",
     "title": "Resume style reference",

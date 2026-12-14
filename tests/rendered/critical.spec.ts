@@ -41,6 +41,8 @@ const SCREENS = [
   "screens-pursuits--closed",
   "screens-pursuits--by-direction",
   "screens-pursuits--no-directions",
+  "screens-taste--empty",
+  "screens-taste--populated",
   "screens-resumes--base",
   "screens-reports--outcomes-all-time",
   "screens-website--large",

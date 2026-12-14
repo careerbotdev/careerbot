@@ -12,7 +12,7 @@ import { timelinePage, undoEvent } from "./pursuitHistory";
 import { claimSources, requireCurrent, STORY_QUOTES } from "./recordContext";
 import { storiesOf, storiesText, TELL_FIRST } from "./resume";
 import { storySource } from "./resumeDoc";
-import { outreachStyle, PLAIN_LANGUAGE, STORIES } from "./writingGuides";
+import { draftMessages, outreachStyle, PLAIN_LANGUAGE, STORIES } from "./writingGuides";
 import { requireWorkspace } from "./workspaces";
 import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
 
@@ -328,26 +328,24 @@ export async function runFollowUp(ctx: ActionCtx, job: Doc<"jobs">) {
     model: choice.model,
     reasoning: choice.reasoning,
     schema: FOLLOW_UP_SCHEMA,
-    messages: [
-      { role: "system", content: SYSTEM(outreachStyle(voice)) },
-      {
-        role: "user",
-        content: [
-          `Their name: ${g.name ?? "(not given)"}`,
-          `Their approved record:\n${JSON.stringify(g.record)}`,
-          storiesText(g.stories, g.goals),
-          g.role.open
-            ? `The role: ${g.role.title} at ${g.role.company}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}\n\n${g.role.description ?? "(no description)"}`
-            : `No open role: they're after ${g.role.title} work at ${g.role.company}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}`,
-          `What it follows: ${{ application: "their application through the posting", outreach: "their outreach message to this person (they haven't applied through the posting)", both: "their application through the posting and their outreach message to this person" }[s.follows]}.`,
-          `Where it stands: ${s.status}. Applied: ${s.appliedAt ?? "(not applied)"}. Interview: ${s.interviewAt ?? "(none set)"}. Today: ${dayText(Date.now())}.`,
-          `Its timeline, oldest first:\n${history.join("\n") || "(nothing yet)"}`,
-          `Follow-ups already sent:\n${s.followUps.length ? JSON.stringify(s.followUps) : "(none)"}`,
-          `Messages already sent to this person:\n${s.outreach.length ? JSON.stringify(s.outreach) : "(none)"}`,
-          `Writing to: ${to}`,
-        ].join("\n\n"),
-      },
-    ],
+    messages: draftMessages(
+      g,
+      SYSTEM(outreachStyle(voice)),
+      [
+        `Their name: ${g.name ?? "(not given)"}`,
+        `Their approved record:\n${JSON.stringify(g.record)}`,
+        storiesText(g.stories, g.goals),
+        g.role.open
+          ? `The role: ${g.role.title} at ${g.role.company}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}\n\n${g.role.description ?? "(no description)"}`
+          : `No open role: they're after ${g.role.title} work at ${g.role.company}${g.role.companySummary ? `\nAbout the company: ${g.role.companySummary}` : ""}`,
+        `What it follows: ${{ application: "their application through the posting", outreach: "their outreach message to this person (they haven't applied through the posting)", both: "their application through the posting and their outreach message to this person" }[s.follows]}.`,
+        `Where it stands: ${s.status}. Applied: ${s.appliedAt ?? "(not applied)"}. Interview: ${s.interviewAt ?? "(none set)"}. Today: ${dayText(Date.now())}.`,
+        `Its timeline, oldest first:\n${history.join("\n") || "(nothing yet)"}`,
+        `Follow-ups already sent:\n${s.followUps.length ? JSON.stringify(s.followUps) : "(none)"}`,
+        `Messages already sent to this person:\n${s.outreach.length ? JSON.stringify(s.outreach) : "(none)"}`,
+        `Writing to: ${to}`,
+      ].join("\n\n"),
+    ),
   });
   const out = reply.out;
   const text = typeof out.text === "string" ? out.text.trim() : "";

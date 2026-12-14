@@ -104,6 +104,12 @@ Your stories tell what happened. **Insights** are about you. CareerBot reads acr
 
 Insights build on your stories, so they sharpen as your record grows, and each one shows the passages it rests on. You don't need to finish your whole history first. Four jobs in, CareerBot is already connecting threads across those four. After a new or revised narrative is read, it takes a fresh look across everything and queues anything genuinely new. It doesn't interrupt you, and it never brings back an insight you've rejected. You can also ask for a fresh look at any time. You review insights on the same cards with the same options, and they often supply a resume's strongest lines.
 
+### Teach CareerBot your taste
+
+Taste is how you want to be represented, across the writing CareerBot does on your behalf. Tell it in your own words, show it writing you admire, or teach it a lesson from a draft. An example can suggest what to emphasize as well as how to phrase it. You decide what to keep. You can see where each preference came from, edit it, switch it off or remove it.
+
+Your stories and record determine what is true. The direction and audience determine the case to make. Taste helps choose between relevant examples and decide how to tell them, without hiding a gap, overstating your part, or turning someone else's accomplishments into yours. A resume's format stays with the resume. A preference changes future writing, never the record, search, ranking or a saved application.
+
 ### A resume at every level
 As soon as your story is in, CareerBot writes you a **base resume** from your record. Each direction then gets its own **direction resume**, and each role you pursue gets a **tailored resume**. All three draw from one record, each narrower than the last. A change to a story can be followed into the documents that quote it, with proposed updates rather than silent replacements; the summary can be rewritten separately. Every level is also a checkpoint. Reading it tells you whether CareerBot has understood you, can position you, and can aim you at a specific job, so you can move forward with confidence or fix what's off first.
 

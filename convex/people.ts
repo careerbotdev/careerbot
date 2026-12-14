@@ -14,7 +14,7 @@ import { beforeConversation, PURSUIT_STATUSES } from "./pursuitSteps";
 import { claimSources, requireCurrent, STORY_QUOTES } from "./recordContext";
 import { storiesOf, storiesText, TELL_FIRST } from "./resume";
 import { storySource } from "./resumeDoc";
-import { outreachStyle, PLAIN_LANGUAGE, STORIES } from "./writingGuides";
+import { draftMessages, outreachStyle, PLAIN_LANGUAGE, STORIES } from "./writingGuides";
 import { PEOPLE_BY_HAND } from "./findCompanies";
 import { requireWorkspace } from "./workspaces";
 import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
@@ -398,13 +398,11 @@ export async function runOutreach(ctx: ActionCtx, job: Doc<"jobs">) {
     model: choice.model,
     reasoning: choice.reasoning,
     schema: OUTREACH_SCHEMA,
-    messages: [
-      { role: "system", content: SYSTEM(outreachStyle(voice)) },
-      {
-        role: "user",
-        content: `Their name: ${g.name ?? "(not given)"}\n\nTheir approved record:\n${JSON.stringify(g.record)}\n\n${storiesText(g.stories, g.goals)}\n\n${role}\n\nWriting to: ${who} (${group})${wrote}${applied}`,
-      },
-    ],
+    messages: draftMessages(
+      g,
+      SYSTEM(outreachStyle(voice)),
+      `Their name: ${g.name ?? "(not given)"}\n\nTheir approved record:\n${JSON.stringify(g.record)}\n\n${storiesText(g.stories, g.goals)}\n\n${role}\n\nWriting to: ${who} (${group})${wrote}${applied}`,
+    ),
   });
   const out = reply.out;
   const text = typeof out.text === "string" ? out.text.trim() : "";

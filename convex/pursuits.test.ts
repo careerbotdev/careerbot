@@ -397,6 +397,35 @@ test("marking Applied keeps the cover letter as sent; it can't be rewritten or e
   await expect(asA.mutation(api.letters.edit, { pursuitId: id, text: "Changed" })).rejects.toThrow("sent");
 });
 
+test("Taste can steer an application draft but cannot become a story through Ask or a citation in a letter", async () => {
+  const { t, asA, run, postingId, storyId, cs, resumeId } = await setup();
+  const preference = "Start with the enterprise rollout.";
+  await asA.mutation(api.taste.add, { text: preference, source: "you" });
+  const positioning = "Turning implementation work into lasting customer relationships.";
+  const editorialNote = "The summary gives retention more space than implementation.";
+  await t.run(async (ctx) => {
+    await ctx.db.patch(cs, { data: { name: "Customer Success", detail: { positioning, targetTitles: [], vocabulary: [], carriesOver: [], reframe: [], titleMap: [] }, detailStatus: "approved" } });
+    await ctx.db.patch(resumeId, { editorialNote });
+  });
+  const pursuitId = await asA.mutation(api.pursuits.start, { postingId, directionId: cs });
+  await asA.mutation(api.ask.ask, { pursuitId, text: "Why would you be a good fit?" });
+  const [answer] = await run({ answer: "I cut churn by a fifth.", quotes: [{ story: storyId, quote: "cut churn by a fifth" }], learned: [preference] });
+  expect((await asA.query(api.ask.conversation, { pursuitId })).messages[0].learned).toBe(false);
+  await asA.mutation(api.letters.write, { pursuitId });
+  const [letter] = await run({ paragraphs: [{ text: "I ran the enterprise rollout.", quotes: [{ story: storyId, quote: "enterprise rollout" }] }] });
+  for (const { messages } of [answer, letter]) {
+    expect(messages[0].content).not.toContain(preference);
+    expect(messages[1].content).toContain(preference);
+    expect(messages[1].content).toContain(positioning);
+    expect(messages[1].content).not.toContain(editorialNote);
+  }
+  expect((await asA.query(api.letters.forPursuit, { pursuitId })).versions).toEqual([]);
+  await asA.mutation(api.pursuits.setStatus, { id: pursuitId, status: "applied" });
+  const sent = (await asA.query(api.pursuits.get, { id: pursuitId })).sent;
+  expect(sent?.resume?.summary).toBe("S");
+  expect(JSON.stringify(sent)).not.toContain(editorialNote);
+});
+
 test("a bad work citation cannot replace a letter or leave a usable answer, and withdrawn evidence blocks Keep", async () => {
   const { asA, run, postingId, storyId } = await setup();
   const pursuitId = await asA.mutation(api.pursuits.start, { postingId });
@@ -521,11 +550,15 @@ test("a message that says something new about them becomes a note story, read in
   const id = await asA.mutation(api.pursuits.start, { postingId });
   const said = "Do I mention that I also ran the Zendesk migration at Acme?";
   await asA.mutation(api.ask.ask, { pursuitId: id, text: said });
+  const preference = "Make the human impact explicit.";
+  await asA.mutation(api.taste.add, { text: preference, source: "you" });
+  const requests: string[] = [];
   // The answer's run, then the note's reading, each with its own reply.
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url: string, init: { body: string }) => {
       const body = JSON.parse(init.body) as { messages: { content: string }[] };
+      requests.push(init.body);
       return body.messages[0].content.includes("You help someone applying")
         ? reply({ answer: "Yes, once it's in your record.", framing: true, quotes: [], learned: ["ran the Zendesk migration at Acme"] })
         : reply({ roles: [], facts: [{ roleKey: "acme", text: "Ran the Zendesk migration.", quotes: ["ran the Zendesk migration at Acme"] }], context: [] });
@@ -538,6 +571,7 @@ test("a message that says something new about them becomes a note story, read in
     (await ctx.db.query("items").withIndex("by_workspace_kind_status", (q) => q.eq("workspaceId", w).eq("kind", "fact")).collect()).map((f) => [f.status, f.kind === "fact" ? f.data.text : ""]),
   ]);
   expect(note).toEqual([["note", "Ran the Zendesk migration at Acme", said]]);
+  expect(requests[1]).not.toContain(preference);
   expect(facts).toContainEqual(["proposed", "Ran the Zendesk migration."]);
   expect(facts.filter(([s]) => s === "approved").map(([, x]) => x)).toEqual(["Cut churn by 20%."]);
 });

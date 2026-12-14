@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import { tasteOf } from "./taste";
 import schema from "./schema";
 import { ensureWorkspace } from "./workspaces";
 import { seedModelPrices } from "./modelPrices.testing";
@@ -217,6 +218,28 @@ describe("styleReferences backend", () => {
     expect(job?.error).toContain("doesn’t look like a resume");
     const row = await s.t.run((ctx) => ctx.db.query("styleReferences").withIndex("by_workspace", (q) => q.eq("workspaceId", s.a.w)).unique());
     expect(row).toBeNull();
+  });
+
+  test("a resume reference can suggest emphasis, never silently set it or take an approved correction away", async () => {
+    const s = await setup();
+    mockOpenRouter([VALID_EXTRACT_JSON]);
+    await s.asA.mutation(api.styleReferences.add, { source: "paste", label: "Aspirational", text: SAMPLE_RESUME });
+    await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+    const profile = await s.asA.query(api.taste.get, {});
+    expect(profile.preferences).toEqual([]);
+    expect(JSON.stringify(profile)).not.toMatch(/Northwind|Kafka|quarterly Excel/);
+    const first = profile.suggestions.find((p) => p.key.endsWith(":results"))!;
+    const other = profile.suggestions.find((p) => p.key.endsWith(":scope"))!;
+    expect(first.from).toBe("Aspirational");
+    await expect(s.asB.mutation(api.taste.review, { key: first.key, text: first.text })).rejects.toThrow(/no longer available/);
+    await s.asA.mutation(api.taste.review, { key: other.key });
+    await expect(s.asA.mutation(api.taste.review, { key: other.key, text: other.text })).rejects.toThrow(/no longer available/);
+    const text = "Show the customer impact before discussing how we built it.";
+    await s.asA.mutation(api.taste.review, { key: first.key, text });
+    await s.asA.mutation(api.styleReferences.remove, {});
+    expect(await s.asA.query(api.taste.get, {})).toMatchObject({ preferences: [{ source: "sample", text, on: true }], suggestions: [] });
+    expect(await s.t.run((ctx) => tasteOf(ctx, s.a.w))).toEqual([text]);
+    expect(await s.t.run((ctx) => tasteOf(ctx, s.b.w))).toEqual([]);
   });
 
   test("cancelling a replacement drops its text and keeps the learned style, even with identical input", async () => {

@@ -9,7 +9,7 @@ import { FOOTER, SUPPORT_EMAIL } from "./words";
 // rather than by vendor. The vendor-by-vendor detail is in the docs (content/docs/how-it-works/privacy.mdx). It must stay
 // true to the code; when it changes, UPDATED changes with it.
 
-const UPDATED = "December 11, 2026";
+const UPDATED = "December 14, 2026";
 
 const privacy = <ProseEmail address="privacy@careerbot.dev" />;
 
@@ -19,7 +19,8 @@ const SECTIONS: { title: string; paragraphs: ReactNode[] }[] = [
     paragraphs: [
       "Account information. Your name and email from Google or GitHub when you sign in, and when you last signed in.",
       "Content you add. Your stories and the career record built from them, goals, directions and limits, companies and roles you rate, applications and outreach, resumes, cover letters, notes, and the people you choose to contact. Speaking a story uses your browser’s own speech recognition, which may send your voice to your browser’s maker (Google, Microsoft or Apple) to turn it into text; we keep no recordings.",
-      "Connected services. If you connect Google Drive or GitHub, we access only what you allow: the files CareerBot creates in your Drive, and the repositories you choose, read-only. If you connect your own Claude or ChatGPT chats, we keep a record of each connection, not your conversations. Keys you add for third-party services are stored encrypted and used only to make calls for you.",
+      "Writing preferences and samples. If you ask us to analyze a sample, we send its text to your AI provider. We clear the temporary text when analysis finishes, fails or is cancelled. Unfinished samples expire after seven days. We keep the sample name and suggestions until you remove or replace the sample. Preferences you save stay until you delete them.",
+      "Connected services. If you connect Google Drive or GitHub, we access the files CareerBot creates in your Drive, the folder you select, and any Google Doc you choose as a resume style reference. We read that reference without editing it. We read only the repositories you choose. If you connect your own Claude or ChatGPT chats, we keep a record of each connection, not your conversations. Keys you add for third-party services are stored encrypted and used only to make calls for you.",
       "Payment information. If you pay, our payment processor collects your card details; we never receive them. We keep your plan, its status, and the amount and date of each payment.",
       "Usage and technical information. What CareerBot does for you and what each paid step cost, when your account first reached each step of getting started, and the technical information any web service receives, such as your IP address, browser and device, in our hosting providers’ logs.",
       "Communications. Emails we send you and messages you send us.",

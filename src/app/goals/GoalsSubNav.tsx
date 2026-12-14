@@ -2,16 +2,16 @@
 
 import Link from "next/link";
 
-export type GoalsSection = "story" | "limits" | "directions";
+export type GoalsSection = "story" | "limits" | "directions" | "taste";
 
 const SECTIONS: { key: GoalsSection; label: string; href: string }[] = [
   { key: "story", label: "Story", href: "/goals" },
   { key: "limits", label: "Limits", href: "/goals/limits" },
   { key: "directions", label: "Directions", href: "/goals/directions" },
+  { key: "taste", label: "Taste", href: "/goals/taste" },
 ];
 
-// Local sub-navigation shared across Goals (Story), Limits and Directions so switching between sibling pages
-// takes one tap on desktop and phone without opening ⋯ or the global More sheet.
+// One tap between Goals sections without opening ⋯ or the global More sheet.
 export function GoalsSubNav({ current }: { current: GoalsSection }) {
   return (
     <nav aria-label="Goals sections" className="flex h-9 shrink-0 items-center gap-3 border-b px-4">
