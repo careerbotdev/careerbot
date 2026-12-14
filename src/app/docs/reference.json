@@ -2238,9 +2238,27 @@
     },
     {
       "screen": "goals",
+      "label": "Shared Docs",
+      "detail": "Search Docs you’ve shared with CareerBot or created here.",
+      "note": "Free to preview"
+    },
+    {
+      "screen": "goals",
       "label": "Remove sample",
       "detail": "Stops analysis and removes this sample’s suggestions. Saved preferences stay.",
       "note": "Free · Asks first · can’t be undone"
+    },
+    {
+      "screen": "goals",
+      "label": "Choose another Doc from Google",
+      "detail": "Choose a Doc you haven’t shared with CareerBot yet.",
+      "note": "Free to preview"
+    },
+    {
+      "screen": "goals",
+      "label": "Show more Docs",
+      "detail": "Search older Docs as well as the ones already listed.",
+      "note": "Free"
     },
     {
       "screen": "goals",

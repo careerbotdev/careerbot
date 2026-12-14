@@ -17,6 +17,13 @@ async function hmac(key: Uint8Array<ArrayBuffer>, text: string) {
   return new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text)));
 }
 
+export const base64url = (bytes: Uint8Array) => toB64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+// OAuth PKCE S256 uses unpadded base64url, not hex.
+export async function sha256(text: string) {
+  return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
+}
+
 // A text's HMAC-SHA-256 in hex, under a key derived from the master key for one purpose (so it's never the key that
 // seals secrets). Without the master key nobody can guess texts against it, as they could against a plain hash.
 export async function digest(purpose: string, text: string): Promise<string> {

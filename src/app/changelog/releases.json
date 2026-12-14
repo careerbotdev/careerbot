@@ -1,5 +1,28 @@
 [
   {
+    "version": "0.56.0",
+    "date": "2026-12-14",
+    "title": "Choose writing samples in Taste",
+    "summary": "Bring a Google Doc into Taste without adding it to a resume. Review and edit the text before deciding whether to analyze it.",
+    "items": [
+      {
+        "kind": "new",
+        "area": "Goals",
+        "note": "Search Docs already shared with CareerBot in Taste, or choose a new writing sample on Google without turning on Drive sync.",
+        "where": "/goals/taste",
+        "guide": "/docs/integrations/google-drive"
+      }
+    ],
+    "new": [
+      "Search Docs already shared with CareerBot in Taste, or choose a new writing sample on Google without turning on Drive sync."
+    ],
+    "better": [],
+    "fixed": [],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.55.2",
     "date": "2026-12-14",
     "title": "Find a Google Doc by name",

@@ -2,6 +2,16 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.56.0 · 2026-12-14 — Choose writing samples in Taste
+
+Bring a Google Doc into Taste without adding it to a resume. Review and edit the text before deciding whether to analyze it.
+
+### New
+
+- **Goals:** Search Docs already shared with CareerBot in Taste, or choose a new writing sample on Google without turning on Drive sync. ([Guide](https://careerbot.dev/docs/integrations/google-drive))
+
+All releases: https://careerbot.dev/changelog#v0.56.0
+
 ## 0.55.2 · 2026-12-14 — Find a Google Doc by name
 
 See more of each document name when you pick a writing sample, without giving CareerBot wider access to your Drive.

@@ -4,7 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import { httpAction, internalMutation, query, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import { mcpPermissions } from "./schema";
-import { digest } from "./secretBox";
+import { base64url, digest, sha256 } from "./secretBox";
 import { CALLS_PER_MINUTE, REGISTER_BYTES, TOKEN_BYTES, requestBytes } from "./mcpLimits";
 import { suspended } from "./suspensions";
 import { requireWorkspace } from "./workspaces";
@@ -54,11 +54,7 @@ export function allowedRedirect(uri: string) {
 
 // ---- Tokens ----
 
-const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 export const newToken = (prefix: string) => `${prefix}_${base64url(crypto.getRandomValues(new Uint8Array(32)))}`;
-export async function sha256(text: string) {
-  return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
-}
 // PKCE S256: the challenge is the verifier's SHA-256, base64url without padding.
 export const pkceMatches = async (verifier: string, challenge: string) => /^[A-Za-z0-9._~-]{43,128}$/.test(verifier) && (await sha256(verifier)) === challenge;
 

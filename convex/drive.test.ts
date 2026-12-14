@@ -255,12 +255,65 @@ test("a self-hosted Drive return to Today works once in the original browser", a
   expect(google.calls.filter((c) => c.url.endsWith("/token"))).toHaveLength(1);
 });
 
+// RFC 7636, Appendix B. An actual S256 pair independent of the server implementation.
+const verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const sampleArgs = { switchAccount: false, challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM" };
+
+test("Taste: a Google return only unlocks one online grant in the starting workspace and tab", async () => {
+  const { t, asA, asB } = await setup();
+  const { calls } = fakeGoogle({ scope: DRIVE_SCOPE });
+  const google = new URL(await asA.mutation(api.drive.startSample, sampleArgs));
+  expect(Object.fromEntries(google.searchParams)).toMatchObject({
+    scope: DRIVE_SCOPE, trigger_onepick: "true", access_type: "online", prompt: "consent",
+    mimetypes: "application/vnd.google-apps.document", code_challenge: sampleArgs.challenge, code_challenge_method: "S256",
+  });
+  expect(google.href).not.toContain(verifier);
+  const state = google.searchParams.get("state");
+  expect((await t.fetch(`/google/drive/connect?state=${state}`)).headers.get("location")).toContain("drive=failed");
+  const callback = `/google/drive/callback?code=single-use&picked_file_ids=sample-doc&state=${state}`;
+  const back = new URL((await t.fetch(callback)).headers.get("location")!);
+  expect(back.pathname).toBe("/goals/taste");
+  expect(back.search).toBe("");
+  expect(back.href).not.toMatch(/sample-doc|single-use/);
+  expect((await t.fetch(callback)).headers.get("location")).toContain("#drive-sample=failed");
+  const ticket = back.hash.slice("#drive-sample=".length);
+  expect(ticket).not.toBe(state);
+  await expect(asB.action(api.drive.finishSample, { ticket, verifier })).rejects.toThrow("expired");
+  await expect(asA.action(api.drive.finishSample, { ticket, verifier: "wrong-tab" })).rejects.toThrow("expired");
+  expect(calls).toHaveLength(0);
+  expect(await asA.action(api.drive.finishSample, { ticket, verifier })).toEqual({ token: "at-first", fileId: "sample-doc" });
+  expect(Object.fromEntries(new URLSearchParams(calls[0].body))).toMatchObject({ code_verifier: verifier, code: "single-use" });
+  await expect(asA.action(api.drive.finishSample, { ticket, verifier })).rejects.toThrow("expired");
+  expect(calls).toHaveLength(1);
+  expect((await asA.query(api.drive.status, {})).connected).toBeNull();
+  expect(await t.run((ctx) => ctx.db.query("driveLinks").collect())).toEqual([]);
+});
+
+test("Taste: no consent, missing, repeated or multiple Docs and expired tickets never connect or exchange codes", async () => {
+  const { t, asA } = await setup();
+  const { calls } = fakeGoogle({ scope: DRIVE_SCOPE });
+  const returnWith = async (params: string) => {
+    const url = new URL(await asA.mutation(api.drive.startSample, sampleArgs));
+    const result = await t.fetch(`/google/drive/callback?state=${url.searchParams.get("state")}&${params}`);
+    return new URL(result.headers.get("location")!).hash.slice("#drive-sample=".length);
+  };
+  expect(await returnWith("error=access_denied")).toBe("cancel");
+  for (const params of ["code=ok", "picked_file_ids=first-doc", "code=ok&picked_file_ids=first-doc,second-doc", "code=ok&picked_file_ids=first-doc&picked_file_ids=second-doc"]) {
+    expect(await returnWith(params)).toBe("failed");
+  }
+  const ticket = await returnWith("code=ok&picked_file_ids=first-doc");
+  vi.advanceTimersByTime(301_000);
+  await expect(asA.action(api.drive.finishSample, { ticket, verifier })).rejects.toThrow("expired");
+  expect(calls).toHaveLength(0);
+  expect((await asA.query(api.drive.status, {})).connected).toBeNull();
+});
+
 test("Taste can open Google's picker without connecting Drive or enabling resume sync", async () => {
   const { t, asA } = await setup();
   vi.stubEnv("GOOGLE_PICKER_KEY", "browser-key");
   await expect(t.query(api.drive.samplePicker, {})).rejects.toThrow("Sign in");
   expect(await asA.query(api.drive.samplePicker, {})).toEqual({
-    clientId: "123456-abc.apps.googleusercontent.com", appId: "123456", apiKey: "browser-key", account: null,
+    clientId: "123456-abc.apps.googleusercontent.com", appId: "123456", apiKey: "browser-key", account: null, canRedirect: true,
   });
   expect((await asA.query(api.drive.status, {})).connected).toBeNull();
   vi.stubEnv("GOOGLE_PICKER_KEY", "");

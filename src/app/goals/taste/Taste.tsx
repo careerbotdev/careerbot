@@ -33,6 +33,7 @@ export function Taste() {
   // Keep the exact version that opened the editor, even if a different draft changes Taste while it’s open.
   const [editing, setEditing] = useState<Preference | Suggestion | null>(null);
   const full = !!data && data.preferences.length >= TASTE_LIMIT;
+  const [hasDraft, setHasDraft] = useState(false);
   return (
     <>
       <PaneHeader title="Taste" />
@@ -46,9 +47,9 @@ export function Taste() {
               <Section label="In your own words">
                 <Text>Tell CareerBot how you want to sound and what to lead with in future drafts. Your facts, direction and the role come first.</Text>
                 {full && <Notice tone="caution" title={`${TASTE_LIMIT} preferences saved`}>{fullReason}</Notice>}
-                <PreferenceForm full={full} primary={!data.suggestions.length} />
+                <PreferenceForm full={full} primary={!data.suggestions.length} onDraft={setHasDraft} />
               </Section>
-              <Sample sample={data.sample} />
+              <Sample sample={data.sample} hasDraft={hasDraft} />
             </div>
             <div className="flex min-w-0 max-w-160 flex-col gap-7">
               {data.suggestions.length > 0 && <Suggestions suggestions={data.suggestions} full={full} onEdit={setEditing} />}
@@ -70,7 +71,7 @@ export function Taste() {
   );
 }
 
-function PreferenceForm({ target, full, primary, onClose }: { target?: Preference | Suggestion; full: boolean; primary?: boolean; onClose?: () => void }) {
+function PreferenceForm({ target, full, primary, onClose, onDraft }: { target?: Preference | Suggestion; full: boolean; primary?: boolean; onClose?: () => void; onDraft?: (present: boolean) => void }) {
   const add = useMutation(api.taste.add);
   const edit = useMutation(api.taste.edit);
   const review = useMutation(api.taste.review);
@@ -92,7 +93,7 @@ function PreferenceForm({ target, full, primary, onClose }: { target?: Preferenc
       else await add({ text: value, source: "you" });
       toast({ message: "Preference saved", icon: "done" });
       if (target) onClose?.();
-      else setText("");
+      else { setText(""); onDraft?.(false); }
     } catch (e) {
       setError(e instanceof ConvexError ? String(e.data) : "Couldn’t save that preference.");
     } finally {
@@ -109,7 +110,7 @@ function PreferenceForm({ target, full, primary, onClose }: { target?: Preferenc
           disabled={saving}
           count={`${value.length} / ${TASTE_CHARS}`}
           placeholder="Lead with what changed, then tell me how. Use short sentences and plain verbs."
-          onChange={(e) => { setText(e.target.value); setError(undefined); }}
+          onChange={(e) => { setText(e.target.value); onDraft?.(!!e.target.value.trim()); setError(undefined); }}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
               e.preventDefault();

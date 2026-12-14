@@ -179,7 +179,7 @@ export function useDrivePicker(account?: string) {
     };
   }, [account]);
 
-  async function pick(config: PickerConfig, kind: "doc" | "folder", title: string, switchAccount = false) {
+  async function access(config: PickerConfig, switchAccount = false) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -195,36 +195,80 @@ export function useDrivePicker(account?: string) {
       expiry.current = window.setTimeout(() => { grant.current = null; }, active.until - Date.now());
       if (!account) setCanSwitch(true);
     }
+    return { google, active, signal };
+  }
+
+  async function pick(config: PickerConfig, kind: "doc" | "folder", title: string, switchAccount = false) {
+    const auth = await access(config, switchAccount);
+    if (!auth) return null;
+    const { google, active, signal } = auth;
     const doc = await choose(google, config, active.token, kind, title, signal);
     return doc && !signal.aborted ? { doc, active, signal } : null;
   }
 
-  // Taste reads one copy in the browser. Neither the file id nor the grant goes to the application server.
+  async function readSample(doc: PickerDoc, token: string, signal?: AbortSignal) {
+    return readWritingSample(doc, token, signal, () => { grant.current = null; });
+  }
+
   async function pickWritingSample(config: PickerConfig, switchAccount = false) {
     const selection = await pick(config, "doc", "Choose a writing sample", switchAccount);
-    if (!selection) return null;
-    const { doc, active, signal } = selection;
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(doc.id)}/export?mimeType=text%2Fplain`, {
-      headers: { Authorization: `Bearer ${active.token}` },
-      cache: "no-store",
-      signal,
+    return selection && readSample(selection.doc, selection.active.token, selection.signal);
+  }
+
+  // List metadata only, and only after a click. The drive.file token cannot enumerate the rest of Drive.
+  async function sharedDocs(config: PickerConfig, pageToken?: string) {
+    const auth = await access(config);
+    if (!auth) return null;
+    const params = new URLSearchParams({
+      q: "trashed = false and mimeType = 'application/vnd.google-apps.document'",
+      orderBy: "modifiedTime desc", fields: "nextPageToken,files(id,name,modifiedTime)",
+      pageSize: "100", spaces: "drive", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
     });
-    if (res.status === 401) {
-      grant.current = null;
-      throw new Error("Google access expired. Choose the Doc again to reconnect.");
-    }
-    if (res.status === 403) throw new Error("Google blocked this export. Choose a Doc you can download or paste its text.");
-    if (!res.ok) throw new Error("Couldn’t read that Google Doc. Choose it again or paste its text.");
-    const text = (await res.text()).trim();
-    if (!text) throw new Error("That Google Doc has no readable text. Choose another Doc or paste text.");
-    return { text, label: doc.name.slice(0, 120) };
+    if (pageToken) params.set("pageToken", pageToken);
+    const res = await fetch(`${FILES}?${params}`, {
+      headers: { Authorization: `Bearer ${auth.active.token}` }, cache: "no-store", signal: auth.signal,
+    });
+    if (res.status === 401) grant.current = null;
+    if (!res.ok) throw new Error("Couldn’t list shared Docs. Choose a Doc from Google instead.");
+    return await res.json() as { files: SharedDoc[]; nextPageToken?: string };
   }
 
   return {
     preparePicker,
     canSwitch,
     pickWritingSample,
+    sharedDocs,
+    readShared: async (config: PickerConfig, doc: PickerDoc) => {
+      const auth = await access(config);
+      return auth && readSample(doc, auth.active.token, auth.signal);
+    },
     pickFolder: async (config: PickerConfig) => (await pick(config, "folder", "Choose a parent folder"))?.doc,
     pickDoc: async (config: PickerConfig) => (await pick(config, "doc", "Choose a style reference"))?.doc,
   };
+}
+
+const FILES = "https://www.googleapis.com/drive/v3/files";
+export type SharedDoc = PickerDoc & { modifiedTime: string };
+
+export async function readWritingSample(doc: { id: string; name?: string }, token: string, signal?: AbortSignal, expired?: () => void) {
+  const url = `${FILES}/${encodeURIComponent(doc.id)}`;
+  const init = { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" as const, signal };
+  let name = doc.name;
+  if (!name) {
+    const meta = await fetch(`${url}?fields=name,mimeType,trashed&supportsAllDrives=true`, init);
+    if (!meta.ok) throw new Error("Couldn’t open the selected Doc. Try another Doc or paste its text.");
+    const file = await meta.json() as { name: string; mimeType: string; trashed: boolean };
+    if (file.trashed || file.mimeType !== "application/vnd.google-apps.document") throw new Error("Choose a Google Doc that isn’t in the trash.");
+    name = file.name;
+  }
+  const res = await fetch(`${url}/export?mimeType=text%2Fplain`, init);
+  if (res.status === 401) {
+    expired?.();
+    throw new Error("Google access expired. Choose the Doc again to reconnect.");
+  }
+  if (res.status === 403) throw new Error("Google blocked this export. Choose a Doc you can download or paste its text.");
+  if (!res.ok) throw new Error("Couldn’t read that Google Doc. Choose it again or paste its text.");
+  const text = (await res.text()).trim();
+  if (!text) throw new Error("That Google Doc has no readable text. Choose another Doc or paste text.");
+  return { text, label: name.slice(0, 120) };
 }

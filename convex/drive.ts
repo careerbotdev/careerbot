@@ -13,7 +13,7 @@ import { answersOf, sentOf } from "./pursuitHistory";
 import { counted, sourceCheck } from "./recordContext";
 import { postingName, resumeShower } from "./resume";
 import type { ResumeDoc } from "./resumeDoc";
-import { open, seal } from "./secretBox";
+import { open, seal, sha256 } from "./secretBox";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
 import { jobsOfKind } from "./jobQueries";
 import { FANOUT_PAGE, NEXT_PAGE_MS } from "./scheduledPages";
@@ -221,7 +221,7 @@ export const samplePicker = query({
     const config = pickerConfig();
     if (!config) return null;
     const connection = await connectionOf(ctx, workspaceId);
-    return { ...config, account: connection && !connection.broken ? connection.account : null };
+    return { ...config, account: connection && !connection.broken ? connection.account : null, canRedirect: !!googleClient() };
   },
 });
 
@@ -302,7 +302,7 @@ export const link = internalQuery({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
     const row = await ctx.db.query("driveLinks").withIndex("by_token", (q) => q.eq("token", token)).unique();
-    return row && row.expiresAt > Date.now() ? row : null;
+    return row && !row.sample && row.expiresAt > Date.now() ? row : null;
   },
 });
 
@@ -310,7 +310,7 @@ export const takeLink = internalMutation({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
     const row = await ctx.db.query("driveLinks").withIndex("by_token", (q) => q.eq("token", token)).unique();
-    if (!row || row.expiresAt <= Date.now()) return null;
+    if (!row || row.sample || row.expiresAt <= Date.now()) return null;
     await ctx.db.delete(row._id);
     return row;
   },
@@ -401,12 +401,90 @@ export const disconnect = action({
 
 // ---- Google's redirects ----
 
-const redirect = (to: string, cookie?: string) => new Response(null, { status: 302, headers: { Location: to, "Cache-Control": "no-store", ...(cookie ? { "Set-Cookie": cookie } : {}) } });
+const redirect = (to: string, cookie?: string) => new Response(null, { status: 302, headers: { Location: to, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", ...(cookie ? { "Set-Cookie": cookie } : {}) } });
 const clearCookie = `${COOKIE}=; Path=/google/drive; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 // Back to where connecting began: Getting started's Google Drive step, or Settings.
 const back = (outcome: "connected" | "failed" | "denied", from?: "today") =>
   from === "today" ? `${siteOf().web}/?step=drive&drive=${outcome}` : `${siteOf().web}/settings?section=connections&drive=${outcome}`;
 const callbackUrl = () => `${siteOf().convex}/google/drive/callback`;
+
+// Google's top-level file chooser doesn't need a third-party session. This is an online, one-Doc
+// handoff, never the offline sync grant. Only the starting tab keeps the verifier across navigation.
+const SAMPLE_PREFIX = "taste_";
+const SAMPLE_EXPIRED = "This Google selection expired or started in another tab. Choose the Doc again.";
+
+export const startSample = mutation({
+  args: { switchAccount: v.boolean(), challenge: v.string() },
+  handler: async (ctx, { switchAccount, challenge }) => {
+    const { workspaceId, userId } = await requireWorkspace(ctx);
+    const client = googleClient();
+    if (!client) throw new ConvexError("Google Drive isn’t set up yet.");
+    const token = SAMPLE_PREFIX + newToken();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) throw new ConvexError(SAMPLE_EXPIRED);
+    await ctx.db.insert("driveLinks", { token, workspaceId, userId, expiresAt: Date.now() + LINK_MS, sample: { challenge } });
+    const to = new URL(AUTH_URL);
+    to.search = new URLSearchParams({
+      client_id: client.id, redirect_uri: callbackUrl(), response_type: "code",
+      access_type: "online", scope: SCOPE, include_granted_scopes: "false",
+      prompt: "consent", trigger_onepick: "true", mimetypes: GDOC, state: token,
+      code_challenge: challenge, code_challenge_method: "S256",
+    }).toString();
+    const conn = !switchAccount && await connectionOf(ctx, workspaceId);
+    if (conn && !conn.broken && conn.account) to.searchParams.set("login_hint", conn.account);
+    return to.href;
+  },
+});
+
+// Rotate state on return. A party that only knows the outbound URL can't redeem a selection.
+export const receiveSample = internalMutation({
+  args: { token: v.string(), sealedSelection: v.optional(v.string()) },
+  handler: async (ctx, { token, sealedSelection }) => {
+    const row = await ctx.db.query("driveLinks").withIndex("by_token", (q) => q.eq("token", token)).unique();
+    if (!row?.sample || row.sample.sealedSelection || row.expiresAt <= Date.now()) return null;
+    if (!sealedSelection) {
+      await ctx.db.delete(row._id);
+      return null;
+    }
+    const ticket = newToken();
+    await ctx.db.patch(row._id, {
+      token: ticket, expiresAt: Date.now() + 5 * 60_000, sample: { challenge: row.sample.challenge, sealedSelection },
+    });
+    return ticket;
+  },
+});
+
+export const takeSample = internalMutation({
+  args: { ticket: v.string(), challenge: v.string() },
+  handler: async (ctx, { ticket, challenge }) => {
+    const { workspaceId, userId } = await requireWorkspace(ctx);
+    const row = await ctx.db.query("driveLinks").withIndex("by_token", (q) => q.eq("token", ticket)).unique();
+    if (!row?.sample?.sealedSelection || row.sample.challenge !== challenge || row.expiresAt <= Date.now()
+        || row.workspaceId !== workspaceId || row.userId !== userId) throw new ConvexError(SAMPLE_EXPIRED);
+    await ctx.db.delete(row._id);
+    return row.sample.sealedSelection;
+  },
+});
+
+export const finishSample = action({
+  args: { ticket: v.string(), verifier: v.string() },
+  handler: async (ctx, { ticket, verifier }): Promise<{ fileId: string; token: string }> => {
+    const selection = await ctx.runMutation(internal.drive.takeSample, { ticket, challenge: await sha256(verifier) });
+    const { code, fileId } = JSON.parse(await open(selection)) as { code: string; fileId: string };
+    const client = googleClient();
+    if (!client) throw new ConvexError("Google Drive isn’t set up yet.");
+    const res = await fetch(TOKEN_URL, {
+      method: "POST",
+      body: new URLSearchParams({
+        client_id: client.id, client_secret: client.secret, redirect_uri: callbackUrl(),
+        grant_type: "authorization_code", code, code_verifier: verifier,
+      }),
+    });
+    if (!res.ok) throw new ConvexError(SAMPLE_EXPIRED);
+    const grant = await res.json() as { access_token?: string; scope?: string };
+    if (!grant.access_token || grant.scope !== SCOPE) throw new ConvexError("Google didn’t grant access to the selected Doc. Choose it again or paste its text.");
+    return { fileId, token: grant.access_token };
+  },
+});
 
 // GET /google/drive/connect?state=…: remember this browser (the callback must come back to it) and go to Google.
 export const connectRedirect = httpAction(async (ctx, req) => {
@@ -441,6 +519,17 @@ export const callback = httpAction(async (ctx, req) => {
   const url = new URL(req.url);
   const token = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
+  if (token.startsWith(SAMPLE_PREFIX)) {
+    const error = url.searchParams.get("error");
+    const ids = url.searchParams.getAll("picked_file_ids");
+    const fileId = ids.length === 1 ? ids[0] : "";
+    const valid = !error && code && FILE_ID_OK.test(fileId);
+    const ticket = await ctx.runMutation(internal.drive.receiveSample, {
+      token, sealedSelection: valid ? await seal(JSON.stringify({ code, fileId })) : undefined,
+    });
+    const outcome = ticket ?? (error === "access_denied" ? "cancel" : "failed");
+    return redirect(`${siteOf().web}/goals/taste#drive-sample=${outcome}`);
+  }
   const cookie = (req.headers.get("cookie") ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
   const client = googleClient();
   const row = token && cookie === token && client ? await ctx.runMutation(internal.drive.takeLink, { token }) : null;

@@ -937,7 +937,7 @@ model {
       driveApi = service 'Google Drive' {
         description 'Their own Google Drive, connected with a separate consent for drive.file only (files it makes and files or folders they choose); tokens sealed, never sent to a client. Keeps a CareerBot folder: Base resume, Directions/<direction>/Resume, Tailored/<company>/<role>/Resume, Cover letter and Answers, as Google Docs updated in place when a version is kept or restored (the link stays; Drive keeps the history). Each Doc is written as the Word document Download Word saves (docxFiles.ts), which Drive converts, so it reads like the PDF. A tailored resume, letter and answers are frozen once the pursuit leaves Preparing, written as they were sent. Choose a folder moves the CareerBot folder, with Undo. Sync runs a few seconds after document, contact, layout, name or source-validity changes; bursts coalesce. A daily reconciliation pages through connections, and compares indexed current versions rather than resume history. No AI or credits are used. Disconnect revokes access and leaves the files. Twenty rows per sweep page with a second between pages.'
         metadata {
-          functions 'drive:samplePicker, drive:status, drive:fileFor, drive:connect, drive:link, drive:takeLink, drive:revoke, drive:setFolder, drive:unsetFolder, drive:mine, drive:forget, drive:disconnect, drive:syncNow, drive:check, drive:checkAll, drive:syncInputs, drive:saveAccess, drive:markBroken, drive:saveFile, drive:failFile, drive:connectionForRead, drive:readReferenceDoc, drive:exportReferenceDocInternal, drive:checkReferenceDoc'
+          functions 'drive:samplePicker, drive:startSample, drive:receiveSample, drive:takeSample, drive:finishSample, drive:status, drive:fileFor, drive:connect, drive:link, drive:takeLink, drive:revoke, drive:setFolder, drive:unsetFolder, drive:mine, drive:forget, drive:disconnect, drive:syncNow, drive:check, drive:checkAll, drive:syncInputs, drive:saveAccess, drive:markBroken, drive:saveFile, drive:failFile, drive:connectionForRead, drive:readReferenceDoc, drive:exportReferenceDocInternal, drive:checkReferenceDoc'
           routes 'GET /google/drive/connect, GET /google/drive/callback'
           files 'convex/drive.ts, convex/driveSoon.ts, convex/drivePaths.ts, convex/docxFiles.ts, convex/http.ts, convex/scheduledPages.ts'
         }
@@ -1350,7 +1350,7 @@ model {
         }
       }
       tDriveLinks = table 'driveLinks' {
-        description 'One-time links that start a Drive connection, bound to the browser, with where it began (Settings, or Getting started on Today), so Google comes back there.'
+        description 'One-time links for sync bound to the starting browser, or separate Taste links with an S256 challenge. A Taste return rotates state to a five-minute ticket holding a sealed code and Doc ID, never the text or a sync token.'
         metadata {
           table 'driveLinks'
         }
@@ -2696,8 +2696,9 @@ model {
 
   // ---- Google Drive and ratings (M6 finish) ----
   careerbot.ui.settingsScreen -[calls]-> careerbot.pursue.driveApi 'Google Drive: connect, folder, sync, disconnect'
-  careerbot.ui.goalsScreen -[calls]-> careerbot.pursue.driveApi 'Taste: public Picker configuration and an optional hint for the connected account, no sync required'
-  careerbot.ui.goalsScreen -[calls]-> googleDrive 'Google web Picker with drive.file only. Reuse a valid grant in memory on this screen for at most five minutes, or explicitly switch accounts. Read the selected Doc once for preview. Only Analyze sample sends text to Taste.'
+  careerbot.ui.goalsScreen -[calls]-> careerbot.pursue.driveApi 'Taste: Picker configuration, optional account hint and one-time online grant for top-level Google selection, no sync required'
+  careerbot.pursue.driveApi -[writes]-> careerbot.data.tDriveLinks 'Start and redeem single-use selections scoped to the starting tab, user and workspace'
+  careerbot.ui.goalsScreen -[calls]-> googleDrive 'Taste lists previously shared Docs or uses Google Picker in-page or on Google (Brave default). Only drive.file, up to five minutes of in-memory reuse. Browser previews a Doc once. Only Analyze sample sends text to Taste.'
   careerbot.ui.resumeScreen -[calls]-> careerbot.pursue.driveApi 'In Drive: status and link'
   careerbot.pursue.driveApi -[calls]-> googleDrive 'create and update Docs and folders'
   careerbot.pursue.driveApi -[reads]-> careerbot.data.tResumes 'kept versions to write'

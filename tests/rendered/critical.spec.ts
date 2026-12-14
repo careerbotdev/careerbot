@@ -136,6 +136,62 @@ test("Resumes: the Layout sheet releases the Google picker and returns to the fo
   expect(errors).toEqual([]);
 });
 
+test("Taste: search Docs shared with CareerBot, then preview just the selected Doc without opening Picker", async ({ page }) => {
+  const errors = await openStory(page, "screens-taste--empty", { width: 390, height: 844 }, "light");
+  await simulatePicker(page, false);
+  const exports: string[] = [];
+  await page.route("https://www.googleapis.com/drive/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/files")) {
+      const more = url.searchParams.has("pageToken");
+      return route.fulfill({ json: {
+        files: [{ id: more ? "second-doc" : "first-doc", name: more ? "My resume" : "My letter", modifiedTime: "2026-01-12T00:00:00Z" }],
+        nextPageToken: more ? undefined : "next",
+      } });
+    }
+    exports.push(url.pathname);
+    return route.fulfill({ body: "My own writing." });
+  });
+  await page.getByRole("button", { name: "Shared Docs" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Search shared Docs" }).fill("RESUME");
+  await expect(dialog.getByText("My letter")).toHaveCount(0);
+  await dialog.getByText("Show more Docs").click();
+  await dialog.getByText("My resume").click();
+  await expect(dialog.getByRole("textbox", { name: "Sample text" })).toHaveValue("My own writing.");
+  expect(exports).toEqual(["/drive/v3/files/second-doc/export"]);
+  expect(errors).toEqual([]);
+});
+
+test("Taste: Brave goes through Google in the same tab; a Google return opens only an editable preview", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "brave", { value: { isBrave: async () => true } }));
+  const errors = await openStory(page, "screens-taste--empty", { width: 1280, height: 820 }, "light");
+  const start = page.url().split("#")[0];
+  await page.route("https://accounts.google.com/o/oauth2/**", (route) => route.fulfill({
+    contentType: "text/html", body: `<a href="${start}#drive-sample=selected">Choose Doc</a>`,
+  }));
+  await page.route("https://www.googleapis.com/drive/**", (route) => {
+    if (route.request().headers().authorization !== "Bearer test-online-grant") return route.fulfill({ status: 401 });
+    return route.request().url().includes("/export?")
+      ? route.fulfill({ body: "My sample text." })
+      : route.fulfill({ json: { name: "My resume", mimeType: "application/vnd.google-apps.document" } });
+  });
+  const draft = page.getByRole("textbox", { name: "New preference" });
+  await draft.fill("Keep this draft.");
+  const choose = page.getByRole("button", { name: "Choose a Google Doc" });
+  await choose.click();
+  await expect(page.getByRole("alert")).toContainText("Save or clear");
+  await expect(draft).toHaveValue("Keep this draft.");
+  await draft.clear();
+  await choose.click();
+  await page.getByText("Choose Doc").click();
+  await expect(page.getByRole("textbox", { name: "Sample text" })).toHaveValue("My sample text.");
+  await expect(page.getByRole("textbox", { name: "Sample name (optional)" })).toHaveValue("My resume");
+  await expect(page.getByRole("switch")).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe("");
+  expect(errors).toEqual([]);
+});
+
 // Only Google is simulated. Drive sync and resume-style APIs aren't connected in the Taste fixture.
 test("Taste: a Google Doc is an editable one-time sample, not an automatic preference", async ({ page }) => {
   const errors = await openStory(page, "screens-taste--empty", { width: 390, height: 844 }, "light");

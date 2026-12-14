@@ -15,7 +15,12 @@ import { Taste } from "./Taste";
 function Fixture({ state = "done" }: { state?: TasteState }) {
   const [answers] = useState(() => ({
     ...tasteFixtures(state),
-    ...answer(api.drive.samplePicker, () => ({ clientId: "1-story.apps.googleusercontent.com", apiKey: "story", appId: "1", account: state === "empty" ? null : "wren@example.com" })),
+    ...answer(api.drive.samplePicker, () => ({ clientId: "1-story.apps.googleusercontent.com", apiKey: "story", appId: "1", account: state === "empty" ? null : "wren@example.com", canRedirect: true })),
+    ...answer(api.drive.startSample, ({ challenge }) => `https://accounts.google.com/o/oauth2/v2/auth?trigger_onepick=true&code_challenge=${challenge}`),
+    ...answer(api.drive.finishSample, ({ ticket }) => {
+      if (ticket !== "selected") throw new Error("Unknown ticket");
+      return { token: "test-online-grant", fileId: "chosen-doc" };
+    }),
     ...answer(api.estimates.costs, () => ({ tasteSample: state === "empty" ? null : 0.012 }) as FunctionReturnType<typeof api.estimates.costs>),
   }));
   return (

@@ -2,7 +2,8 @@
 import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import { allowedRedirect, sha256 } from "./mcpAuth";
+import { allowedRedirect } from "./mcpAuth";
+import { sha256 } from "./secretBox";
 import type { Permission } from "./mcpTypes";
 import schema from "./schema";
 

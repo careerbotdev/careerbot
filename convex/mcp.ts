@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { httpAction, internalQuery } from "./_generated/server";
-import { json, resourceMetadataUrl, sha256 } from "./mcpAuth";
+import { json, resourceMetadataUrl } from "./mcpAuth";
+import { sha256 } from "./secretBox";
 import { instructions, prompt, prompts, resourceRequest, resources, templates, tools } from "./mcpCatalog";
 import { readContext } from "./mcpContext";
 import type { McpResult } from "./mcpTypes";

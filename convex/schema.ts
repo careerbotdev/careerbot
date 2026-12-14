@@ -1564,8 +1564,10 @@ export default defineSchema({
 
   // One-time links for connecting Google Drive, each good for half an hour, used once. from: where connecting began
   // ("today": Getting started), so Google comes back there; unset: Settings. userId: who started it (unset on links
-  // made before it was kept, which then can't be finished).
+  // made before it was kept, which then can't be finished). Taste links never connect Drive: a PKCE challenge,
+  // then a fresh return ticket with a sealed, short-lived code and Doc id. No Doc contents or access token.
   driveLinks: defineTable({
+    sample: v.optional(v.object({ challenge: v.string(), sealedSelection: v.optional(v.string()) })),
     token: v.string(),
     workspaceId: v.id("workspaces"),
     userId: v.optional(v.id("users")),

@@ -17,7 +17,8 @@ import { toast } from "@/components/Toast";
 import { aboutUsd } from "../../costs";
 import { wordCount, wordsLabel } from "../../record/story/words";
 import { parseReferenceFile, REFERENCE_ACCEPT } from "../../resumes/parseReference";
-import { useDrivePicker } from "../../settings/drivePicker";
+import { useDrivePicker, type SharedDoc } from "../../settings/drivePicker";
+import { useGoogleSample } from "./googleSample";
 import { useConfirm } from "../../shell/ShellContext";
 import { failed, inlineLink, Notice, Section } from "../ui";
 
@@ -25,25 +26,39 @@ type Current = FunctionReturnType<typeof api.taste.get>["sample"];
 const maxWords = SAMPLE_MAX_WORDS.toLocaleString("en-US");
 const maxSize = `${SAMPLE_MAX_BYTES / 1024} KB`;
 
-export function Sample({ sample }: { sample: Current }) {
+type List = { files: SharedDoc[]; nextPageToken?: string };
+
+export function Sample({ sample, hasDraft }: { sample: Current; hasDraft: boolean }) {
   const picker = useQuery(api.drive.samplePicker, {});
-  const { pickWritingSample, canSwitch, preparePicker } = useDrivePicker(picker?.account ?? undefined);
+  const { pickWritingSample, canSwitch, preparePicker, sharedDocs, readShared } = useDrivePicker(picker?.account ?? undefined);
+  const [list, setList] = useState<List | null>(null);
   const [form, setForm] = useState<{ text: string; label: string } | null>(null);
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState<string>();
-  const chooseDoc = async (switchAccount = false) => {
+  const { preferGoogle, openGoogle } = useGoogleSample(setForm, setPicking, setPickError);
+  const redirect = !!picker?.canRedirect && preferGoogle;
+  const chooseDoc = async (route: "google" | "embedded" | "shared" | SharedDoc, switchAccount = false) => {
     if (!picker || picking) return;
     setPickError(undefined);
     setPicking(true);
     try {
-      const doc = await pickWritingSample(picker, switchAccount);
-      if (doc) setForm(doc);
+      if (route === "google") {
+        if (hasDraft) throw new Error("Save or clear your new preference before leaving for Google, or use the in-page picker.");
+        await openGoogle(switchAccount);
+      } else if (route === "shared") {
+        const page = await sharedDocs(picker, list?.nextPageToken);
+        if (page) setList(list ? { ...page, files: [...list.files, ...page.files] } : page);
+      } else {
+        const doc = route === "embedded" ? await pickWritingSample(picker, switchAccount) : await readShared(picker, route);
+        if (doc) { setList(null); setForm(doc); }
+      }
     } catch (e) {
-      setPickError(e instanceof Error ? e.message : "Couldn’t open Google Drive. Try again.");
+      setPickError(e instanceof ConvexError ? String(e.data) : e instanceof Error ? e.message : "Couldn’t open Google Drive. Try again.");
     } finally {
       setPicking(false);
     }
   };
+  const primary = redirect ? "google" : "embedded";
   const docButton = (
     <Button
       icon="google"
@@ -52,8 +67,8 @@ export function Sample({ sample }: { sample: Current }) {
       reason={picker === undefined ? "Checking Google Drive…" : !picker ? "Google Picker isn’t set up here. Paste text or upload a file instead." : undefined}
       detail="Read a Google Doc once and edit the preview. This doesn’t connect Drive sync or change your resume settings."
       note="Free to preview"
-      {...(picker && preparePicker)}
-      onClick={() => void chooseDoc()}
+      {...(picker && !redirect && preparePicker)}
+      onClick={() => void chooseDoc(primary)}
     >
       Choose a Google Doc
     </Button>
@@ -90,18 +105,84 @@ export function Sample({ sample }: { sample: Current }) {
           {sample ? "Replace sample" : "Add a sample"}
         </Button>
         {docButton}
+        {picker && <Button icon="search" variant="ghost" disabled={picking} {...preparePicker} detail="Search Docs you’ve shared with CareerBot or created here." note="Free to preview" onClick={() => void chooseDoc("shared")}>Shared Docs</Button>}
         {sample && <Button disabled={picking} variant="ghost" detail="Stops analysis and removes this sample’s suggestions. Saved preferences stay." note="Free · Asks first · can’t be undone" onClick={clear}>Remove sample</Button>}
       </div>
       <Text size="sm" muted>
         We read the Doc once. Preferences you accept guide future resumes, letters, answers and messages.
-        {picker && (picker.account || canSwitch) && !picking && (
-          <> <button type="button" className={`tap ${inlineLink}`} {...preparePicker} onClick={() => void chooseDoc(true)}>Use another Google account</button></>
-        )}
       </Text>
-      {!form && pickError && <div role="alert"><ErrorLine>{pickError}</ErrorLine></div>}
+      {picker && !picking && (picker.canRedirect || picker.account || canSwitch) && (
+        <div className="flex flex-wrap gap-x-4 gap-y-2 text-body-sm leading-body-sm text-muted">
+          {picker.canRedirect && (
+            <button type="button" className={`tap ${inlineLink}`} {...(redirect && preparePicker)} onClick={() => void chooseDoc(redirect ? "embedded" : "google")}>
+              {redirect ? "Use the in-page picker" : "Open on Google"}
+            </button>
+          )}
+          {(picker.account || canSwitch) && (
+            <button type="button" className={`tap ${inlineLink}`} {...(!redirect && preparePicker)} onClick={() => void chooseDoc(primary, true)}>Use another Google account</button>
+          )}
+        </div>
+      )}
+      {!form && !list && pickError && <div role="alert"><ErrorLine>{pickError}</ErrorLine></div>}
+      {list && (
+        <SharedDocs
+          list={list}
+          busy={picking}
+          error={pickError}
+          onPick={(doc) => void chooseDoc(doc)}
+          onMore={() => void chooseDoc("shared")}
+          onBrowse={() => { setList(null); void chooseDoc(primary); }}
+          onClose={() => { setList(null); setPickError(undefined); }}
+        />
+      )}
       {/* Google's picker lives outside the app. Release the dialog's focus trap and pointer lock while it's open. */}
       {form && !picking && <SampleForm replacing={!!sample} initial={form} docButton={docButton} pickError={pickError} onClose={() => { setForm(null); setPickError(undefined); }} />}
     </Section>
+  );
+}
+
+function SharedDocs({ list, busy, error, onPick, onMore, onBrowse, onClose }: {
+  list: List;
+  busy: boolean;
+  error?: string;
+  onPick: (doc: SharedDoc) => void;
+  onMore: () => void;
+  onBrowse: () => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const search = query.trim().toLowerCase();
+  const matches = search ? list.files.filter((doc) => doc.name.toLowerCase().includes(search)) : list.files;
+  return (
+    <Dialog
+      open
+      title="Shared Docs"
+      onOpenChange={(open) => { if (!open && !busy) onClose(); }}
+      footer={
+        <>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button icon="google" disabled={busy} detail="Choose a Doc you haven’t shared with CareerBot yet." note="Free to preview" onClick={onBrowse}>Choose another Doc from Google</Button>
+        </>
+      }
+    >
+      <Text size="sm" muted>Only Docs you’ve shared with CareerBot or created here. Choose one to preview its text.</Text>
+      {!!list.files.length && <Input data-autofocus icon="search" aria-label="Search shared Docs" placeholder="Search shared Docs" value={query} onChange={(e) => setQuery(e.target.value)} onClear={() => setQuery("")} />}
+      {matches.length ? (
+        <ul aria-label="Shared Docs" className="max-h-72 overflow-y-auto divide-y border-y">
+          {matches.map((doc) => (
+            <li key={doc.id}>
+              <button type="button" className="tap flex min-h-11 w-full items-center justify-between gap-3 px-2 py-2 text-left hover:bg-subtle" disabled={busy} onClick={() => onPick(doc)}>
+                <span className="min-w-0 text-body-sm leading-body-sm wrap-anywhere">{doc.name}</span>
+                <span className="shrink-0 text-label leading-label text-muted">{new Date(doc.modifiedTime).toLocaleDateString()}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : <Text muted>{search ? "No matching Docs in this list." : "No shared Docs yet."}</Text>}
+      {list.nextPageToken && <Button disabled={busy} detail="Search older Docs as well as the ones already listed." note="Free" onClick={onMore}>Show more Docs</Button>}
+      {busy && <Text role="status" muted>Reading Google Drive…</Text>}
+      {error && <div role="alert"><ErrorLine>{error}</ErrorLine></div>}
+    </Dialog>
   );
 }
 
