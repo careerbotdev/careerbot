@@ -56,7 +56,7 @@ export function Drive({ size }: { size: ScreenSize }) {
       size={small ? "lg" : "md"}
       icon="google"
       reason={status?.ready ? undefined : "Not available yet"}
-      detail="Opens Google to let CareerBot keep Google Docs of your resumes in your Drive. CareerBot can only see the files it makes and the folder you choose."
+      detail="Opens Google to let CareerBot keep Google Docs of your resumes in Drive. It can see files it creates and files or folders you choose."
       note="Free"
       onClick={start}
     >

@@ -75,6 +75,62 @@ const PAGES = [
   ["screens-questions--large", "Get notified"],
 ] as const;
 
+// Only Google is simulated. Drive sync and resume-style APIs aren't connected in the Taste fixture.
+test("Taste: a Google Doc is an editable one-time sample, not an automatic preference", async ({ page }) => {
+  const errors = await openStory(page, "screens-taste--empty", { width: 390, height: 844 }, "light");
+  const doc = "I worked with customers to simplify how they ordered their parts. ".repeat(5).trim();
+  const requests: string[] = [];
+  await page.route("https://accounts.google.com/gsi/client", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: `window.google = { accounts: { oauth2: { initTokenClient: opts => ({
+      requestAccessToken: () => opts.callback({access_token: 'test-picker-grant'})
+    }) } } };`,
+  }));
+  await page.route("https://apis.google.com/js/api.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: `window.gapi = { load(_, ready) {
+      window.google.picker = {
+        Action: {PICKED: 'picked', CANCEL: 'cancel'}, ViewId: {DOCS: 'docs'},
+        DocsView: class { setIncludeFolders() {} setMimeTypes() {} },
+        PickerBuilder: class {
+          addView() { return this } setOAuthToken() { return this } setDeveloperKey() { return this }
+          setAppId() { return this } setTitle() { return this } setCallback(cb) { this.cb = cb; return this }
+          build() { return {setVisible: () => this.cb({action: 'picked', docs: [{id: 'sample-doc', name: 'My resume'}]})} }
+        }
+      }; ready();
+    } };`,
+  }));
+  await page.route("https://www.googleapis.com/drive/**", (route) => {
+    const req = route.request();
+    requests.push(`${req.method()} ${new URL(req.url()).pathname}`);
+    return route.fulfill({ status: requests.length === 1 ? 403 : 200, contentType: "text/plain", headers: { "access-control-allow-origin": "*" }, body: doc });
+  });
+  const choose = page.getByRole("button", { name: "Choose a Google Doc" });
+  await choose.click();
+  await expect(page.getByRole("alert")).toContainText("Google blocked this export");
+  await page.getByRole("button", { name: "Add a sample" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Choose a Google Doc" }).click();
+  const preview = page.getByRole("dialog");
+  await expect(preview.getByRole("textbox", { name: "Sample text" })).toHaveValue(doc);
+  const name = preview.getByRole("textbox", { name: "Sample name (optional)" });
+  await expect(name).toHaveValue("My resume");
+  await name.fill("How I write");
+  await preview.getByRole("button", { name: "Cancel" }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add a sample", exact: true })).toBeVisible();
+  await expect(page.getByRole("switch")).toHaveCount(0);
+  await choose.click();
+  await expect(name).toHaveValue("My resume");
+  await name.fill("Customer work");
+  await preview.getByRole("button", { name: "Analyze sample" }).click();
+  await expect(page.getByText("From Customer work")).toBeVisible();
+  await expect(page.getByRole("switch")).toHaveCount(0);
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(page.getByRole("switch")).toBeChecked();
+  expect(requests).toEqual(Array(3).fill("GET /drive/v3/files/sample-doc/export"));
+  expect(errors).toEqual([]);
+});
+
 for (const size of WIDTHS) {
   const phone = size.width < PHONE;
   test.describe(`${size.width}px, both`, () => {

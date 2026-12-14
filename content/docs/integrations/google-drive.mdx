@@ -1,6 +1,6 @@
 ---
 title: Google Drive
-description: CareerBot keeps Google Docs of your resumes, letters and answers in a CareerBot folder in your Drive, and can see only the files it makes.
+description: Read a writing sample from a Google Doc or keep your resumes, letters and answers in a CareerBot folder in Drive.
 sources:
   - src/app/settings/Drive.tsx
   - src/app/settings/drivePicker.ts
@@ -13,6 +13,12 @@ sources:
 ---
 
 Connect Google Drive and CareerBot keeps a Google Doc of each resume in a CareerBot folder in your Drive, updated when you keep a new version. It's optional and free: syncing uses no AI and no credits.
+
+## Use a Google Doc in Taste
+
+In [Taste](/goals/taste), select **Choose a Google Doc**. Choose a document, review or trim its text and select **Analyze sample**. Only suggestions you accept guide future writing across resumes, letters, answers and messages.
+
+You don't need to turn on sync. Taste reads the Doc once in your browser. It won't edit it, follow changes or attach it to a resume. To use newer text later, choose the Doc again.
 
 ## What it keeps
 
@@ -32,7 +38,7 @@ CareerBot syncs soon after changes to your documents, contact details, layout or
 
 ## What it can see
 
-Only the files it makes, and the folder you choose for them. Google calls this access "the files it creates"; CareerBot asks for nothing else, so it can't read anything else in your Drive. Connecting Drive is separate from signing in, even with the same Google account.
+Google's `drive.file` permission covers files CareerBot creates and files or folders you explicitly choose, including writing samples and resume style references. It doesn't grant access to your entire Drive. Connecting Drive is separate from signing in, even with the same Google account.
 
 ## Connect it
 
@@ -56,4 +62,4 @@ Each resume in <Screen id="resumes" /> also shows where its Doc stands.
 
 On careerbot.dev, Google Drive is set up for you: connect it and go.
 
-On a copy you run yourself, Drive uses the same Google sign-in keys you'd set up for **Continue with Google**. Until they're set, **Connect Google Drive** says "Not available yet". **Choose a folder** appears only once the Google Picker key is also set. Setting those keys up also lets people sign in with Google, if you want that. See [Keys and accounts](/docs/self-hosting/keys).
+On a copy you run yourself, Drive uses the same Google sign-in keys you'd set up for **Continue with Google**. Until they're set, **Connect Google Drive** says "Not available yet". **Choose a folder** and **Choose a Google Doc** also need the Google Picker key. Setting those keys up also lets people sign in with Google, if you want that. See [Keys and accounts](/docs/self-hosting/keys).

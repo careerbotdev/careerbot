@@ -17,6 +17,7 @@ import { toast } from "@/components/Toast";
 import { aboutUsd } from "../../costs";
 import { wordCount, wordsLabel } from "../../record/story/words";
 import { parseReferenceFile, REFERENCE_ACCEPT } from "../../resumes/parseReference";
+import { pickWritingSample } from "../../settings/drivePicker";
 import { useConfirm } from "../../shell/ShellContext";
 import { failed, inlineLink, Notice, Section } from "../ui";
 
@@ -25,7 +26,36 @@ const maxWords = SAMPLE_MAX_WORDS.toLocaleString("en-US");
 const maxSize = `${SAMPLE_MAX_BYTES / 1024} KB`;
 
 export function Sample({ sample }: { sample: Current }) {
-  const [open, setOpen] = useState(false);
+  const picker = useQuery(api.drive.samplePicker, {});
+  const [form, setForm] = useState<{ text: string; label: string } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [pickError, setPickError] = useState<string>();
+  const chooseDoc = async () => {
+    if (!picker || picking) return;
+    setPickError(undefined);
+    setPicking(true);
+    try {
+      const doc = await pickWritingSample(picker);
+      if (doc) setForm(doc);
+    } catch (e) {
+      setPickError(e instanceof Error ? e.message : "Couldn’t open Google Drive. Try again.");
+    } finally {
+      setPicking(false);
+    }
+  };
+  const docButton = (
+    <Button
+      icon="google"
+      loading={picking}
+      loadingLabel="Opening Google Drive"
+      reason={picker === undefined ? "Checking Google Drive…" : !picker ? "Google Picker isn’t set up here. Paste text or upload a file instead." : undefined}
+      detail="Read a Google Doc once and edit the preview. This doesn’t connect Drive sync or change your resume settings."
+      note="Free to preview"
+      onClick={chooseDoc}
+    >
+      Choose a Google Doc
+    </Button>
+  );
   const remove = useMutation(api.tasteSamples.remove);
   const ask = useConfirm();
   const clear = async () => {
@@ -54,25 +84,34 @@ export function Sample({ sample }: { sample: Current }) {
         </div>
       )}
       <div className="flex flex-wrap gap-x-2 gap-y-3">
-        <Button detail="Paste or choose a file and check the text before spending anything." note="Free to preview" onClick={() => setOpen(true)}>
+        <Button disabled={picking} detail="Paste or choose a file and check the text before spending anything." note="Free to preview" onClick={() => { setPickError(undefined); setForm({ text: "", label: "" }); }}>
           {sample ? "Replace sample" : "Add a sample"}
         </Button>
-        {sample && <Button variant="ghost" detail="Stops analysis and removes this sample’s suggestions. Saved preferences stay." note="Free · Asks first · can’t be undone" onClick={clear}>Remove sample</Button>}
+        {docButton}
+        {sample && <Button disabled={picking} variant="ghost" detail="Stops analysis and removes this sample’s suggestions. Saved preferences stay." note="Free · Asks first · can’t be undone" onClick={clear}>Remove sample</Button>}
       </div>
-      <Text size="sm" muted>To use a Google Doc as a resume style reference, open <Link href="/resumes" className={`tap ${inlineLink}`}>Resumes</Link>.</Text>
-      {open && <SampleForm replacing={!!sample} onClose={() => setOpen(false)} />}
+      <Text size="sm" muted>We read the Doc once. Preferences you accept guide future resumes, letters, answers and messages.</Text>
+      {!form && pickError && <div role="alert"><ErrorLine>{pickError}</ErrorLine></div>}
+      {/* Google's picker lives outside the app. Release the dialog's focus trap and pointer lock while it's open. */}
+      {form && !picking && <SampleForm replacing={!!sample} initial={form} docButton={docButton} pickError={pickError} onClose={() => { setForm(null); setPickError(undefined); }} />}
     </Section>
   );
 }
 
-function SampleForm({ replacing, onClose }: { replacing: boolean; onClose: () => void }) {
+function SampleForm({ replacing, initial, docButton, pickError, onClose }: {
+  replacing: boolean;
+  initial: { text: string; label: string };
+  docButton: React.ReactNode;
+  pickError?: string;
+  onClose: () => void;
+}) {
   const costs = useQuery(api.estimates.costs, {});
   const analyze = useMutation(api.tasteSamples.analyze);
   const [file, setFile] = useState<ChosenFile | null>(null);
-  const [label, setLabel] = useState("");
-  const [text, setText] = useState("");
+  const [label, setLabel] = useState(initial.label);
+  const [text, setText] = useState(initial.text);
   const [warning, setWarning] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState(pickError);
   const [reading, setReading] = useState(false);
   const [starting, setStarting] = useState(false);
   const readFile = async (chosen: File) => {
@@ -133,11 +172,18 @@ function SampleForm({ replacing, onClose }: { replacing: boolean; onClose: () =>
         </>
       }
     >
-      <Text size="sm">Paste text or choose a PDF, DOCX, TXT or MD file. Only the text you approve here goes for analysis.</Text>
-      {reading ? <Text role="status">Reading file…</Text> : (
-        <div inert={starting}>
-          <FileDrop action="Choose a file" hint="Or drop a file here, up to 5 MB" accept={REFERENCE_ACCEPT} wrongType="Choose a .pdf, .docx, .txt or .md file." file={file} onFile={readFile} onRemove={reset} />
-        </div>
+      {initial.text ? (
+        <Text size="sm">This is a copy of the text. Editing it here won’t change your Google Doc. We don’t link it to a resume or check it for changes.</Text>
+      ) : (
+        <>
+          <Text size="sm">Paste text or choose a PDF, DOCX, TXT or MD file. Only the text you approve here goes for analysis.</Text>
+          {reading ? <Text role="status">Reading file…</Text> : (
+            <div inert={starting} className="flex flex-col gap-3">
+              {!file && !text && !label && docButton}
+              <FileDrop action="Choose a file" hint="Or drop a file here, up to 5 MB" accept={REFERENCE_ACCEPT} wrongType="Choose a .pdf, .docx, .txt or .md file." file={file} onFile={readFile} onRemove={reset} />
+            </div>
+          )}
+        </>
       )}
       {warning && <Notice tone="caution" title="Check the text">{warning}</Notice>}
       <Field label="Sample text" hint={`${SAMPLE_MIN_WORDS}–${maxWords} words, up to ${maxSize}. Edit the text before you analyze it.`} error={problem}>

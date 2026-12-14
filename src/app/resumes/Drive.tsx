@@ -20,7 +20,7 @@ import { day, dayTime } from "./words";
 
 type DriveFile = NonNullable<FunctionReturnType<typeof api.drive.fileFor>>;
 const SETTINGS = "/settings?section=connections";
-export const DRIVE_EXPLAINER = "Keeps a Google Doc of each resume in your CareerBot folder, updated when you keep a new version. CareerBot can only see the files it makes.";
+export const DRIVE_EXPLAINER = "Keeps a Google Doc of each resume in your CareerBot folder, updated when you keep a new version. CareerBot can see files it creates and files or folders you choose.";
 const TRY_AGAIN = "Syncs your CareerBot folder now. Files deleted in Drive are made again.";
 
 // Where the Doc stands: needs connecting again, didn't sync, in Drive, or on its way. `words` for its details, `short`

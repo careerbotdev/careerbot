@@ -21,7 +21,7 @@ model {
   }
 
   googleDrive = external 'Google Drive' {
-    description 'Their own Google Drive, through the Drive API with drive.file access only, and the Google Picker for choosing a folder.'
+    description 'Their own Google Drive, through the Drive API with drive.file access only, and Google Picker for choosing a Doc or folder.'
   }
 
   webAnalytics = external 'Cloudflare Web Analytics' {
@@ -935,9 +935,9 @@ model {
         }
       }
       driveApi = service 'Google Drive' {
-        description 'Their own Google Drive, connected with a separate consent for drive.file only (CareerBot sees only what it makes and the folder they pick); tokens sealed, never sent to a client. Keeps a CareerBot folder: Base resume, Directions/<direction>/Resume, Tailored/<company>/<role>/Resume, Cover letter and Answers, as Google Docs updated in place when a version is kept or restored (the link stays; Drive keeps the history). Each Doc is written as the Word document Download Word saves (docxFiles.ts), which Drive converts, so it reads like the PDF. A tailored resume, letter and answers are frozen once the pursuit leaves Preparing, written as they were sent. Choose a folder moves the CareerBot folder, with Undo. Sync runs a few seconds after document, contact, layout, name or source-validity changes; bursts coalesce. A daily reconciliation pages through connections, and compares indexed current versions rather than resume history. No AI or credits are used. Disconnect revokes access and leaves the files. Twenty rows per sweep page with a second between pages.'
+        description 'Their own Google Drive, connected with a separate consent for drive.file only (files it makes and files or folders they choose); tokens sealed, never sent to a client. Keeps a CareerBot folder: Base resume, Directions/<direction>/Resume, Tailored/<company>/<role>/Resume, Cover letter and Answers, as Google Docs updated in place when a version is kept or restored (the link stays; Drive keeps the history). Each Doc is written as the Word document Download Word saves (docxFiles.ts), which Drive converts, so it reads like the PDF. A tailored resume, letter and answers are frozen once the pursuit leaves Preparing, written as they were sent. Choose a folder moves the CareerBot folder, with Undo. Sync runs a few seconds after document, contact, layout, name or source-validity changes; bursts coalesce. A daily reconciliation pages through connections, and compares indexed current versions rather than resume history. No AI or credits are used. Disconnect revokes access and leaves the files. Twenty rows per sweep page with a second between pages.'
         metadata {
-          functions 'drive:status, drive:fileFor, drive:connect, drive:link, drive:takeLink, drive:revoke, drive:setFolder, drive:unsetFolder, drive:mine, drive:forget, drive:disconnect, drive:syncNow, drive:check, drive:checkAll, drive:syncInputs, drive:saveAccess, drive:markBroken, drive:saveFile, drive:failFile, drive:connectionForRead, drive:readReferenceDoc, drive:exportReferenceDocInternal, drive:checkReferenceDoc'
+          functions 'drive:samplePicker, drive:status, drive:fileFor, drive:connect, drive:link, drive:takeLink, drive:revoke, drive:setFolder, drive:unsetFolder, drive:mine, drive:forget, drive:disconnect, drive:syncNow, drive:check, drive:checkAll, drive:syncInputs, drive:saveAccess, drive:markBroken, drive:saveFile, drive:failFile, drive:connectionForRead, drive:readReferenceDoc, drive:exportReferenceDocInternal, drive:checkReferenceDoc'
           routes 'GET /google/drive/connect, GET /google/drive/callback'
           files 'convex/drive.ts, convex/driveSoon.ts, convex/drivePaths.ts, convex/docxFiles.ts, convex/http.ts, convex/scheduledPages.ts'
         }
@@ -2696,6 +2696,8 @@ model {
 
   // ---- Google Drive and ratings (M6 finish) ----
   careerbot.ui.settingsScreen -[calls]-> careerbot.pursue.driveApi 'Google Drive: connect, folder, sync, disconnect'
+  careerbot.ui.goalsScreen -[calls]-> careerbot.pursue.driveApi 'Taste: get public Picker configuration without a sync connection'
+  careerbot.ui.goalsScreen -[calls]-> googleDrive 'Read the chosen Doc once into an editable preview. Token and file id stay in the browser. Only Analyze sample submits text to Taste.'
   careerbot.ui.resumeScreen -[calls]-> careerbot.pursue.driveApi 'In Drive: status and link'
   careerbot.pursue.driveApi -[calls]-> googleDrive 'create and update Docs and folders'
   careerbot.pursue.driveApi -[reads]-> careerbot.data.tResumes 'kept versions to write'

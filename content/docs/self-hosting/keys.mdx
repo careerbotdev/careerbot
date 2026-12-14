@@ -26,7 +26,7 @@ Keys go in one of two places:
 | Apollo | Finds companies, their details and job postings | No | Settings > **Connections** |
 | Brave Search | Finds a company's job board when its website doesn't link one | No | Settings > **Connections** |
 | Google OAuth client | Google sign-in, and Google Drive | For either | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` |
-| Google Picker key | Choosing a Google Drive folder | For Choose a folder | `GOOGLE_PICKER_KEY` |
+| Google Picker key | Choosing Google Docs or a Drive folder | For Google Picker | `GOOGLE_PICKER_KEY` |
 | GitHub OAuth app | GitHub sign-in | No | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` |
 | CareerBot's GitHub App | Reading your repositories into projects | No | Made once from the command line, stored in Convex |
 
@@ -76,8 +76,9 @@ and `https://your-deployment.convex.site` with Convex's cloud. The first URI is 
 
 </Step>
 <Step title="Turn on the APIs">
-For Drive, enable the Google Drive API in the same Google Cloud project, and the Google Picker API for choosing a
-folder. CareerBot asks only for the `drive.file` scope: the files it makes, and the folder you pick.
+Enable the Google Drive API in the same Google Cloud project, and the Google Picker API for choosing a Doc or
+folder. Add your web app's origin to the OAuth client's authorized JavaScript origins. CareerBot asks only for
+`drive.file`: files it creates and files or folders you pick.
 </Step>
 <Step title="Add the keys to the copy">
 

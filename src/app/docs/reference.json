@@ -2232,6 +2232,12 @@
     },
     {
       "screen": "goals",
+      "label": "Choose a Google Doc",
+      "detail": "Read a Google Doc once and edit the preview. This doesn’t connect Drive sync or change your resume settings.",
+      "note": "Free to preview"
+    },
+    {
+      "screen": "goals",
       "label": "Remove sample",
       "detail": "Stops analysis and removes this sample’s suggestions. Saved preferences stay.",
       "note": "Free · Asks first · can’t be undone"

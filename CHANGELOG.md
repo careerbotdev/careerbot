@@ -2,6 +2,16 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.55.1 · 2026-12-14 — Use a Google Doc in Taste
+
+Preview a resume or letter from Google Drive and decide which suggestions should guide all your writing.
+
+### Better
+
+- **Goals:** In Taste, choose a Google Doc as a writing sample without connecting Drive sync or changing your resume settings. ([Guide](https://careerbot.dev/docs/using/goals#taste))
+
+All releases: https://careerbot.dev/changelog#v0.55.1
+
 ## 0.55.0 · 2026-12-14 — Teach CareerBot your taste
 
 Choose what CareerBot emphasizes and how it sounds when it writes for you. Keep the suggestions you like or teach it a lesson from a draft, without changing anything you already wrote.

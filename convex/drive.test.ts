@@ -255,6 +255,18 @@ test("a self-hosted Drive return to Today works once in the original browser", a
   expect(google.calls.filter((c) => c.url.endsWith("/token"))).toHaveLength(1);
 });
 
+test("Taste can open Google's picker without connecting Drive or enabling resume sync", async () => {
+  const { t, asA } = await setup();
+  vi.stubEnv("GOOGLE_PICKER_KEY", "browser-key");
+  await expect(t.query(api.drive.samplePicker, {})).rejects.toThrow("Sign in");
+  expect(await asA.query(api.drive.samplePicker, {})).toEqual({
+    clientId: "123456-abc.apps.googleusercontent.com", appId: "123456", apiKey: "browser-key",
+  });
+  expect((await asA.query(api.drive.status, {})).connected).toBeNull();
+  vi.stubEnv("GOOGLE_PICKER_KEY", "");
+  expect(await asA.query(api.drive.samplePicker, {})).toBeNull();
+});
+
 test("connecting keeps the tokens sealed, for the workspace and browser that started it, and only with Drive access", async () => {
   const s = await setup();
   expect(await s.asA.query(api.drive.status, {})).toEqual({ ready: true, picker: null, connected: null });

@@ -1,5 +1,33 @@
 [
   {
+    "version": "0.55.1",
+    "date": "2026-12-14",
+    "title": "Use a Google Doc in Taste",
+    "summary": "Preview a resume or letter from Google Drive and decide which suggestions should guide all your writing.",
+    "items": [
+      {
+        "kind": "better",
+        "area": "Goals",
+        "note": "In Taste, choose a Google Doc as a writing sample without connecting Drive sync or changing your resume settings.",
+        "where": "/goals/taste",
+        "guide": "/docs/using/goals#taste"
+      }
+    ],
+    "new": [],
+    "better": [
+      "In Taste, choose a Google Doc as a writing sample without connecting Drive sync or changing your resume settings."
+    ],
+    "fixed": [],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": [
+      {
+        "id": "taste",
+        "alt": "In Taste, choose a Google Doc as a writing sample without connecting Drive sync or changing your resume settings."
+      }
+    ]
+  },
+  {
     "version": "0.55.0",
     "date": "2026-12-14",
     "title": "Teach CareerBot your taste",

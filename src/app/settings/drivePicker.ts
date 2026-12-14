@@ -1,9 +1,7 @@
 "use client";
 
-// Google's Picker, for choosing the folder the CareerBot folder lives in. The browser asks Google for its own
-// short-lived Drive token (Google Identity Services), so CareerBot's stored tokens never reach the page; the Picker
-// shows their folders, and only the chosen folder's id and name go back to CareerBot. Choosing a folder there is what
-// lets CareerBot (drive.file) put files in it. Google's scripts load the first time it opens.
+// Google Picker grants drive.file access to the file or folder the person selects. The browser requests its own
+// short-lived token. It never sees the server's stored tokens, and Taste doesn't need a sync connection at all.
 
 type PickerDoc = { id: string; name: string };
 type PickerData = { action: string; docs?: PickerDoc[] };
@@ -49,7 +47,7 @@ function script(src: string) {
   s.onload = () => resolve();
   s.onerror = () => {
     loaded.delete(src);
-    reject(new Error("Google’s folder picker didn’t load. Try again."));
+    reject(new Error("Google’s picker didn’t load. Try again."));
   };
   document.head.appendChild(s);
   loaded.set(src, promise);
@@ -58,7 +56,7 @@ function script(src: string) {
 
 export type PickerConfig = { clientId: string; apiKey: string; appId: string };
 
-async function startPicker(config: PickerConfig, account: string) {
+async function startPicker(config: PickerConfig, account?: string) {
   await Promise.all([script("https://apis.google.com/js/api.js"), script("https://accounts.google.com/gsi/client")]);
   const ready = Promise.withResolvers<void>();
   window.gapi!.load("picker", ready.resolve);
@@ -70,13 +68,13 @@ async function startPicker(config: PickerConfig, account: string) {
     .initTokenClient({
       client_id: config.clientId,
       scope: "https://www.googleapis.com/auth/drive.file",
-      hint: account,
+      ...(account ? { hint: account } : {}),
       callback: (r) => (r.access_token ? granted.resolve(r.access_token) : granted.reject(new Error(NOT_OPENED))),
       error_callback: () => granted.reject(new Error(NOT_OPENED)),
     })
     .requestAccessToken({ prompt: "" });
   const token = await granted.promise;
-  return { google, token };
+  return { google, token, config };
 }
 
 // The folder they chose, or null when they closed the Picker.
@@ -102,9 +100,7 @@ export async function pickFolder(config: PickerConfig, account: string): Promise
   return chosen.promise;
 }
 
-// A native Google Doc they chose as a read-only writing-style reference, or null when cancelled.
-export async function pickDoc(config: PickerConfig, account: string): Promise<PickerDoc | null> {
-  const { google, token } = await startPicker(config, account);
+function chooseDoc({ google, token, config }: { google: Google; token: string; config: PickerConfig }, title: string) {
   const chosen = Promise.withResolvers<PickerDoc | null>();
   const view = new google.picker.DocsView(google.picker.ViewId.DOCS);
   view.setIncludeFolders(false);
@@ -114,7 +110,7 @@ export async function pickDoc(config: PickerConfig, account: string): Promise<Pi
     .setOAuthToken(token)
     .setDeveloperKey(config.apiKey)
     .setAppId(config.appId)
-    .setTitle("Choose a Google Doc to match its writing style")
+    .setTitle(title)
     .setCallback((data) => {
       if (data.action === google.picker.Action.PICKED && data.docs?.[0]) chosen.resolve({ id: data.docs[0].id, name: data.docs[0].name });
       else if (data.action === google.picker.Action.CANCEL) chosen.resolve(null);
@@ -122,4 +118,25 @@ export async function pickDoc(config: PickerConfig, account: string): Promise<Pi
     .build()
     .setVisible(true);
   return chosen.promise;
+}
+
+export async function pickDoc(config: PickerConfig, account: string): Promise<PickerDoc | null> {
+  return chooseDoc(await startPicker(config, account), "Choose a Google Doc to match its writing style");
+}
+
+// Taste is a one-time import, not a linked reference. Keep both the browser token and the Doc id here.
+export async function pickWritingSample(config: PickerConfig) {
+  const session = await startPicker(config);
+  const doc = await chooseDoc(session, "Choose a writing sample for Taste");
+  if (!doc) return null;
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(doc.id)}/export?mimeType=text%2Fplain`, {
+    headers: { Authorization: `Bearer ${session.token}` },
+    cache: "no-store",
+  });
+  if (res.status === 403) throw new Error("Google blocked this export. Choose a Doc you can download or paste its text.");
+  if (!res.ok) throw new Error("Couldn’t read that Google Doc. Choose it again or paste its text.");
+  // Drive limits exported Docs to 10 MB. A longer sample can be trimmed in the preview.
+  const text = (await res.text()).trim();
+  if (!text) throw new Error("That Google Doc has no readable text. Choose another Doc or paste text.");
+  return { text, label: doc.name.slice(0, 120) };
 }

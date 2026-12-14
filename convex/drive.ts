@@ -22,7 +22,7 @@ import { hashNormalizedText, normalizeReferenceText, STYLE_MAX_BYTES } from "./s
 // Google Drive: a Google Doc of each resume, cover letter and set of answers, kept in the CareerBot folder of the
 // person's own Drive (drivePaths.ts has the layout). Connecting is its own Google consent, separate from signing in
 // (the same Google OAuth client, AUTH_GOOGLE_ID and AUTH_GOOGLE_SECRET), for the drive.file scope only: CareerBot can
-// see nothing but the files it makes and the folder they choose. Settings asks for a one-time link (connect), which
+// see files it makes and files or folders they choose. Settings asks for a one-time link (connect), which
 // goes through /google/drive/connect (remembering the browser in a cookie) to Google's consent screen; Google comes
 // back to /google/drive/callback, where the code is exchanged and the refresh token sealed (secretBox) and held until
 // the signed-in app finishes connecting (connections.finish), for the person who started it only. Tokens never
@@ -212,6 +212,15 @@ export const syncNow = mutation({
 });
 
 // ---- Status ----
+
+// Taste reads the chosen Doc once in the browser. No stored Drive connection, sync or file list needed.
+export const samplePicker = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireWorkspace(ctx);
+    return pickerConfig();
+  },
+});
 
 // Settings: whether Drive can be connected here, the connection (account, where the folder is, how syncing went) and
 // what Choose a folder needs.
