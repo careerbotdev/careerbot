@@ -24,7 +24,7 @@ type Google = {
   };
   picker: {
     Action: { PICKED: string; CANCEL: string };
-    ViewId: { FOLDERS: string };
+    ViewId: { FOLDERS: string; DOCS: string };
     DocsView: new (id: string) => { setSelectFolderEnabled(on: boolean): unknown; setIncludeFolders(on: boolean): unknown; setMimeTypes(types: string): unknown };
     PickerBuilder: new () => PickerBuilder;
   };
@@ -58,8 +58,7 @@ function script(src: string) {
 
 export type PickerConfig = { clientId: string; apiKey: string; appId: string };
 
-// The folder they chose, or null when they closed the Picker.
-export async function pickFolder(config: PickerConfig, account: string): Promise<PickerDoc | null> {
+async function startPicker(config: PickerConfig, account: string) {
   await Promise.all([script("https://apis.google.com/js/api.js"), script("https://accounts.google.com/gsi/client")]);
   const ready = Promise.withResolvers<void>();
   window.gapi!.load("picker", ready.resolve);
@@ -77,7 +76,12 @@ export async function pickFolder(config: PickerConfig, account: string): Promise
     })
     .requestAccessToken({ prompt: "" });
   const token = await granted.promise;
+  return { google, token };
+}
 
+// The folder they chose, or null when they closed the Picker.
+export async function pickFolder(config: PickerConfig, account: string): Promise<PickerDoc | null> {
+  const { google, token } = await startPicker(config, account);
   const chosen = Promise.withResolvers<PickerDoc | null>();
   const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS);
   view.setSelectFolderEnabled(true);
@@ -89,6 +93,28 @@ export async function pickFolder(config: PickerConfig, account: string): Promise
     .setDeveloperKey(config.apiKey)
     .setAppId(config.appId)
     .setTitle("Choose where your CareerBot folder goes")
+    .setCallback((data) => {
+      if (data.action === google.picker.Action.PICKED && data.docs?.[0]) chosen.resolve({ id: data.docs[0].id, name: data.docs[0].name });
+      else if (data.action === google.picker.Action.CANCEL) chosen.resolve(null);
+    })
+    .build()
+    .setVisible(true);
+  return chosen.promise;
+}
+
+// A native Google Doc they chose as a read-only writing-style reference, or null when cancelled.
+export async function pickDoc(config: PickerConfig, account: string): Promise<PickerDoc | null> {
+  const { google, token } = await startPicker(config, account);
+  const chosen = Promise.withResolvers<PickerDoc | null>();
+  const view = new google.picker.DocsView(google.picker.ViewId.DOCS);
+  view.setIncludeFolders(false);
+  view.setMimeTypes("application/vnd.google-apps.document");
+  new google.picker.PickerBuilder()
+    .addView(view)
+    .setOAuthToken(token)
+    .setDeveloperKey(config.apiKey)
+    .setAppId(config.appId)
+    .setTitle("Choose a Google Doc to match its writing style")
     .setCallback((data) => {
       if (data.action === google.picker.Action.PICKED && data.docs?.[0]) chosen.resolve({ id: data.docs[0].id, name: data.docs[0].name });
       else if (data.action === google.picker.Action.CANCEL) chosen.resolve(null);

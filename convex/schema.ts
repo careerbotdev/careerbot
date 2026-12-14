@@ -12,6 +12,7 @@ import { INDUSTRIES, SIZES } from "./limitBuckets";
 import { conflictData, contextData, directionData, educationData, factData, followupData, insightData, itemStatus, limitData, projectData, roleData, skillData } from "./itemShapes";
 import { factMarks, resumeBasis } from "./resumeBasis";
 import { voiceLevel } from "./writingGuides";
+import { styleBrief } from "./styleReferenceRules";
 import { release } from "./releases";
 import { compareRow, rubric } from "./roleRubric";
 
@@ -611,7 +612,7 @@ export default defineSchema({
   // from Activity (jobs.cancel); a running one stops at its next step, and what it already finished stays.
   jobs: defineTable({
     workspaceId: v.id("workspaces"),
-    kind: v.union(v.literal("firstCall"), v.literal("extract"), v.literal("storyUpdate"), v.literal("rework"), v.literal("compare"), v.literal("goals"), v.literal("check"), v.literal("limitRule"), v.literal("insights"), v.literal("followups"), v.literal("resume"), v.literal("directions"), v.literal("duplicates"), v.literal("discover"), v.literal("enrich"), v.literal("roles"), v.literal("roleFit"), v.literal("project"), v.literal("skills"), v.literal("sameWork"), v.literal("letter"), v.literal("ask"), v.literal("outreach"), v.literal("followUp"), v.literal("driveSync"), v.literal("lineCheck"), v.literal("lineUpdate"), v.literal("merge"), v.literal("unmerge")),
+    kind: v.union(v.literal("firstCall"), v.literal("extract"), v.literal("storyUpdate"), v.literal("rework"), v.literal("compare"), v.literal("goals"), v.literal("check"), v.literal("limitRule"), v.literal("insights"), v.literal("followups"), v.literal("resume"), v.literal("style"), v.literal("directions"), v.literal("duplicates"), v.literal("discover"), v.literal("enrich"), v.literal("roles"), v.literal("roleFit"), v.literal("project"), v.literal("skills"), v.literal("sameWork"), v.literal("letter"), v.literal("ask"), v.literal("outreach"), v.literal("followUp"), v.literal("driveSync"), v.literal("lineCheck"), v.literal("lineUpdate"), v.literal("merge"), v.literal("unmerge")),
     args: v.any(),
     status: v.union(v.literal("queued"), v.literal("running"), v.literal("paused"), v.literal("done"), v.literal("failed"), v.literal("cancelled")),
     pausedFor: v.optional(v.union(v.literal("openrouter"), v.literal("apollo"))),
@@ -1079,6 +1080,8 @@ export default defineSchema({
     model: v.string(),
     // The job that wrote it, so a retried run never saves a second copy.
     runId: v.optional(v.id("jobs")),
+    // Optional post-write audit: any 6+ word phrases matching the style reference that weren't in the user's stories/record.
+    styleOverlaps: v.optional(v.array(v.string())),
     // A direction resume has a direction; a tailored one also has the posting it was tailored to (its text, and the role
     // on the Roles page it came from when it came from one) and a requirements map. Neither: the base resume.
     directionId: v.optional(v.id("items")),
@@ -1400,7 +1403,63 @@ export default defineSchema({
     // Layout's Example from your record: one passage of their stories (or, from before, one approved fact) written at
     // every voice, to compare. `fact`: the words it was written from.
     voiceExample: v.optional(v.object({ factId: v.optional(v.id("items")), narrativeId: v.optional(v.id("narratives")), version: v.optional(v.number()), fact: v.string(), plain: v.string(), confident: v.string(), at: v.number() })),
+    // Style reference on/off: record default (unset = on whenever a style reference exists) and per-resume overrides.
+    style: v.optional(v.boolean()),
+    styles: v.optional(v.array(v.object({ directionId: v.optional(v.id("items")), on: v.boolean() }))),
   }).index("by_workspace", ["workspaceId"]),
+
+  // Optional "north star" writing-style reference (paste, file upload, or read-only Google Doc). Stores only the
+  // claim-free extracted style brief, code-measured traits, restyled invented examples, and salted 4-gram shingles;
+  // raw source text is held only temporarily in `pending` while an extraction job runs or is budget-paused, then deleted.
+  // Never read by recordContext, fact extraction, or MCP.
+  styleReferences: defineTable({
+    workspaceId: v.id("workspaces"),
+    source: v.union(v.literal("paste"), v.literal("file"), v.literal("drive")),
+    label: v.string(),
+    drive: v.optional(v.object({
+      fileId: v.string(),
+      name: v.string(),
+      url: v.string(),
+      account: v.string(),
+      modifiedTime: v.string(),
+      checkedAt: v.number(),
+      updateAvailable: v.optional(v.object({ modifiedTime: v.string(), at: v.number() })),
+      broken: v.optional(v.union(v.literal("account"), v.literal("trashed"), v.literal("gone"), v.literal("noExport"))),
+      misses: v.optional(v.number()),
+    })),
+    contentHash: v.string(),
+    salt: v.string(),
+    shingles: v.string(),
+    extractor: v.number(),
+    brief: v.optional(styleBrief),
+    off: v.optional(v.array(v.string())),
+    example: v.optional(v.object({
+      narrativeId: v.id("narratives"),
+      version: v.number(),
+      fact: v.string(),
+      without: v.string(),
+      with: v.string(),
+      voice: voiceLevel,
+      styleMark: v.string(),
+      at: v.number(),
+    })),
+    pending: v.optional(v.object({
+      jobId: v.id("jobs"),
+      text: v.string(),
+      contentHash: v.string(),
+      source: v.union(v.literal("paste"), v.literal("file"), v.literal("drive")),
+      label: v.string(),
+      drive: v.optional(v.object({
+        fileId: v.string(),
+        name: v.string(),
+        url: v.string(),
+        account: v.string(),
+        modifiedTime: v.string(),
+      })),
+      at: v.number(),
+    })),
+    at: v.number(),
+  }).index("by_workspace", ["workspaceId"]).index("by_pending_at", ["pending.at"]),
 
   // CareerBot's GitHub App (read-only repository contents and metadata), created once by the operator through GitHub's
   // manifest flow (githubApp.ts). Its private key, client secret and webhook secret are sealed with secretBox. One row.

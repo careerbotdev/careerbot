@@ -48,6 +48,9 @@ crons.daily("work out what each step costs", { hourUTC: 5, minuteUTC: 0 }, inter
 // (mcpAuth.forgetUnused).
 crons.hourly("forget unused chat connections", { minuteUTC: 20 }, internal.mcpAuth.forgetUnused, {});
 
+// Daily, drop temporary style reference text staged for more than 7 days.
+crons.daily("clear expired style reference staging", { hourUTC: 3, minuteUTC: 30 }, internal.styleReferences.cleanupPending, {});
+
 crons.hourly("forget expired GitHub and Drive links", { minuteUTC: 40 }, internal.connections.expireLinks, {});
 
 export default crons;

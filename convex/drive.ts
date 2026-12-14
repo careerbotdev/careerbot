@@ -17,6 +17,7 @@ import { open, seal } from "./secretBox";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
 import { jobsOfKind } from "./jobQueries";
 import { FANOUT_PAGE, NEXT_PAGE_MS } from "./scheduledPages";
+import { hashNormalizedText, normalizeReferenceText, STYLE_MAX_BYTES } from "./styleReferenceRules";
 
 // Google Drive: a Google Doc of each resume, cover letter and set of answers, kept in the CareerBot folder of the
 // person's own Drive (drivePaths.ts has the layout). Connecting is its own Google consent, separate from signing in
@@ -178,6 +179,10 @@ export const check = internalMutation({
     if (conn.broken) return;
     const rows = new Map((await filesOf(ctx, workspaceId)).map((r) => [r.key, r]));
     if ((await planFor(ctx, workspaceId, conn.parentId)).some((n) => needsSync(n, rows.get(n.key)))) await startSync(ctx, workspaceId, "automatic");
+    const styleRef = await ctx.db.query("styleReferences").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
+    if (styleRef?.drive && Date.now() - styleRef.drive.checkedAt > 20 * 60 * 60 * 1000) {
+      await ctx.scheduler.runAfter(0, internal.drive.checkReferenceDoc, { workspaceId });
+    }
   },
 });
 
@@ -468,18 +473,18 @@ export const syncInputs = internalQuery({
 });
 
 export const saveAccess = internalMutation({
-  args: { workspaceId: v.id("workspaces"), sealedAccess: v.string(), accessExpiresAt: v.number() },
-  handler: async (ctx, { workspaceId, ...access }) => {
+  args: { workspaceId: v.id("workspaces"), connectionId: v.optional(v.id("driveConnections")), sealedAccess: v.string(), accessExpiresAt: v.number() },
+  handler: async (ctx, { workspaceId, connectionId, ...access }) => {
     const conn = await connectionOf(ctx, workspaceId);
-    if (conn) await ctx.db.patch(conn._id, access);
+    if (conn && (!connectionId || conn._id === connectionId)) await ctx.db.patch(conn._id, access);
   },
 });
 
 export const markBroken = internalMutation({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, { workspaceId }) => {
+  args: { workspaceId: v.id("workspaces"), connectionId: v.optional(v.id("driveConnections")) },
+  handler: async (ctx, { workspaceId, connectionId }) => {
     const conn = await connectionOf(ctx, workspaceId);
-    if (conn) await ctx.db.patch(conn._id, { broken: BROKEN, sealedAccess: undefined, accessExpiresAt: undefined });
+    if (conn && (!connectionId || conn._id === connectionId)) await ctx.db.patch(conn._id, { broken: BROKEN, sealedAccess: undefined, accessExpiresAt: undefined });
   },
 });
 
@@ -532,11 +537,11 @@ async function accessToken(ctx: ActionCtx, conn: Doc<"driveConnections">, fresh 
   });
   const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string };
   if (body.error === "invalid_grant") {
-    await ctx.runMutation(internal.drive.markBroken, { workspaceId: conn.workspaceId });
+    await ctx.runMutation(internal.drive.markBroken, { workspaceId: conn.workspaceId, connectionId: conn._id });
     throw new Error(BROKEN);
   }
   if (!res.ok || !body.access_token) throw new Error("Google didn’t answer. Try again.");
-  await ctx.runMutation(internal.drive.saveAccess, { workspaceId: conn.workspaceId, sealedAccess: await seal(body.access_token), accessExpiresAt: Date.now() + (body.expires_in ?? 3600) * 1000 });
+  await ctx.runMutation(internal.drive.saveAccess, { workspaceId: conn.workspaceId, connectionId: conn._id, sealedAccess: await seal(body.access_token), accessExpiresAt: Date.now() + (body.expires_in ?? 3600) * 1000 });
   return body.access_token;
 }
 
@@ -676,3 +681,209 @@ export async function runDriveSync(ctx: ActionCtx, job: Doc<"jobs">) {
   }
   return { written, failed };
 }
+
+// ---- Strictly read-only Google Doc reader for Style References ----
+// Never writes, patches, creates, or deletes anything in Drive, and never touches driveFiles.
+
+const REF_EXPORT_MAX_BYTES = STYLE_MAX_BYTES * 2;
+const FILE_ID_OK = /^[A-Za-z0-9_-]{8,128}$/;
+
+export const connectionForRead = internalQuery({
+  args: { workspaceId: v.id("workspaces") },
+  handler: (ctx, { workspaceId }) => connectionOf(ctx, workspaceId),
+});
+
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    const text = await res.text();
+    if (new TextEncoder().encode(text).length > maxBytes) throw new ConvexError("That Google Doc is too long to read as a single resume reference.");
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new ConvexError("That Google Doc is too long to read as a single resume reference.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    combined.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(combined);
+}
+
+// Dedicated GET-only request against Google Drive's Files API for style references.
+async function refGet(ctx: ActionCtx, conn: Doc<"driveConnections">, pathAndQuery: string): Promise<Response> {
+  const url = `${FILES}/${pathAndQuery}`;
+  let token = await accessToken(ctx, conn);
+  let res = await fetch(url, { method: "GET", headers: { Authorization: `Bearer ${token}` } });
+  if (res.status === 401) {
+    token = await accessToken(ctx, conn, true);
+    res = await fetch(url, { method: "GET", headers: { Authorization: `Bearer ${token}` } });
+  }
+  return res;
+}
+
+type RefMeta = {
+  id?: string;
+  name?: string;
+  mimeType?: string;
+  trashed?: boolean;
+  modifiedTime?: string;
+  webViewLink?: string;
+  capabilities?: { canDownload?: boolean };
+};
+
+export async function exportGoogleDocReadOnly(ctx: ActionCtx, conn: Doc<"driveConnections">, fileId: string) {
+  if (!FILE_ID_OK.test(fileId)) throw new ConvexError("That doesn’t look like a valid Google Doc.");
+  const fields = encodeURIComponent("id,name,mimeType,trashed,modifiedTime,webViewLink,capabilities(canDownload)");
+  const metaRes = await refGet(ctx, conn, `${encodeURIComponent(fileId)}?fields=${fields}&supportsAllDrives=true`);
+  if (metaRes.status === 404 || metaRes.status === 403) {
+    throw new ConvexError(`CareerBot can’t read that Doc from ${conn.account}’s Google Drive. Pick a Google Doc from that account.`);
+  }
+  if (!metaRes.ok) throw new ConvexError("Google Drive didn’t answer. Try again.");
+  const meta = (await metaRes.json()) as RefMeta;
+  if (meta.trashed) throw new ConvexError("That Google Doc is in the Trash.");
+  if (meta.mimeType !== GDOC) throw new ConvexError("Choose a native Google Doc, or upload a Word/PDF file instead.");
+  if (meta.capabilities?.canDownload === false) throw new ConvexError("That Google Doc doesn’t allow exporting. Copy and paste its text instead.");
+
+  const expRes = await refGet(ctx, conn, `${encodeURIComponent(fileId)}/export?mimeType=text%2Fmarkdown`);
+  if (expRes.status === 403) throw new ConvexError("That Google Doc can’t be exported. Copy and paste its text instead.");
+  if (!expRes.ok) throw new ConvexError("Couldn’t read that Google Doc. Try again.");
+  const raw = await readBoundedText(expRes, REF_EXPORT_MAX_BYTES);
+  const text = normalizeReferenceText(raw);
+  return {
+    fileId: meta.id ?? fileId,
+    name: meta.name ?? "Google Doc",
+    url: meta.webViewLink ?? docUrl(fileId),
+    account: conn.account,
+    modifiedTime: meta.modifiedTime ?? new Date().toISOString(),
+    text,
+  };
+}
+
+// Public action called right after the user picks a Google Doc in Google Picker: verifies access with the workspace's
+// stored OAuth token (never trusting the browser Picker token) and returns normalized text for preview.
+export const readReferenceDoc = action({
+  args: { fileId: v.string() },
+  handler: async (ctx, { fileId }): Promise<{ fileId: string; name: string; url: string; account: string; modifiedTime: string; text: string }> => {
+    const { conn } = await ctx.runQuery(internal.drive.mine, {});
+    if (!conn) throw new ConvexError("Connect Google Drive in Settings first.");
+    if (conn.broken) throw new ConvexError(BROKEN);
+    return exportGoogleDocReadOnly(ctx, conn, fileId);
+  },
+});
+
+export const exportReferenceDocInternal = internalAction({
+  args: { workspaceId: v.id("workspaces"), fileId: v.string(), account: v.string() },
+  handler: async (
+    ctx,
+    { workspaceId, fileId, account },
+  ): Promise<{ fileId: string; name: string; url: string; account: string; modifiedTime: string; text: string }> => {
+    const conn: Doc<"driveConnections"> | null = await ctx.runQuery(internal.drive.connectionForRead, { workspaceId });
+    if (!conn) throw new ConvexError("Connect Google Drive in Settings first.");
+    if (conn.broken) throw new ConvexError(BROKEN);
+    if (conn.account !== account) throw new ConvexError("Google Drive accounts changed. Choose your reference Doc again.");
+    return exportGoogleDocReadOnly(ctx, conn, fileId);
+  },
+});
+
+// Passive daily + manual check for changes to a linked reference Google Doc. Strictly GET-only, zero AI spend:
+// inspects metadata first and exports/hashes only when modifiedTime changed. Never marks the main Drive connection
+// broken on a per-file 403/404.
+export const checkReferenceDoc = internalAction({
+  args: { workspaceId: v.id("workspaces"), manual: v.optional(v.boolean()) },
+  handler: async (ctx, { workspaceId, manual }): Promise<{ status: "upToDate" | "updated" | "broken" | "disconnected" | "none"; broken?: string }> => {
+    const [conn, ptr] = await Promise.all([
+      ctx.runQuery(internal.drive.connectionForRead, { workspaceId }),
+      ctx.runQuery(internal.styleReferences.drivePointer, { workspaceId }),
+    ]);
+    if (!ptr) return { status: "none" };
+    if (!conn || conn.broken) return { status: "disconnected" };
+
+    const now = Date.now();
+    if (conn.account !== ptr.account) {
+      await ctx.runMutation(internal.styleReferences.recordDriveCheck, { workspaceId, fileId: ptr.fileId, checkedAt: now, broken: "account" });
+      return { status: "broken", broken: "account" };
+    }
+
+    const fields = encodeURIComponent("id,name,mimeType,trashed,modifiedTime,capabilities(canDownload)");
+    const metaRes = await refGet(ctx, conn, `${encodeURIComponent(ptr.fileId)}?fields=${fields}&supportsAllDrives=true`);
+    if (metaRes.status === 404 || metaRes.status === 403) {
+      const misses = ptr.misses + 1;
+      const broken = manual || misses >= 2 ? ("gone" as const) : undefined;
+      await ctx.runMutation(internal.styleReferences.recordDriveCheck, {
+        workspaceId,
+        fileId: ptr.fileId,
+        checkedAt: now,
+        misses,
+        ...(broken ? { broken } : {}),
+      });
+      return broken ? { status: "broken", broken } : { status: "upToDate" };
+    }
+    if (!metaRes.ok) throw new ConvexError("Couldn’t check the Google Doc. Try again later.");
+
+    const meta = (await metaRes.json()) as RefMeta;
+    if (meta.trashed) {
+      await ctx.runMutation(internal.styleReferences.recordDriveCheck, { workspaceId, fileId: ptr.fileId, checkedAt: now, name: meta.name, broken: "trashed", misses: 0 });
+      return { status: "broken", broken: "trashed" };
+    }
+    if (meta.capabilities?.canDownload === false) {
+      await ctx.runMutation(internal.styleReferences.recordDriveCheck, { workspaceId, fileId: ptr.fileId, checkedAt: now, name: meta.name, broken: "noExport", misses: 0 });
+      return { status: "broken", broken: "noExport" };
+    }
+
+    const nextMod = meta.modifiedTime ?? ptr.modifiedTime;
+    if (nextMod === ptr.modifiedTime) {
+      await ctx.runMutation(internal.styleReferences.recordDriveCheck, { workspaceId, fileId: ptr.fileId, checkedAt: now, name: meta.name, broken: null, misses: 0 });
+      return { status: "upToDate" };
+    }
+
+    // modifiedTime moved: export Markdown and compare normalized content hash.
+    const expRes = await refGet(ctx, conn, `${encodeURIComponent(ptr.fileId)}/export?mimeType=text%2Fmarkdown`);
+    if (expRes.status === 403) {
+      await ctx.runMutation(internal.styleReferences.recordDriveCheck, { workspaceId, fileId: ptr.fileId, checkedAt: now, name: meta.name, broken: "noExport", misses: 0 });
+      return { status: "broken", broken: "noExport" };
+    }
+    if (!expRes.ok) throw new ConvexError("Couldn’t read the Google Doc. Try again later.");
+    const raw = await readBoundedText(expRes, REF_EXPORT_MAX_BYTES);
+    const nextHash = hashNormalizedText(raw);
+    if (nextHash === ptr.contentHash) {
+      await ctx.runMutation(internal.styleReferences.recordDriveCheck, {
+        workspaceId,
+        fileId: ptr.fileId,
+        checkedAt: now,
+        name: meta.name,
+        modifiedTime: nextMod,
+        updateAvailable: null,
+        broken: null,
+        misses: 0,
+      });
+      return { status: "upToDate" };
+    }
+
+    await ctx.runMutation(internal.styleReferences.recordDriveCheck, {
+      workspaceId,
+      fileId: ptr.fileId,
+      checkedAt: now,
+      name: meta.name,
+      updateAvailable: { modifiedTime: nextMod, at: now },
+      broken: null,
+      misses: 0,
+    });
+    return { status: "updated" };
+  },
+});

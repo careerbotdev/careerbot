@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import type { StyleBlock } from "./styleReferenceRules";
 
 // How CareerBot writes, by output type. Guidance for the model, not templates: it should read like a
 // sharp person wrote it, never like a form was filled in. Each prompt includes the parts it needs.
@@ -91,8 +92,22 @@ export const DEFAULT_VOICE: Voice = "confident";
 export const voiceLevel = v.union(v.literal("plain"), v.literal("confident"));
 
 // The style a resume (base, direction, tailored, its new lines and line updates), a cover letter or an outreach
-// message (and a follow-up) is written in at a voice.
-export const resumeStyle = (voice: Voice = DEFAULT_VOICE) => `Voice: ${voice}.\n${VOICES[voice].resume}\n${DOCUMENT_HONESTY}`;
+// message (and a follow-up) is written in at a voice. When a style reference is active, built-in examples and
+// competing opening-order rules yield to the user's style reference so prompts never contradict themselves, while
+// DOCUMENT_HONESTY always stays last and dominant.
+function voiceBodyForStyle(voice: Voice, overridesOpening: boolean): string {
+  const withoutExamples = VOICES[voice].resume.split("\nExamples (invented, not about this person):")[0];
+  if (!overridesOpening) return withoutExamples;
+  return withoutExamples
+    .split("\n")
+    .filter((line) => !line.startsWith("- Lead with the action") && !line.startsWith("- Lead with the outcome"))
+    .join("\n");
+}
+
+export const resumeStyle = (voice: Voice = DEFAULT_VOICE, style: StyleBlock | null = null) =>
+  style
+    ? `Voice: ${voice}.\n${voiceBodyForStyle(voice, style.overridesOpening)}\n\n${style.guidance}\n\n${style.examples}\n\n${DOCUMENT_HONESTY}`
+    : `Voice: ${voice}.\n${VOICES[voice].resume}\n${DOCUMENT_HONESTY}`;
 export const letterStyle = (voice: Voice = DEFAULT_VOICE) => `Voice: ${voice}.\n${VOICES[voice].letter}\n${DOCUMENT_HONESTY}`;
 export const outreachStyle = (voice: Voice = DEFAULT_VOICE) => `${OUTREACH_STYLE}\nVoice: ${voice}. ${VOICES[voice].outreach}\n${DOCUMENT_HONESTY}`;
 

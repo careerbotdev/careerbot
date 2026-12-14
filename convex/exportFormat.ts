@@ -201,6 +201,7 @@ export const STEPS: Record<string, string> = {
   lineUpdates: "Resumes",
   resumes: "Resumes",
   resumeMessages: "Resumes",
+  styleReferences: "Resumes",
   notes: "Notes",
   jobs: "History",
   usage: "Spending",

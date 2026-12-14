@@ -32,6 +32,8 @@ export const resumeBasis = v.object({
   placement: v.optional(v.array(v.object({ roleKey: v.string(), how: v.union(v.literal("out"), v.literal("fold")), into: v.optional(v.string()), lines: v.optional(v.union(v.literal("move"), v.literal("drop"))) }))),
   // The voice it was written in (writingGuides.VOICES); unset on versions from before there was one: confident.
   voice: v.optional(v.string()),
+  // The active style reference prompt fingerprint (styleReferenceRules.renderStyleBlock.mark); unset = no style ref.
+  style: v.optional(v.string()),
 });
 
 export type Basis = Infer<typeof resumeBasis>;
@@ -90,11 +92,13 @@ export function basisOf(
   placement?: Placed[],
   voice?: Voice,
   stories?: { id: Id<"narratives">; version: number }[],
+  style?: string,
 ): Basis {
   return {
     ...(length ? { length } : {}),
     ...(placement ? { placement } : {}),
     ...(voice ? { voice } : {}),
+    ...(style ? { style } : {}),
     roles: items.roles.map((r) => {
       const d = r.data;
       return { id: r._id, mark: markOf([d.employer, d.title, d.alternateTitles, d.start, d.end, d.location, d.skills, d.tools, d.break, d.reason]) };
@@ -132,6 +136,8 @@ export type Changes = {
   placement: { roleKey: string; how?: Placed["how"]; into?: string; lines?: Placed["lines"] }[];
   // The voice it's set to now, when that isn't the one it was written in.
   voice: Voice | null;
+  // Whether the active style reference (or its enabled traits) changed since this resume was written.
+  style: boolean;
 };
 
 function compare<I>(before: { id: I; mark: string }[], now: { id: I; mark: string }[]) {
@@ -188,11 +194,12 @@ export function changesSince(before: Basis, now: Basis): Changes {
     length: (now.length ?? "two") !== (before.length ?? "two") ? ((now.length ?? "two") as ResumeLength) : null,
     placement: placementChanges(before.placement, now.placement),
     voice: (now.voice ?? DEFAULT_VOICE) !== (before.voice ?? DEFAULT_VOICE) ? ((now.voice ?? DEFAULT_VOICE) as Voice) : null,
+    style: (now.style ?? "") !== (before.style ?? ""),
   };
 }
 
 export const hasChanges = (c: Changes) =>
-  c.direction || !!c.length || !!c.voice || c.placement.length > 0 || [c.stories, c.projects, c.education, c.roles, c.insights, c.skills].some((group) => Object.values(group).some((ids) => ids.length > 0));
+  c.direction || !!c.length || !!c.voice || c.style || c.placement.length > 0 || [c.stories, c.projects, c.education, c.roles, c.insights, c.skills].some((group) => Object.values(group).some((ids) => ids.length > 0));
 
 function placementChanges(before: Placed[] | undefined, now: Placed[] | undefined): Changes["placement"] {
   if (!before || !now) return [];
@@ -253,6 +260,7 @@ export function describeChanges(c: Changes, labels: Labels): string {
     parts.push(p.how === "out" ? `${role} is now left out` : p.how === "fold" ? `${role} now folds into ${into}${p.lines === "drop" ? " with its lines left out" : ""}` : `${role} now has its own entry`);
   }
   if (c.voice) parts.push(`voice changed to ${c.voice.charAt(0).toUpperCase()}${c.voice.slice(1)}`);
+  if (c.style) parts.push("style reference changed");
   const text = parts.join(", ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

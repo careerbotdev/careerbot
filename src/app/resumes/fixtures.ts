@@ -383,7 +383,8 @@ export function resumesFixtures({
   placement = false,
   voiceChanged = false,
   historicalWording = false,
-}: { additions?: boolean; empty?: boolean; noContact?: boolean; checked?: boolean; extra?: number; length?: ResumeLength; writing?: string[]; placement?: boolean; voiceChanged?: boolean; historicalWording?: boolean } = {}): Answers {
+  styleRef,
+}: { additions?: boolean; empty?: boolean; noContact?: boolean; checked?: boolean; extra?: number; length?: ResumeLength; writing?: string[]; placement?: boolean; voiceChanged?: boolean; historicalWording?: boolean; styleRef?: "active" | "updated" } = {}): Answers {
   let contact: { name: string; email: string | undefined; phone: string | undefined; location: string | undefined; links: string[] } | null = noContact ? null : { name: "Wren Castellano", email: "wren@example.com", phone: "(412) 555-0137", location: "Pittsburgh, Pennsylvania", links: [] };
   const bw = baseDoc().experience[0].bullets;
   const layouts: Record<string, ResumeLayout> = {
@@ -881,7 +882,7 @@ export function resumesFixtures({
         links: a.links.map((l) => l.trim()).filter(Boolean),
       };
     }),
-    ...answer(api.estimates.costs, () => ({ followUp: 0.01, outreach: 0.01, letter: 0.02, ask: 0.01, tailor: 0.04, rankPerRole: 0.0001, scoreRole: 0.01, read: 0.05, readRevision: 0.03, storyUpdate: 0.02, rewrite: 0.01, disagreements: 0.02, duplicates: 0.02, sameWork: 0.02, skills: 0.03, insights: 0.05, repository: 0.02, resume: 0.04, directionResume: 0.04, resumeRevise: 0.04, resumeLines: 0.01, resumeLine: 0.01, resumeSummaryRewrite: 0.01, resumeBulletRewrite: 0.01, voiceExample: 0.01, goals: 0.03, limitRule: 0.01, directionDetail: 0.02, suggestDirections: 0.03, lineCheck: 0.002, lineUpdate: 0.01, findRelevant: 0.03, findHiringNow: 0.02})),
+    ...answer(api.estimates.costs, () => ({ followUp: 0.01, outreach: 0.01, letter: 0.02, ask: 0.01, tailor: 0.04, rankPerRole: 0.0001, scoreRole: 0.01, read: 0.05, readRevision: 0.03, storyUpdate: 0.02, rewrite: 0.01, disagreements: 0.02, duplicates: 0.02, sameWork: 0.02, skills: 0.03, insights: 0.05, repository: 0.02, resume: 0.04, directionResume: 0.04, resumeRevise: 0.04, resumeLines: 0.01, resumeLine: 0.01, resumeSummaryRewrite: 0.01, resumeBulletRewrite: 0.01, voiceExample: 0.01, styleReference: 0.01, styleExample: 0.01, goals: 0.03, limitRule: 0.01, directionDetail: 0.02, suggestDirections: 0.03, lineCheck: 0.002, lineUpdate: 0.01, findRelevant: 0.03, findHiringNow: 0.02})),
     ...answer(api.reviseResume.conversation, () => ({ messages: [], waitingId: null, last: null })),
     ...answer(api.lineCheck.checking, () => checking),
     ...answer(api.lineCheck.check, ({ line }) => {
@@ -1111,5 +1112,69 @@ export function resumesFixtures({
       syncing: false,
     })),
     ...answer(api.drive.syncNow, () => "job-3" as Id<"jobs">),
+    ...answer(api.drive.status, () => ({
+      ready: true,
+      picker: { clientId: "1-story.apps.googleusercontent.com", apiKey: "story", appId: "1" },
+      connected: { account: "wren@example.com", place: "My Drive", chosen: false, folderUrl: "https://drive.google.com/drive/folders/story", broken: null, files: 14, failed: 0, error: null, syncing: false, syncedAt: NOW - 3600_000, at: at(3) },
+    })),
+    ...answer(api.styleReferences.get, () => ({
+      driveConnected: { account: "wren@example.com" },
+      recordOn: true,
+      own: null,
+      active: !!styleRef,
+      reference: styleRef
+        ? {
+            source: "drive" as const,
+            label: "Wren — Handcrafted North Star",
+            at: at(1),
+            hasBrief: true,
+            confidence: "high" as const,
+            pageEstimate: 1,
+            traits: [
+              { key: "opening" as const, label: "Bullet openings", value: "Lead with the outcome", on: true },
+              { key: "metricPlace" as const, label: "Numbers & results", value: "Metrics up front", on: true },
+              { key: "bulletLength" as const, label: "Bullet cadence", value: "Around 18 words (up to 28)", on: true },
+              { key: "punctuation" as const, label: "Punctuation & numbers", value: "Periods · % · digits", on: true },
+              { key: "tenseCurrentRole" as const, label: "Current role tense", value: "Past tense throughout", on: true },
+              { key: "scopeDetail" as const, label: "Scope detail", value: "Weave scope into bullets", on: true },
+              { key: "register" as const, label: "Tone & register", value: "Direct, everyday wording", on: true },
+              { key: "summaryForm" as const, label: "Summary shape", value: "Tight narrative summary", on: true },
+              { key: "leadIn" as const, label: "Topic lead-ins", value: "No topic labels before bullets", on: false },
+            ],
+            ignored: [
+              { rule: "facts" as const, label: "Claims, employers, titles & numbers", detail: "Never copied. Every resume line still comes strictly from your stories and approved record." },
+              { rule: "layout" as const, label: "Fonts, colors & section order", detail: "Controlled by CareerBot’s clean resume template and Layout settings." },
+              { rule: "length" as const, label: "Page count", detail: "Controlled by Length in Layout." },
+              { rule: "emDash" as const, label: "Em dashes", detail: "Found 2 in your reference. CareerBot uses commas, colons or periods instead." },
+            ],
+            drive: {
+              fileId: "doc-north-star",
+              name: "Wren — Handcrafted North Star",
+              url: "https://docs.google.com/document/d/doc-north-star/edit",
+              account: "wren@example.com",
+              modifiedTime: "2026-10-12T15:00:00.000Z",
+              checkedAt: NOW - 1800_000,
+              updateAvailable: styleRef === "updated",
+              broken: null,
+            },
+            example: {
+              fact: FACTS.f2,
+              without: "Freed about $9 million in working capital by taking finished-goods inventory from 41 to 29 days of supply, with service held steady.",
+              with: "$9M in working capital freed by cutting finished-goods inventory from 41 to 29 days without dropping service.",
+              voice: "confident" as const,
+              at: at(0, 2),
+            },
+          }
+        : null,
+      extractJob: null,
+      exampleJob: null,
+    })),
+    ...answer(api.styleReferences.setRecordDefault, () => {}),
+    ...answer(api.styleReferences.setOverride, () => {}),
+    ...answer(api.styleReferences.setTraitOff, () => {}),
+    ...answer(api.styleReferences.preview, () => "job-style-ex" as Id<"jobs">),
+    ...answer(api.styleReferences.stopFollowingDrive, () => {}),
+    ...answer(api.styleReferences.remove, () => {}),
+    ...answer(api.styleReferences.add, () => "job-style-add" as Id<"jobs">),
   };
 }

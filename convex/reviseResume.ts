@@ -42,6 +42,8 @@ import {
 } from "./resume";
 import { syncSoon } from "./driveSoon";
 import { PLAIN_LANGUAGE, resumeStyle, STORIES } from "./writingGuides";
+import { resolveStyle } from "./styleReferences";
+import { findReferenceOverlaps } from "./styleReferenceRules";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
 import { jobsOfKind } from "./jobQueries";
 
@@ -193,18 +195,21 @@ export const inputs = internalQuery({
     const latest = all[at];
     const earlier = all.slice(Math.max(0, at - 12), at).map((m) => ({ from: m.from === "you" ? "them" : "you", text: m.text }));
     const shown = present(base.doc as ResumeDoc, { roles: settings?.roles ?? [], projects: settings?.projects ?? [], skills: settings?.skills ?? [] }, base.layout);
+    const style = await resolveStyle(ctx, workspaceId, directionId);
     return {
       record,
       direction,
       length,
       voice,
+      styleBlock: style.block,
+      styleAudit: style.block && style.ref ? { shingles: style.ref.shingles, salt: style.ref.salt } : null,
       hideHighlights,
       stories,
       goals,
       shown,
       earlier,
       latest: latest.text,
-      writtenFrom: basisOf(items, d, length, placement, voice, stories),
+      writtenFrom: basisOf(items, d, length, placement, voice, stories, style.mark),
     };
   },
 });
@@ -218,11 +223,12 @@ export const save = internalMutation({
     reply: v.string(),
     doc: resumeDoc,
     writtenFrom: resumeBasis,
+    styleOverlaps: v.optional(v.array(v.string())),
     model: v.string(),
     learned: v.boolean(),
     about: v.optional(v.string()),
   },
-  handler: async (ctx, { workspaceId, runId, messageId, directionId, reply, doc, writtenFrom, model, learned, about }) => {
+  handler: async (ctx, { workspaceId, runId, messageId, directionId, reply, doc, writtenFrom, styleOverlaps, model, learned, about }) => {
     if (await ctx.db.query("resumeMessages").withIndex("by_run", (q) => q.eq("runId", runId)).first()) return null;
     const msg = await ctx.db.get(messageId);
     if (!msg || msg.workspaceId !== workspaceId) return null;
@@ -246,6 +252,7 @@ export const save = internalMutation({
       runId,
       doc,
       writtenFrom,
+      ...(styleOverlaps?.length ? { styleOverlaps } : {}),
       toReview: true,
       model,
       ...(directionId ? { directionId } : {}),
@@ -303,7 +310,7 @@ export async function runRevise(ctx: ActionCtx, job: Doc<"jobs">) {
     messages: [
       {
         role: "system",
-        content: `${SYSTEM(resumeStyle(input.voice))}\n\nLength: ${LENGTH_NOTE[input.length]} Skills: the strongest 12 to 20 approved ones.${highlightsNote}\n\n${STORIES}`,
+        content: `${SYSTEM(resumeStyle(input.voice, input.styleBlock))}\n\nLength: ${LENGTH_NOTE[input.length]} Skills: the strongest 12 to 20 approved ones.${highlightsNote}\n\n${STORIES}`,
       },
       {
         role: "user",
@@ -327,6 +334,14 @@ export async function runRevise(ctx: ActionCtx, job: Doc<"jobs">) {
   if (!text || !doc) throw new Error("The model's reply wasn't a valid revision. Try again.");
   const told = (Array.isArray(out.learned) ? out.learned : []).filter((x): x is string => typeof x === "string" && !!x.trim());
   const learned = told.length > 0;
+  const styleOverlaps = input.styleAudit
+    ? findReferenceOverlaps(
+        [doc.summary, ...(doc.highlights ?? []).map((b) => b.text), ...doc.experience.flatMap((e) => e.bullets.map((b) => b.text)), ...(doc.projects ?? []).flatMap((p) => p.bullets.map((b) => b.text))].join("\n"),
+        input.styleAudit.shingles,
+        input.styleAudit.salt,
+        input.stories.map((s) => s.body).join("\n"),
+      )
+    : [];
   const proposedId = await ctx.runMutation(internal.reviseResume.save, {
     workspaceId: job.workspaceId,
     runId: job._id,
@@ -335,6 +350,7 @@ export async function runRevise(ctx: ActionCtx, job: Doc<"jobs">) {
     reply: text,
     doc,
     writtenFrom: input.writtenFrom,
+    ...(styleOverlaps.length ? { styleOverlaps } : {}),
     model: reply.model ?? choice.model,
     learned,
     ...(learned ? { about: told[0] } : {}),

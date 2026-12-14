@@ -28,6 +28,7 @@ const LABELS: Record<Job["kind"], (what: string | null) => [string, string, stri
   insights: () => ["Finding insights", "Found insights", "Couldn’t find insights"],
   followups: () => ["Writing follow-up questions", "Wrote follow-up questions", "Couldn’t write follow-up questions"],
   resume: (w) => [`Writing ${w ?? "your resume"}`, `Wrote ${w ?? "your resume"}`, `Couldn’t write ${w ?? "your resume"}`],
+  style: (w) => (w === "example" ? ["Previewing your writing style", "Previewed your writing style", "Couldn’t preview your writing style"] : ["Learning your writing style", "Learned your writing style", "Couldn’t learn your writing style"]),
   directions: (w) => (w ? [`Filling in ${w}`, `Filled in ${w}`, `Couldn’t fill in ${w}`] : ["Suggesting directions", "Suggested directions", "Couldn’t suggest directions"]),
   duplicates: (w) => (w ? ["Combining facts", "Combined facts", "Couldn’t combine facts"] : ["Looking for duplicates", "Looked for duplicates", "Couldn’t look for duplicates"]),
   discover: () => ["Finding companies", "Found companies", "Couldn’t find companies"],
@@ -76,6 +77,8 @@ async function subjectOf(ctx: QueryCtx, j: Job): Promise<string | null> {
       if (a.revise) return `a revision of ${resume}`;
       return a.lines ? `new lines for ${resume}` : resume;
     }
+    case "style":
+      return a.step === "example" ? "example" : null;
     case "directions": {
       // A fill-in pass: the direction it fills, or all of them.
       if (a.mode !== "detail") return null;
@@ -137,6 +140,7 @@ type Retry =
   | { fn: "resume.start"; args: { directionId?: string; note?: string } }
   | { fn: "resume.whatsNew"; args: { directionId?: string } }
   | { fn: "resume.voiceExample"; args: Record<string, never> }
+  | { fn: "styleReferences.preview"; args: Record<string, never> }
   | { fn: "resume.writeLine"; args: { id: string; factId: string } }
   | { fn: "resume.rewritePart"; args: { id: string; text?: string; roleKey?: string; projectKey?: string; note?: string } }
   | { fn: "directions.suggest"; args: Record<string, never> }
@@ -170,6 +174,8 @@ function retryOf(j: Job): Retry | null {
       if (a.line) return { fn: "resume.writeLine", args: { id: a.line.resumeId, factId: a.line.factId } };
       if (a.lines) return { fn: "resume.whatsNew", args: a.directionId ? { directionId: a.directionId } : {} };
       return { fn: a.review ? "resume.rewrite" : "resume.start", args: { ...(a.directionId ? { directionId: a.directionId } : {}), ...(typeof a.note === "string" ? { note: a.note } : {}) } };
+    case "style":
+      return a.step === "example" ? { fn: "styleReferences.preview", args: {} } : null;
     case "directions":
       return a.mode === "detail" ? { fn: "directions.detail", args: a.ids?.length === 1 ? { id: a.ids[0] } : {} } : { fn: "directions.suggest", args: {} };
     case "letter":

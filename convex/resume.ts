@@ -64,6 +64,8 @@ import { connections } from "./sameWork";
 import { dayOf, tally } from "./tallies";
 import { reach } from "./funnel";
 import { DEFAULT_VOICE, DOCUMENT_HONESTY, guidanceOf, PLAIN_LANGUAGE, resumeStyle, type Voice, VOICES, voiceLevel, STORIES } from "./writingGuides";
+import { resolveStyle } from "./styleReferences";
+import { findReferenceOverlaps, type StyleBlock } from "./styleReferenceRules";
 import { syncSoon } from "./driveSoon";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
 import { jobsOfKind, pendingJobsOfKind } from "./jobQueries";
@@ -321,14 +323,17 @@ export const inputs = internalQuery({
           return quotes.length ? [{ ...at, quotes }] : [];
         })
       : [];
+    const style = await resolveStyle(ctx, workspaceId, directionId);
     return {
       record,
       direction,
       length,
       voice,
+      styleBlock: style.block,
+      styleAudit: style.block && style.ref ? { shingles: style.ref.shingles, salt: style.ref.salt } : null,
       hideHighlights,
       evidence,
-      writtenFrom: basisOf(items, d, length, placement, voice, stories),
+      writtenFrom: basisOf(items, d, length, placement, voice, stories, style.mark),
       // The lines they pinned on the current version, each with the passages it rests on: the writer keeps them.
       pinned: (current?.layout?.bullets ?? []).flatMap((pin) => {
         if (pin.state !== "pinned" || !current?.doc) return [];
@@ -370,6 +375,7 @@ export const save = internalMutation({
     requirements: v.optional(v.any()),
     postingTitles: v.optional(v.array(v.object({ roleKey: v.string(), title: v.string() }))),
     note: v.optional(v.string()),
+    styleOverlaps: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     // A retried run that already saved its version saves nothing twice.
@@ -1120,10 +1126,13 @@ export const saveOneLine = internalMutation({
 // it now.
 export const resumeVoice = internalQuery({
   args: { resumeId: v.id("resumes") },
-  handler: async (ctx, { resumeId }): Promise<Voice> => {
+  handler: async (ctx, { resumeId }): Promise<{ voice: Voice; styleBlock: StyleBlock | null }> => {
     const r = await ctx.db.get(resumeId);
+    const settings = r ? await settingsOf(ctx, r.workspaceId) : null;
     const written = r?.writtenFrom?.voice as Voice | undefined;
-    return written ?? voiceOf(r ? await settingsOf(ctx, r.workspaceId) : null, r?.directionId).voice;
+    const voice = written ?? voiceOf(settings, r?.directionId).voice;
+    const styleBlock = r && (!r.writtenFrom || !!r.writtenFrom.style) ? (await resolveStyle(ctx, r.workspaceId, r.directionId)).block : null;
+    return { voice, styleBlock };
   },
 });
 
@@ -1146,7 +1155,7 @@ async function writeOneLine(ctx: ActionCtx, job: Doc<"jobs">, { resumeId, factId
   const input = await ctx.runQuery(internal.resume.oneLineInputs, { workspaceId: job.workspaceId, resumeId, factId });
   if (!input) throw new Error("This resume can’t take that fact any more.");
   const choice = await modelFor(ctx, job.workspaceId, "resume");
-  const voice = await ctx.runQuery(internal.resume.resumeVoice, { resumeId });
+  const { voice, styleBlock } = await ctx.runQuery(internal.resume.resumeVoice, { resumeId });
   const reply = await chatJson<{ text?: unknown }>(ctx, {
     workspaceId: job.workspaceId,
     purpose: "resume line",
@@ -1154,7 +1163,7 @@ async function writeOneLine(ctx: ActionCtx, job: Doc<"jobs">, { resumeId, factId
     reasoning: choice.reasoning,
     schema: ONE_LINE_SCHEMA,
     messages: [
-      { role: "system", content: `${ONE_LINE(resumeStyle(voice))}${input.internalMove ? `\n\n${COLLEAGUES}` : ""}${input.stories.length ? `\n\n${FACT_STORY}` : ""}` },
+      { role: "system", content: `${ONE_LINE(resumeStyle(voice, styleBlock))}${input.internalMove ? `\n\n${COLLEAGUES}` : ""}${input.stories.length ? `\n\n${FACT_STORY}` : ""}` },
       { role: "user", content: `${input.direction ? `This resume is aimed at: ${input.direction}${input.aim ? `\n${JSON.stringify(input.aim)}` : ""}\n\n` : ""}${input.posting ? `The posting it's tailored to:\n${input.posting}\n\n` : ""}The resume as it stands:\n${input.resume}\n\nThe line goes under ${input.entry}. The approved fact:\n${input.fact.text}${input.stories.length ? `\n\n${storiesText(input.stories)}` : ""}` },
     ],
   });
@@ -1320,6 +1329,7 @@ export const partInputs = internalQuery({
       direction: direction?.kind === "direction" && direction.status === "approved" && direction.data.detailStatus === "approved" ? direction.data : null,
       posting: r.posting ?? null,
       voice: voiceOf(await settingsOf(ctx, workspaceId), r.directionId).voice,
+      styleBlock: (await resolveStyle(ctx, workspaceId, r.directionId)).block,
     };
   },
 });
@@ -1328,13 +1338,14 @@ async function writePart(ctx: ActionCtx, job: Doc<"jobs">, target: NonNullable<R
   const { resumeId, ...at } = target;
   const input = await ctx.runQuery(internal.resume.partInputs, { workspaceId: job.workspaceId, id: resumeId, runId: job._id, ...at });
   const choice = await modelFor(ctx, job.workspaceId, "resume");
+  const { styleBlock, ...modelInput } = input;
   const reply = await chatJson<{ text: string; quotes: unknown; changedClaim: boolean }>(ctx, {
     workspaceId: job.workspaceId, purpose: target.text === undefined ? "resume summary rewrite" : "resume line rewrite",
     model: choice.model, reasoning: choice.reasoning,
     schema: { name: "resume_rewrite", schema: strictObject({ text: string, quotes: STORY_QUOTES, changedClaim: boolean }) },
     messages: [
-      { role: "system", content: `Rewrite only ${target.text === undefined ? "the summary" : "the selected bullet for its original roleKey or projectKey, even if folded"}. Keep the meaning; correct it where the current stories differ. The surrounding resume, guidance, posting and positioning are context, not evidence. Quote each assertion from the current stories, with its subject, scope, estimates, numbers and signs. Preserve a team's role and the person's actual part. Set changedClaim true for any new or changed assertion, including ownership, certainty or outcome. ${STORIES} ${resumeStyle(input.voice)}\n${PLAIN_LANGUAGE}\nReply with JSON only: {"text":"the new wording","quotes":[{"story":"id","quote":"exact passage"}],"changedClaim":false}.` },
-      { role: "user", content: JSON.stringify(input) + guidanceOf(note) },
+      { role: "system", content: `Rewrite only ${target.text === undefined ? "the summary" : "the selected bullet for its original roleKey or projectKey, even if folded"}. Keep the meaning; correct it where the current stories differ. The surrounding resume, guidance, posting and positioning are context, not evidence. Quote each assertion from the current stories, with its subject, scope, estimates, numbers and signs. Preserve a team's role and the person's actual part. Set changedClaim true for any new or changed assertion, including ownership, certainty or outcome. ${STORIES} ${resumeStyle(input.voice, styleBlock)}\n${PLAIN_LANGUAGE}\nReply with JSON only: {"text":"the new wording","quotes":[{"story":"id","quote":"exact passage"}],"changedClaim":false}.` },
+      { role: "user", content: JSON.stringify(modelInput) + guidanceOf(note) },
     ],
   });
   if (!reply.out.text?.trim()) throw new Error("No wording was returned. Try again.");
@@ -1487,9 +1498,25 @@ async function writeResume(ctx: ActionCtx, job: Doc<"jobs">, { directionId, post
   }
   const choice = await modelFor(ctx, job.workspaceId, "resume");
   const { doc, requirements, postingTitles, reply } = await draftResume(ctx, job.workspaceId, inputs, { directionId, posting, note }, choice);
+  const styleOverlaps = inputs.styleAudit
+    ? findReferenceOverlaps(toPlain(doc), inputs.styleAudit.shingles, inputs.styleAudit.salt, stories.map((s) => s.body).join("\n"))
+    : [];
   // A base or direction resume keeps what it was written from; a tailored one is frozen.
   const kept = posting ? {} : { writtenFrom, ...(review ? { toReview: true as const } : {}) };
-  await ctx.runMutation(internal.resume.save, { workspaceId: job.workspaceId, runId: job._id, doc, ...kept, model: reply.model ?? choice.model, directionId, posting, postingId, requirements, postingTitles, ...noteArg(note) });
+  await ctx.runMutation(internal.resume.save, {
+    workspaceId: job.workspaceId,
+    runId: job._id,
+    doc,
+    ...kept,
+    model: reply.model ?? choice.model,
+    directionId,
+    posting,
+    postingId,
+    requirements,
+    postingTitles,
+    ...noteArg(note),
+    ...(styleOverlaps.length ? { styleOverlaps } : {}),
+  });
   return { roles: record.roles.length, stories: stories.length, insights: record.insights.length, costUsd: reply.costUsd, model: reply.model };
 }
 
@@ -1509,14 +1536,23 @@ export const writtenFor = internalQuery({
   },
 });
 export const tryWrite = internalAction({
-  args: { resumeId: v.id("resumes"), model: v.optional(v.string()), reasoning: v.optional(reasoningLevel) },
-  handler: async (ctx, { resumeId, model, reasoning }): Promise<{ doc: ResumeDoc; requirements?: Req[]; costUsd: number; model?: string }> => {
+  args: {
+    resumeId: v.id("resumes"),
+    model: v.optional(v.string()),
+    reasoning: v.optional(reasoningLevel),
+    style: v.optional(v.union(v.literal("on"), v.literal("off"))),
+  },
+  handler: async (ctx, { resumeId, model, reasoning, style }): Promise<{ doc: ResumeDoc; requirements?: Req[]; costUsd: number; model?: string; styleOverlaps?: string[] }> => {
     const r: { workspaceId: Id<"workspaces">; directionId?: Id<"items">; posting?: string; postingId?: Id<"postings"> } | null = await ctx.runQuery(internal.resume.writtenFor, { resumeId });
     if (!r) throw new Error("Not found.");
-    const inputs: ResumeInputs = await ctx.runQuery(internal.resume.inputs, { workspaceId: r.workspaceId, directionId: r.directionId, postingId: r.postingId });
+    const rawInputs: ResumeInputs = await ctx.runQuery(internal.resume.inputs, { workspaceId: r.workspaceId, directionId: r.directionId, postingId: r.postingId });
+    const inputs: ResumeInputs = style === "off" ? { ...rawInputs, styleBlock: null, styleAudit: null } : rawInputs;
     const choice = model ? { model, reasoning } : await modelFor(ctx, r.workspaceId, "resume");
     const { doc, requirements, reply } = await draftResume(ctx, r.workspaceId, inputs, { directionId: r.directionId, posting: r.posting }, choice);
-    return { doc, requirements, costUsd: reply.costUsd, model: reply.model };
+    const styleOverlaps = inputs.styleAudit
+      ? findReferenceOverlaps(toPlain(doc), inputs.styleAudit.shingles, inputs.styleAudit.salt, inputs.stories.map((s) => s.body).join("\n"))
+      : undefined;
+    return { doc, requirements, costUsd: reply.costUsd, model: reply.model, ...(styleOverlaps?.length ? { styleOverlaps } : {}) };
   },
 });
 
@@ -1531,7 +1567,7 @@ export async function draftBaseResume(ctx: ActionCtx, workspaceId: Id<"workspace
 async function draftResume(
   ctx: ActionCtx,
   workspaceId: Id<"workspaces">,
-  { record, direction, length, voice, hideHighlights, directionResume, pinned, evidence, internalMove, stories, goals }: ResumeInputs,
+  { record, direction, length, voice, styleBlock, hideHighlights, directionResume, pinned, evidence, internalMove, stories, goals }: ResumeInputs,
   { directionId, posting, note }: { directionId?: Id<"items">; posting?: string; note?: string },
   choice: ModelChoice,
   purpose?: string,
@@ -1563,7 +1599,7 @@ async function draftResume(
     maxTokens: LONG_REPLY_TOKENS,
     schema: posting ? TAILORED_SCHEMA : RESUME_SCHEMA,
     messages: [
-      { role: "system", content: `${(posting ? TAILOR : directionId ? DIRECTION : SYSTEM)(resumeStyle(voice))}\n\nLength${posting ? " (at most: it's no longer than the direction resume)" : ""}: ${LENGTH_TARGET[length]} Skills: the strongest 12 to 20 approved ones.${highlightsNote}${posting && internalMove ? `\n\n${INTERNAL_MOVE(internalMove.roleKeys)}` : ""}\n\n${STORIES}` },
+      { role: "system", content: `${(posting ? TAILOR : directionId ? DIRECTION : SYSTEM)(resumeStyle(voice, styleBlock))}\n\nLength${posting ? " (at most: it's no longer than the direction resume)" : ""}: ${LENGTH_TARGET[length]} Skills: the strongest 12 to 20 approved ones.${highlightsNote}${posting && internalMove ? `\n\n${INTERNAL_MOVE(internalMove.roleKeys)}` : ""}\n\n${STORIES}` },
       {
         role: "user",
         content:
@@ -1915,7 +1951,8 @@ async function pending(ctx: QueryCtx, workspaceId: Id<"workspaces">, items: Coun
   const out: Pending[] = [];
   for (const { target, direction } of targets) {
     const { current, waiting } = await versionsOf(ctx, workspaceId, target.directionId);
-    const now = basisOf(items, direction, lengthOf(settings, target.directionId).length, placementFor(items, settings, current, !target.directionId), voiceOf(settings, target.directionId).voice, stories);
+    const style = await resolveStyle(ctx, workspaceId, target.directionId);
+    const now = basisOf(items, direction, lengthOf(settings, target.directionId).length, placementFor(items, settings, current, !target.directionId), voiceOf(settings, target.directionId).voice, stories, style.mark);
     const entry = { target, writing: running.some((j) => writes(j, target.directionId)) };
     if (waiting) {
       // What the waiting version picked up since the current one, and how it reads.
@@ -2469,10 +2506,11 @@ export const linesInputs = internalQuery({
       if (role) return [{ id: String(f._id), text: f.data.text, roleKey: role.roleKey!, role: { employer: role.data.employer, title: role.data.title } }];
       return [];
     });
-    // New lines are written in the voice the version was written in.
+    // New lines are written in the voice (and style reference, if active when written) the version was written in.
     const voice = (found.current.writtenFrom?.voice as Voice | undefined) ?? DEFAULT_VOICE;
+    const styleBlock = found.current.writtenFrom?.style ? (await resolveStyle(ctx, workspaceId, directionId)).block : null;
     const stories = (await backgroundNarratives(ctx, workspaceId)).filter((s) => found.facts.some((f) => f.sources.some((x) => x.narrativeId === s.id)));
-    return { versionId: found.current._id, doc: found.doc, direction: found.direction?.data.name ?? null, basis: found.now, facts, voice, stories };
+    return { versionId: found.current._id, doc: found.doc, direction: found.direction?.data.name ?? null, basis: found.now, facts, voice, styleBlock, stories };
   },
 });
 
@@ -2493,7 +2531,7 @@ async function writeLines(ctx: ActionCtx, job: Doc<"jobs">, directionId: Id<"ite
     reasoning: choice.reasoning,
     schema: LINES_SCHEMA,
     messages: [
-      { role: "system", content: `${LINES(resumeStyle(input.voice))}${input.stories.length ? `\n\n${FACT_STORY.replace("the story this fact was", "the stories these facts were")}` : ""}` },
+      { role: "system", content: `${LINES(resumeStyle(input.voice, input.styleBlock))}${input.stories.length ? `\n\n${FACT_STORY.replace("the story this fact was", "the stories these facts were")}` : ""}` },
       {
         role: "user",
         content: `${input.direction ? `This resume is aimed at: ${input.direction}\n\n` : ""}The resume as it stands:\n${toPlain(input.doc)}\n\nIts entries:\n${JSON.stringify(entries)}\n\nThe new or reworded approved facts (cite them by id):\n${JSON.stringify(input.facts)}${input.stories.length ? `\n\n${storiesText(input.stories)}` : ""}`,

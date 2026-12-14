@@ -17,6 +17,8 @@ import { currentOf, postingName, storiesOf, voiceOf } from "./resume";
 import type { Basis } from "./resumeBasis";
 import { type Bullet, type BulletScope, type ResumeDoc, bulletKey, citeStatus, isScoped, type StoriesNow, type StoryMarks, storyMarks, type StorySource, storySource, scopedWords, toPlain, wordsFor } from "./resumeDoc";
 import { DOCUMENT_HONESTY, letterStyle, OUTREACH_STYLE, PLAIN_LANGUAGE, QUOTE_RULE, resumeStyle, type Voice } from "./writingGuides";
+import { resolveStyle } from "./styleReferences";
+import type { StyleBlock } from "./styleReferenceRules";
 import { getInWorkspace, requireWorkspace } from "./workspaces";
 
 // Story changes flow to documents. A line quotes the stories it rests on, each at the version it was written from. Once
@@ -286,20 +288,25 @@ export const inputs = internalQuery({
         : "letter" in doc && doc.letter?.voice
           ? doc.letter.voice
           : voiceOf(settings, undefined).record;
+    // Preserve style on resume line updates only when the resume itself was written with a style reference (never on letters/answers).
+    const styleBlock: StyleBlock | null =
+      t.kind === "resume" && "resume" in doc && doc.resume && (!doc.resume.writtenFrom || !!doc.resume.writtenFrom.style)
+        ? (await resolveStyle(ctx, workspaceId, doc.resume.directionId)).block
+        : null;
     return { name: doc.name, context: doc.context, stale: stale.map((s) => {
       const { roleKey, projectKey, highlights } = doc.lines[s.index];
       return { ...s, roleKey, projectKey, highlights };
-    }), stories, was, voice };
+    }), stories, was, voice, styleBlock };
   },
 });
 
 // In the document's own voice; a line keeps its own voice and length either way.
-export const LINE_UPDATE_PROMPT = (kind: Target["kind"], voice?: Voice) => `You update lines of someone's ${kind === "resume" ? "resume" : kind === "letter" ? "cover letter" : "answers to application questions"} after a story they rest on changed: they edited it, or took it out of their record. Each line comes with the passages it quoted and, for each story it rests on, how it read when the line was written and how it reads now (or that it was rejected and is no longer part of their record).
+export const LINE_UPDATE_PROMPT = (kind: Target["kind"], voice?: Voice, style: StyleBlock | null = null) => `You update lines of someone's ${kind === "resume" ? "resume" : kind === "letter" ? "cover letter" : "answers to application questions"} after a story they rest on changed: they edited it, or took it out of their record. Each line comes with the passages it quoted and, for each story it rests on, how it read when the line was written and how it reads now (or that it was rejected and is no longer part of their record).
 
 Read each story whole as it reads now, and rewrite each line so it says what that story says now, changing as few words as you can and keeping its voice and length. Take out anything that rested on a rejected story or on words the story no longer says; never add a claim, number, tool or title the stories don't have. A line that still reads true gets its words back unchanged. ${kind === "answers" ? "An answer always keeps an answer: rewrite it without what no longer stands rather than leaving it empty." : "When nothing is left for the line to say, reply with an empty text: the line goes."}
 ${QUOTE_RULE} Quote only the stories as they read now.
 
-${kind === "resume" ? resumeStyle(voice) : kind === "letter" ? letterStyle(voice) : `${OUTREACH_STYLE}\n${DOCUMENT_HONESTY}`}
+${kind === "resume" ? resumeStyle(voice, style) : kind === "letter" ? letterStyle(voice) : `${OUTREACH_STYLE}\n${DOCUMENT_HONESTY}`}
 ${PLAIN_LANGUAGE}
 
 Reply with JSON only: {"lines": [{"index": 0, "text": "...", "quotes": [{"story": "...", "quote": "..."}]}]}, one for each line by its index.`;
@@ -327,7 +334,7 @@ export async function runLineUpdate(ctx: ActionCtx, job: Doc<"jobs">) {
     reasoning: choice.reasoning,
     schema: LINE_UPDATE_SCHEMA,
     messages: [
-      { role: "system", content: LINE_UPDATE_PROMPT(t.kind, input.voice) },
+      { role: "system", content: LINE_UPDATE_PROMPT(t.kind, input.voice, input.styleBlock) },
       { role: "user", content: `${input.name} as it stands:\n${input.context}\n\nThe stories as they read now (cite them by id):\n${JSON.stringify(input.stories.map(({ id, title, kind, body }) => ({ id, title, kind, body })))}\n\nThe lines to update:\n${JSON.stringify(lines)}` },
     ],
   });

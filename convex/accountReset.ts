@@ -158,6 +158,8 @@ async function clearSettings(ctx: MutationCtx, workspaceId: Id<"workspaces">) {
     lengths: layout.lengths?.filter((l) => !l.directionId),
     voices: layout.voices?.filter((v) => !v.directionId),
     voiceExample: undefined,
+    style: undefined,
+    styles: undefined,
   });
   await ctx.db.patch(workspaceId, { setupHidden: undefined, setupSkipped: undefined });
 }

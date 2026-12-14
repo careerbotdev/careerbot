@@ -16,6 +16,7 @@ import { runCheck } from "./conflicts";
 import { lookAgain, runInsights } from "./insights";
 import { runFollowups } from "./followups";
 import { runResume } from "./resume";
+import { clearStylePending, runStyle } from "./styleReferences";
 import { runRevise } from "./reviseResume";
 import { runDirections } from "./directions";
 import { runFind } from "./findCompanies";
@@ -58,6 +59,7 @@ const handlers: Record<Doc<"jobs">["kind"], (ctx: ActionCtx, job: Doc<"jobs">) =
   insights: runInsights,
   followups: runFollowups,
   resume: (ctx, job) => (job.args?.revise ? runRevise(ctx, job) : runResume(ctx, job)),
+  style: runStyle,
   directions: runDirections,
   discover: runFind,
   enrich: runEnrich,
@@ -145,6 +147,7 @@ export const setState = internalMutation({
     const ends = !!job && !job.tallied && (patch.status === "done" || patch.status === "failed");
     await ctx.db.patch(jobId, { pausedFor: undefined, error: undefined, ...patch, ...(ends ? { tallied: true } : {}) });
     if (job?.kind === "rework" && (patch.status === "done" || patch.status === "failed")) await clearReworkPending(ctx, job);
+    if (job?.kind === "style" && patch.status === "failed") await clearStylePending(ctx, job);
     if (job && (patch.status === "done" || patch.status === "failed")) {
       await lookAgain(ctx, job);
       if (job.kind === "skills" && job.args?.again) {
@@ -185,7 +188,8 @@ export const run = internalAction({
         await ctx.runMutation(internal.jobs.setState, { jobId, status: "paused", pausedFor: reached.service, error: reached.message });
       } else {
         // An unreadable reply was still paid for; keep its start so it can be looked at.
-        const raw = e instanceof UnreadableReply ? e.raw.slice(0, 8000) : undefined;
+        // A malformed style reply can echo the private reference. Never keep it in job history.
+        const raw = job.kind !== "style" && e instanceof UnreadableReply ? e.raw.slice(0, 8000) : undefined;
         await ctx.runMutation(internal.jobs.setState, { jobId, status: "failed", error: e instanceof Error ? e.message : String(e), ...(raw ? { result: { raw } } : {}) });
       }
     }
@@ -220,6 +224,7 @@ export const cancel = mutation({
     if (job.status !== "queued" && job.status !== "running" && job.status !== "paused") return;
     await ctx.db.patch(jobId, { status: "cancelled", pausedFor: undefined, error: undefined, tallied: true });
     if (job.kind === "rework") await clearReworkPending(ctx, job);
+    if (job.kind === "style") await clearStylePending(ctx, job);
   },
 });
 
@@ -245,6 +250,7 @@ export const recoverStuck = internalMutation({
       if ((job.attempts ?? 1) >= 3) {
         await ctx.db.patch(job._id, { status: "failed", error: "This kept getting interrupted. Try again.", tallied: true });
         if (job.kind === "rework") await clearReworkPending(ctx, job);
+        if (job.kind === "style") await clearStylePending(ctx, job);
         if (!job.tallied) await tally(ctx, job.workspaceId, "jobFailed", dayOf(now), 1, job.kind);
         continue;
       }

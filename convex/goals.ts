@@ -451,7 +451,7 @@ type CompanyBefore = { was: CompanyLists; now: CompanyLists };
 type PostingBefore = { was: PostingLists; now: PostingLists };
 type PursuitBefore = { directionId: Id<"items">; direction?: string };
 type LimitBefore = { appliesTo?: string[]; label: string };
-type SettingsBefore = Pick<Doc<"resumeSettings">, "length" | "voice"> & { lengthAt?: number; voiceAt?: number };
+type SettingsBefore = Pick<Doc<"resumeSettings">, "length" | "voice" | "style"> & { lengthAt?: number; voiceAt?: number; styleAt?: number };
 type Move = { table: Doc<"mergeMoves">["table"]; docId: string; before: CompanyBefore | PostingBefore | PursuitBefore | LimitBefore | SettingsBefore | null };
 
 // The kept resume keeps its own choices, including following the record. Park only the other resume's overrides
@@ -459,12 +459,13 @@ type Move = { table: Doc<"mergeMoves">["table"]; docId: string; before: CompanyB
 async function takeResumeChoices(ctx: MutationCtx, workspaceId: Id<"workspaces">, id: Id<"items">): Promise<Move | undefined> {
   const settings = await ctx.db.query("resumeSettings").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).unique();
   if (!settings) return;
-  const { lengths, voices } = settings;
+  const { lengths, voices, styles } = settings;
   const lengthAt = lengths?.findIndex((l) => l.directionId === id) ?? -1;
   const voiceAt = voices?.findIndex((v) => v.directionId === id) ?? -1;
-  if (lengthAt < 0 && voiceAt < 0) return;
+  const styleAt = styles?.findIndex((s) => s.directionId === id) ?? -1;
+  if (lengthAt < 0 && voiceAt < 0 && styleAt < 0) return;
   const before: SettingsBefore = {};
-  const patch: Pick<Doc<"resumeSettings">, "lengths" | "voices"> = {};
+  const patch: Pick<Doc<"resumeSettings">, "lengths" | "voices" | "styles"> = {};
   if (lengths && lengthAt >= 0) {
     before.length = lengths[lengthAt].length;
     before.lengthAt = lengthAt;
@@ -475,6 +476,11 @@ async function takeResumeChoices(ctx: MutationCtx, workspaceId: Id<"workspaces">
     before.voiceAt = voiceAt;
     patch.voices = voices.filter((v) => v.directionId !== id);
   }
+  if (styles && styleAt >= 0) {
+    before.style = styles[styleAt].on;
+    before.styleAt = styleAt;
+    patch.styles = styles.filter((s) => s.directionId !== id);
+  }
   await ctx.db.patch(settings._id, patch);
   return { table: "resumeSettings", docId: settings._id, before };
 }
@@ -483,10 +489,10 @@ async function restoreResumeChoices(ctx: MutationCtx, move: Doc<"mergeMoves">) {
   const { workspaceId, directionId } = move;
   const settings = await getInWorkspace(ctx, workspaceId, move.docId as Id<"resumeSettings">);
   if (!settings) return;
-  const { lengths = [], voices = [] } = settings;
+  const { lengths = [], voices = [], styles = [] } = settings;
   // Older moves saved just { directionId, length }, without a position.
-  const { length, lengthAt, voice, voiceAt } = move.before as SettingsBefore;
-  const patch: Pick<Doc<"resumeSettings">, "lengths" | "voices"> = {};
+  const { length, lengthAt, voice, voiceAt, style, styleAt } = move.before as SettingsBefore;
+  const patch: Pick<Doc<"resumeSettings">, "lengths" | "voices" | "styles"> = {};
   if (length && !lengths.some((l) => l.directionId === directionId)) {
     lengths.splice(lengthAt ?? lengths.length, 0, { directionId, length });
     patch.lengths = lengths;
@@ -495,7 +501,11 @@ async function restoreResumeChoices(ctx: MutationCtx, move: Doc<"mergeMoves">) {
     voices.splice(voiceAt ?? voices.length, 0, { directionId, voice });
     patch.voices = voices;
   }
-  if (patch.lengths || patch.voices) await ctx.db.patch(settings._id, patch);
+  if (style !== undefined && !styles.some((s) => s.directionId === directionId)) {
+    styles.splice(styleAt ?? styles.length, 0, { directionId, on: style });
+    patch.styles = styles;
+  }
+  if (patch.lengths || patch.voices || patch.styles) await ctx.db.patch(settings._id, patch);
 }
 
 // A list put back as it was before the merge (was), from what the merge made of it (now) and what it is now (current):

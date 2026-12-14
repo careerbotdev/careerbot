@@ -19,7 +19,7 @@ export const CARRIED = [
   "letters", "lineUpdates", "narrativeVersions", "narratives", "notes", "postingTexts", "postings", "postingCrawls", "profiles", "pursuitMessages",
   "pursuitPostings",
   "comparisonOutputs", "pursuitEvents", "pursuitMaterials", "resumeEdits", "rubricPages",
-  "pursuits", "reminderSettings", "resumeMessages", "resumeSettings", "resumes", "roleRanks", "rubricRuns", "spendTotals", "tallies", "usage",
+  "pursuits", "reminderSettings", "resumeMessages", "resumeSettings", "resumes", "roleRanks", "rubricRuns", "spendTotals", "styleReferences", "tallies", "usage",
 ];
 export const LEFT_OUT: Record<string, string> = {
   apiKeys: "keys are secrets, added again in the copy",
@@ -78,6 +78,13 @@ export function carried(table: string, rows: Row[]) {
     delete row.platformHeld;
     row.usd = Math.max(0, typeof row.usd === "number" ? row.usd : 0);
     row.held = 0;
+  }
+  if (table === "styleReferences") for (const row of rows) {
+    // Strip deployment-bound Drive locators, temporary raw text staging, and narrative-bound example caches.
+    delete row.drive;
+    delete row.pending;
+    delete row.example;
+    if (row.source === "drive") row.source = "paste";
   }
   return (table === "jobs" ? rows.filter((j) => FINISHED.has(String(j.status))) : rows).sort((a, b) => a._creationTime - b._creationTime);
 }

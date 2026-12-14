@@ -2,6 +2,16 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.54.0 · 2026-12-14 — Resume style reference
+
+Teach CareerBot the rhythm and bullet shape of a resume you already like while keeping every fact grounded in your stories. You can inspect and toggle each learned trait, compare with vs. without on one of your own stories, and optionally follow a Google Doc read-only for updates.
+
+### New
+
+- **Resumes:** Added an optional Style reference under Resumes → Layout so CareerBot can match the cadence of a resume you like from pasted text, a local PDF/Word/text file, or a read-only Google Doc without copying claims.
+
+All releases: https://careerbot.dev/changelog#v0.54.0
+
 ## 0.53.0 · 2026-12-14 — Clearer navigation, header actions and unified settings
 
 Related Goals pages share one tab strip, primary creation buttons sit in pane headers, scoring and reminder preferences have a single home in Settings, and GitHub connects right alongside Google Drive.

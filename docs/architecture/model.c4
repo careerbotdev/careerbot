@@ -297,6 +297,18 @@ model {
           model_task 'followups'
         }
       }
+      referenceStyle = aiStep 'Learn resume style' {
+        metadata {
+          model_task 'resume'
+          files 'convex/styleReferences.ts, convex/styleReferenceRules.ts'
+        }
+      }
+      compareStyle = aiStep 'Compare resume style' {
+        metadata {
+          model_task 'resume'
+          files 'convex/styleReferences.ts'
+        }
+      }
       resume = aiStep 'Resume' {
         description 'Structured resumes (summary, experience with bullets, skills) at three levels: base (neutral), direction (approved positioning), tailored (one posting, pasted or a role from the Roles page: its title, company, place and description; with no direction resume yet, it is written first in the same run; requirements map graded strong/partial/thin, and per role a title the stories support in the posting’s wording, offered as a suggestion). A direction or tailored summary that aims at a career change names the move as its pitch; a tailored resume keeps the projects that show what the posting asks for. Written from their stories, whole (their own account, the evidence), with the approved record (roles, projects, skills, insights, context) for names, dates and structure; each line quotes the exact words of the stories it rests on, kept only where they are really in the story and stamped with its version (recordContext.citedIn), and its Built on shows those passages with the story’s name and version. Every level is saved structured. Approved career breaks are entries of their own. Every version kept; a direction or tailored one starts with the overrides of the one it’s made from. Different resumes are written at the same time; start refuses only a run on a resume already being written (the same base or direction resume, the same posting, or a direction’s resume a tailoring run is writing first). Writing the voice example (Layout) reads their stories and writes one passage at every voice (resume:exampleStories). Check work claims against current passages. A matching quote does not by itself prove the meaning of a claim.'
         metadata {
@@ -525,6 +537,13 @@ model {
         metadata {
           functions 'resume:list, resume:forPosting, resume:trash, resume:setRole, resume:setPresentation, resume:presentation, resume:setProjectPresentation, resume:setProject, resume:setEducationPresentation, resume:setEducation, resume:setHighlightsPresentation, resume:setHighlights, resume:setSkillPresentation, resume:setSkill, resume:setBullet, resume:moveLine, resume:addLine, resume:removeLine, resume:dropLine, resume:putBackLine, resume:setWords, resume:setSummary, resume:setLength, resume:setRecordLength, resume:setVoice, resume:setRecordVoice, resume:recordVoice, resume:resumeVoice, resume:voiceExample, resume:exampleStories, resume:saveVoiceExample, resume:updates, resume:rewrite, resume:updateAll, resume:keep, resume:discard, resume:reopen, resume:overview, resume:showsFact, resume:history, resume:version, resume:compare, resume:restore, resume:undoRestore, resume:whatsNew, resume:linesInputs, resume:saveLines, resume:setLine, resume:addAll, resume:closeAdditions, resume:earlierEdits, resume:clearEditsPage'
           files 'convex/resume.ts, convex/resumeBasis.ts, convex/historyPages.ts'
+        }
+      }
+      styleReferencesApi = service 'Style references' {
+        description 'Optional north-star writing-style reference for resumes: accepts pasted text, client-parsed .txt/.md/.docx/.pdf files, or a strictly read-only Google Doc link. Extracts code-measured formatting rules, closed-schema cadence traits, restyled invented examples (validated against leaks), and salted 4-gram shingles, then deletes raw reference text immediately. Supports per-resume on/off overrides, individual trait toggles, side-by-side with/without story previews, and passive daily Google Doc update detection without auto-spending AI credits.'
+        metadata {
+          functions 'styleReferences:get, styleReferences:add, styleReferences:queueDriveRefresh, styleReferences:setRecordDefault, styleReferences:setOverride, styleReferences:setTraitOff, styleReferences:stopFollowingDrive, styleReferences:remove, styleReferences:preview, styleReferences:checkDriveUpdate, styleReferences:refreshFromDrive, styleReferences:myWorkspace, styleReferences:drivePointer, styleReferences:recordDriveCheck, styleReferences:extractInputs, styleReferences:commitBrief, styleReferences:cleanupPending, styleReferences:exampleInputs, styleReferences:saveExample'
+          files 'convex/styleReferences.ts, convex/styleReferenceRules.ts'
         }
       }
       breaksApi = service 'Career breaks' {
@@ -904,7 +923,7 @@ model {
       driveApi = service 'Google Drive' {
         description 'Their own Google Drive, connected with a separate consent for drive.file only (CareerBot sees only what it makes and the folder they pick); tokens sealed, never sent to a client. Keeps a CareerBot folder: Base resume, Directions/<direction>/Resume, Tailored/<company>/<role>/Resume, Cover letter and Answers, as Google Docs updated in place when a version is kept or restored (the link stays; Drive keeps the history). Each Doc is written as the Word document Download Word saves (docxFiles.ts), which Drive converts, so it reads like the PDF. A tailored resume, letter and answers are frozen once the pursuit leaves Preparing, written as they were sent. Choose a folder moves the CareerBot folder, with Undo. Sync runs a few seconds after document, contact, layout, name or source-validity changes; bursts coalesce. A daily reconciliation pages through connections, and compares indexed current versions rather than resume history. No AI or credits are used. Disconnect revokes access and leaves the files. Twenty rows per sweep page with a second between pages.'
         metadata {
-          functions 'drive:status, drive:fileFor, drive:connect, drive:link, drive:takeLink, drive:revoke, drive:setFolder, drive:unsetFolder, drive:mine, drive:forget, drive:disconnect, drive:syncNow, drive:check, drive:checkAll, drive:syncInputs, drive:saveAccess, drive:markBroken, drive:saveFile, drive:failFile'
+          functions 'drive:status, drive:fileFor, drive:connect, drive:link, drive:takeLink, drive:revoke, drive:setFolder, drive:unsetFolder, drive:mine, drive:forget, drive:disconnect, drive:syncNow, drive:check, drive:checkAll, drive:syncInputs, drive:saveAccess, drive:markBroken, drive:saveFile, drive:failFile, drive:connectionForRead, drive:readReferenceDoc, drive:exportReferenceDocInternal, drive:checkReferenceDoc'
           routes 'GET /google/drive/connect, GET /google/drive/callback'
           files 'convex/drive.ts, convex/driveSoon.ts, convex/drivePaths.ts, convex/docxFiles.ts, convex/http.ts, convex/scheduledPages.ts'
         }
@@ -1149,6 +1168,12 @@ model {
         description 'Revise a resume by conversation, per base or direction resume: their messages (with the note story one became when it told something new) and CareerBot’s replies pointing at each proposed resume draft.'
         metadata {
           table 'resumeMessages'
+        }
+      }
+      tStyleReferences = table 'styleReferences' {
+        description 'One per workspace: optional writing-style reference brief (code-measured formatting, closed-schema cadence traits, validated restyled invented examples, salted 4-gram shingles, and optional read-only Google Doc change-detection metadata). Temporary raw text staging is cleared immediately after extraction or on expiry; never read by recordContext, fact extraction, or MCP.'
+        metadata {
+          table 'styleReferences'
         }
       }
       tPursuitPostings = table 'pursuitPostings' {
@@ -1890,6 +1915,39 @@ model {
   careerbot.core.resumeApi -[calls]-> careerbot.ai.resume 'Rewrite, Update all: a version to keep or discard'
   careerbot.core.resumeApi -[reads]-> careerbot.data.tItems.roles 'the approved record that counts and their stories’ versions, to compare with what each resume was written from'
   careerbot.core.resumeApi -[reads]-> careerbot.data.tJobs 'which resumes are being written'
+  careerbot.ui.resumeScreen -[calls]-> careerbot.core.styleReferencesApi 'Layout: reference, traits, default and individual choices'
+  careerbot.core.styleReferencesApi -[calls]-> careerbot.pursue.driveApi 'read a chosen Google Doc or check for changes'
+  careerbot.core.styleReferencesApi -[reads]-> careerbot.data.tStyleReferences 'current style and linked Doc status'
+  careerbot.core.styleReferencesApi -[writes]-> careerbot.data.tStyleReferences 'stage one sample per workspace; expire unfinished samples after seven days in bounded pages'
+  careerbot.core.styleReferencesApi -[writes]-> careerbot.data.tResumeSettings 'default and per-resume choices'
+  careerbot.platform.jobs -[writes]-> careerbot.data.tStyleReferences 'discard the sample on failure or cancellation, keeping the earlier style'
+  careerbot.pursue.driveApi -[writes]-> careerbot.data.tStyleReferences 'check the linked Doc daily without changing it or starting paid work'
+  careerbot.ui.resumeScreen -[calls]-> careerbot.ai.referenceStyle 'Learn style or Refresh style'
+  careerbot.ai.referenceStyle -[reads]-> careerbot.data.tStyleReferences 'temporary reference text with contact details scrubbed' {
+    #unreviewedInput
+    description 'Decision: the sample is untrusted and isolated from the record. Only this step sees it, never a resume writer.'
+  }
+  careerbot.ai.referenceStyle -[writes]-> careerbot.data.tStyleReferences 'replace staged text with traits and validated invented examples'
+  careerbot.ui.resumeScreen -[calls]-> careerbot.ai.compareStyle 'Compare style'
+  careerbot.ai.compareStyle -[reads]-> careerbot.data.tNarratives 'current stories for one quoted passage' {
+    #rawNarrative
+  }
+  careerbot.ai.compareStyle -[writes]-> careerbot.data.tStyleReferences 'one comparison with the passage it quotes'
+  careerbot.ai.compareStyle -[reads]-> careerbot.data.tStyleReferences 'enabled writing traits and invented examples' {
+    #unreviewedInput
+  }
+  careerbot.ai.resume -[reads]-> careerbot.data.tStyleReferences 'enabled writing traits and invented examples' {
+    #unreviewedInput
+  }
+  careerbot.ai.resumePart -[reads]-> careerbot.data.tStyleReferences 'enabled writing traits and invented examples' {
+    #unreviewedInput
+  }
+  careerbot.ai.reviseResume -[reads]-> careerbot.data.tStyleReferences 'enabled writing traits and invented examples' {
+    #unreviewedInput
+  }
+  careerbot.ai.lineUpdate -[reads]-> careerbot.data.tStyleReferences 'resume style only for resume lines' {
+    #unreviewedInput
+  }
   careerbot.ai.resume -[reads]-> careerbot.data.tItems.roles 'approved roles, insights, context' {
     #approvedOnly
     description 'Only those that count (recordContext.countedRecord), never facts; with the stories, they give the version its writtenFrom.'

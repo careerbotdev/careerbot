@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.54.0",
+    "date": "2026-12-14",
+    "title": "Resume style reference",
+    "summary": "Teach CareerBot the rhythm and bullet shape of a resume you already like while keeping every fact grounded in your stories. You can inspect and toggle each learned trait, compare with vs. without on one of your own stories, and optionally follow a Google Doc read-only for updates.",
+    "items": [
+      {
+        "kind": "new",
+        "area": "Resumes",
+        "note": "Added an optional Style reference under Resumes → Layout so CareerBot can match the cadence of a resume you like from pasted text, a local PDF/Word/text file, or a read-only Google Doc without copying claims.",
+        "where": "/resumes"
+      }
+    ],
+    "new": [
+      "Added an optional Style reference under Resumes → Layout so CareerBot can match the cadence of a resume you like from pasted text, a local PDF/Word/text file, or a read-only Google Doc without copying claims."
+    ],
+    "better": [],
+    "fixed": [],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.53.0",
     "date": "2026-12-14",
     "title": "Clearer navigation, header actions and unified settings",

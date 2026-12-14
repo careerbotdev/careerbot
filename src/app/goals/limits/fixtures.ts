@@ -197,6 +197,8 @@ export function limitsFixtures(capped = false): Answers {
     resumeRevise: null,
     resumeLines: null,
     voiceExample: null,
+    styleReference: null,
+    styleExample: null,
     resumeLine: null,
     resumeSummaryRewrite: null,
     resumeBulletRewrite: null,

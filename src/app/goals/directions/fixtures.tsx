@@ -1096,6 +1096,8 @@ export function directionsFixtures({
       resumeSummaryRewrite: null,
       resumeBulletRewrite: null,
       voiceExample: null,
+      styleReference: null,
+      styleExample: null,
       goals: 0.05,
       limitRule: 0.01,
       directionDetail: 0.02,

@@ -19,6 +19,7 @@ import { toast } from "@/components/Toast";
 import { useSmall } from "@/components/useSmall";
 import { aboutUsd } from "../costs";
 import { type Level, placementWords, type Titles, titleChoices, useArrangement } from "./arrangement";
+import { StyleReference } from "./StyleReference";
 import { EXPLAIN, type ResumeData, VOICE_ABOUT, VOICE_HONESTY, VOICE_ORDER, VOICES, day } from "./words";
 
 // Layout: how this resume shows, or the default for every resume. Length and voice (the next version's target), each
@@ -68,6 +69,7 @@ export function LayoutPane(input: LayoutInput) {
       </Group>
       {input.length && <Length directionId={input.directionId} length={input.length} every={every} />}
       {input.voice && <Voice directionId={input.directionId} voice={input.voice} every={every} />}
+      {input.voice && <StyleReference directionId={input.directionId} every={every} currentLength={input.length ? (every ? input.length.record : (input.length.own ?? input.length.record)) : undefined} />}
       <Highlights {...input} every={every} />
       <Roles {...input} every={every} />
       <Projects {...input} every={every} />

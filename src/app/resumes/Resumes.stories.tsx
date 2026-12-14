@@ -311,3 +311,20 @@ export const MoveLine: Story = {
 
 // Past its length: 17 lines on a one-page resume.
 export const OverLength: Story = { name: "Past its length", render: () => <Fixture query="resume=base" length="one" extra={8} /> };
+
+// Layout with an active Google Doc style reference and with/without comparison on a real story.
+export const LayoutStyleReference: Story = {
+  name: "Layout, style reference",
+  render: () => <Fixture query="resume=base" styleRef="active" />,
+  play: async ({ canvasElement }) => {
+    await openPane(canvasElement, "Layout");
+  },
+};
+
+export const LayoutStyleReferenceUpdated: Story = {
+  name: "Layout, style reference updated in Drive",
+  render: () => <Fixture query="resume=base" styleRef="updated" />,
+  play: async ({ canvasElement }) => {
+    await openPane(canvasElement, "Layout");
+  },
+};

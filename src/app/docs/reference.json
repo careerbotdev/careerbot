@@ -600,6 +600,50 @@
       "screens": []
     },
     {
+      "id": "referenceStyle",
+      "name": "Learn resume style",
+      "stage": "writing",
+      "starts": "You choose Learn style or Refresh style in Layout.",
+      "reads": [
+        {
+          "text": "The resume sample you chose, with email addresses, phone numbers and links masked",
+          "filter": "unreviewed"
+        }
+      ],
+      "may": "Describe the rhythm and structure of your sample and apply them to fictional examples.",
+      "mayNot": "Use the sample as evidence about you, add it to your record or edit your Google Doc.",
+      "tasks": [
+        "Writing resumes"
+      ],
+      "screens": [
+        "resumes"
+      ]
+    },
+    {
+      "id": "compareStyle",
+      "name": "Compare resume style",
+      "stage": "writing",
+      "starts": "You choose Compare style in Layout.",
+      "reads": [
+        {
+          "text": "Your stories, to pick one passage to quote",
+          "filter": "yours"
+        },
+        {
+          "text": "The writing traits you enabled and fictional examples",
+          "filter": "unreviewed"
+        }
+      ],
+      "may": "Show the same accomplishment with and without your reference style.",
+      "mayNot": "Change a saved resume or use the reference as a source of facts.",
+      "tasks": [
+        "Writing resumes"
+      ],
+      "screens": [
+        "resumes"
+      ]
+    },
+    {
       "id": "resume",
       "name": "Resume",
       "stage": "writing",
@@ -608,6 +652,10 @@
         {
           "text": "Your stories, whole, as your own account to write from",
           "filter": "yours"
+        },
+        {
+          "text": "The writing traits you enabled and fictional examples",
+          "filter": "unreviewed"
         },
         {
           "text": "Your goals story, in your own words, for what you want next; never quoted",
@@ -943,6 +991,10 @@
         {
           "text": "This resume’s voice and presentation settings",
           "filter": null
+        },
+        {
+          "text": "The writing traits you enabled and fictional examples",
+          "filter": "unreviewed"
         }
       ],
       "may": "Suggest new wording for that part only, using the resume model and voice, with Keep, Discard and wording history.",
@@ -983,6 +1035,10 @@
         {
           "text": "This resume’s voice, length and layout settings",
           "filter": null
+        },
+        {
+          "text": "The writing traits you enabled and fictional examples",
+          "filter": "unreviewed"
         }
       ],
       "may": "Revise the whole resume across summary, Highlights, roles, projects and skills, and save a draft to Compare, Keep or Discard.",
@@ -1011,6 +1067,10 @@
         {
           "text": "A story you rejected or deleted, as what to take out",
           "filter": "rejected"
+        },
+        {
+          "text": "For resumes only, the writing traits you enabled and fictional examples",
+          "filter": "unreviewed"
         },
         {
           "text": "The resume in use: its lines, your own words and what it was written from",
@@ -1685,6 +1745,30 @@
       "screen": "resumes",
       "label": "Compare",
       "detail": "Shows this revision beside your current resume, with what changed.",
+      "note": "Free"
+    },
+    {
+      "screen": "resumes",
+      "label": "Check for updates",
+      "detail": "Checks if your linked Google Doc changed since CareerBot learned its style. Strictly read-only.",
+      "note": "Free"
+    },
+    {
+      "screen": "resumes",
+      "label": "Stop following Doc",
+      "detail": "Keeps the style CareerBot learned, but stops checking your Google Doc for changes.",
+      "note": "Free · Your Google Doc is untouched"
+    },
+    {
+      "screen": "resumes",
+      "label": "Remove reference",
+      "detail": "Removes the learned style reference. Your stories, saved drafts and original Google Doc stay untouched.",
+      "note": "Free"
+    },
+    {
+      "screen": "resumes",
+      "label": "Stop following",
+      "detail": "Keeps the learned style and stops watching Drive.",
       "note": "Free"
     },
     {

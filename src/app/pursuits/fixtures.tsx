@@ -1682,6 +1682,8 @@ export function pursuitsFixtures({
       resumeSummaryRewrite: null,
       resumeBulletRewrite: null,
       voiceExample: null,
+      styleReference: null,
+      styleExample: null,
       goals: null,
       limitRule: null,
       directionDetail: null,
