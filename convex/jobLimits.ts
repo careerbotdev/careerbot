@@ -35,17 +35,17 @@ export function jobFacts(p: { remote: boolean; location?: string; boardDetails?:
 
 type Verdict = "pass" | "fail" | "unknown";
 type Evidence = Source | "company" | "missing" | "stated";
-type Check = { verdict: Verdict; reason: string; source: Evidence; preferenceOnly?: boolean };
-export type LimitResult<L extends LimitLike> = Check & { limit: L; applicable: boolean | null };
+type Check = { verdict: Verdict; reason: string; source: Evidence; preferenceOnly?: boolean; softReason?: string };
+export type LimitResult<L extends LimitLike> = Check & { limit: L; applicable: boolean | null; setsAside: boolean; lowers: boolean };
 
 function check(limit: LimitLike, job: JobFacts): Check {
   const r = limit.rule ?? {};
   const label = limitLabel(limit.kind);
-  const missing = (reason: string): Check => ({ verdict: "unknown", reason, source: "missing" });
+  const missing = (reason: string, preferenceOnly = false): Check => ({ verdict: "unknown", reason, source: "missing", ...(preferenceOnly ? { preferenceOnly: true } : {}) });
   if (!Object.keys(r).length) return missing(`Check ${label.toLowerCase()} against your wording`);
   const checks: Check[] = [];
   const add = (key: keyof Details | "company" | null, ok: boolean | undefined, reason: string, unknown: string, preferenceOnly = false) => {
-    if (ok === undefined) checks.push(missing(unknown));
+    if (ok === undefined) checks.push(missing(unknown, preferenceOnly));
     else checks.push({ verdict: ok ? "pass" : "fail", reason: ok ? `${label} fits` : reason, source: key === "company" ? key : (key && job.sources?.[key]) || "stated", ...(preferenceOnly ? { preferenceOnly: true } : {}) });
   };
   switch (limit.kind) {
@@ -120,14 +120,16 @@ function check(limit: LimitLike, job: JobFacts): Check {
       if (r.sponsorshipNeeded === true) add("visa", job.sponsors, PROBLEM_LABELS.visa, "Visa sponsorship isn’t stated");
       break;
   }
-  const fails = checks.filter((c) => c.verdict === "fail");
-  if (fails.length) {
-    const hard = fails.filter((c) => !c.preferenceOnly);
-    const chosen = hard.length ? hard : fails;
-    return { ...chosen[0], reason: chosen.map((c) => c.reason).join("; "), ...(hard.length ? { preferenceOnly: undefined } : { preferenceOnly: true }) };
-  }
-  const unknown = checks.filter((c) => c.verdict === "unknown");
-  if (unknown.length) return missing([...new Set(unknown.map((c) => c.reason))].join("; "));
+  const hardFails = checks.filter((c) => c.verdict === "fail" && !c.preferenceOnly);
+  const softFails = checks.filter((c) => c.verdict === "fail" && c.preferenceOnly);
+  const hardUnknowns = checks.filter((c) => c.verdict === "unknown" && !c.preferenceOnly);
+  const softUnknowns = checks.filter((c) => c.verdict === "unknown" && c.preferenceOnly);
+  const softReason = softFails.length ? softFails.map((c) => c.reason).join("; ") : undefined;
+  if (hardFails.length) return { ...hardFails[0], reason: hardFails.map((c) => c.reason).join("; "), preferenceOnly: undefined, ...(softReason ? { softReason } : {}) };
+  // Never let a wanted-list miss on the same card mask an unknown hard requirement.
+  if (hardUnknowns.length) return { ...missing([...new Set(hardUnknowns.map((c) => c.reason))].join("; "), false), ...(softReason ? { softReason } : {}) };
+  if (softFails.length) return { ...softFails[0], reason: softReason!, preferenceOnly: true };
+  if (softUnknowns.length) return missing([...new Set(softUnknowns.map((c) => c.reason))].join("; "), true);
   return checks[0] ?? { verdict: "pass", reason: `${label} fits`, source: "stated" };
 }
 
@@ -160,31 +162,43 @@ export function judgeJob<L extends LimitLike>(limits: L[], job: JobFacts) {
   const general = active.filter((l) => !l.when);
   const exceptions = active.filter((l) => l.when);
   const decision: Decision = { conflicts: [], preferences: [], unknowns: [] };
+  const preferenceUnknowns: string[] = [];
   const results: LimitResult<L>[] = [];
   for (const limit of active) {
     if (limit.when && general.some((l) => l.kind === limit.kind)) continue;
     let result = check(limit, job);
     const applicable = conditionOf(limit, job);
-    const uncertain = (l: LimitLike) => ({ verdict: "unknown", reason: `Check whether ${limitLabel(l.kind, undefined, l.when)} applies`, source: "missing" } as const);
+    const uncertain = (l: LimitLike, prefOnly = false): Check => ({ verdict: "unknown", reason: `Check whether ${limitLabel(l.kind, undefined, l.when)} applies`, source: "missing", ...(prefOnly ? { preferenceOnly: true } : {}) });
     if (applicable === undefined) {
-      if (result.verdict !== "pass") result = uncertain(limit);
+      if (result.verdict !== "pass") result = uncertain(limit, limit.firm !== true || !!result.preferenceOnly);
     } else if (!limit.when && result.verdict === "fail") {
       for (const e of exceptions) {
         if (e.kind !== limit.kind || (limit.appliesTo?.length && !e.appliesTo?.length)) continue;
         const exception = check(e, job);
         if (exception.verdict === "fail") continue;
-        if (conditionOf(e, job) === undefined) result = uncertain(e);
+        if (conditionOf(e, job) === undefined) result = uncertain(e, limit.firm !== true || !!result.preferenceOnly);
         else {
           result = exception;
           if (result.verdict === "pass") break;
         }
       }
     }
-    results.push({ limit, ...result, applicable: applicable ?? null });
-    // Old approvals without an explicit choice remain preferences, never new exclusions.
-    // Positive "wanted" lists (industriesWant, work.want) also stay preferences even on a Firm card.
-    const bucket = result.verdict === "unknown" ? decision.unknowns : limit.firm === true && !result.preferenceOnly ? decision.conflicts : decision.preferences;
-    if (result.verdict !== "pass" && !bucket.includes(result.reason)) bucket.push(result.reason);
+    const hard = limit.firm === true && !result.preferenceOnly;
+    const setsAside = result.verdict === "fail" && hard;
+    const lowers = (result.verdict === "fail" && !hard) || !!result.softReason;
+    results.push({ limit, ...result, applicable: applicable ?? null, setsAside, lowers });
+    if (result.verdict === "unknown") {
+      // Only missing facts that affect Firm limits trigger "Check first"; preference unknowns stay quiet in details.
+      const bucket = hard ? decision.unknowns : preferenceUnknowns;
+      if (!bucket.includes(result.reason)) bucket.push(result.reason);
+    } else if (result.verdict === "fail") {
+      // Old approvals without an explicit choice remain preferences, never new exclusions.
+      // Positive "wanted" lists (industriesWant, work.want) also stay preferences even on a Firm card.
+      const bucket = hard ? decision.conflicts : decision.preferences;
+      if (!bucket.includes(result.reason)) bucket.push(result.reason);
+    }
+    if (result.softReason && !decision.preferences.includes(result.softReason)) decision.preferences.push(result.softReason);
   }
+  if (preferenceUnknowns.length) decision.preferenceUnknowns = preferenceUnknowns;
   return { keep: !decision.conflicts.length, decision, results };
 }

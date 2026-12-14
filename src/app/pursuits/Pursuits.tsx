@@ -4,7 +4,7 @@ import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { REMINDER_RULES, remindersOf, type ReminderRule } from "../../../convex/pursuitSteps";
@@ -30,7 +30,7 @@ import { PostingDialog } from "./PostingDialog";
 import { MissingItem } from "./PursuitLink";
 import { roleFilters, toFilters, useRoleForm } from "./filters";
 import { Message } from "./People";
-import { AgainstFold, Empty, More, OtherFold, PursuitRows, PursuitsList, type RoleGroup, RoleRows, StaleBanner, type Tab } from "./PursuitsList";
+import { AgainstFold, Empty, More, OtherFold, PursuitRows, PursuitsList, type RoleGroup, RoleRows, StaleBanner, type Tab, VisibilityReceipt } from "./PursuitsList";
 import { ResumePane, ResumePaneTag } from "./Resume";
 import { type Third, ThirdContext } from "./third";
 import { pursuitsHref } from "./url";
@@ -91,6 +91,12 @@ export function Pursuits() {
   const [byDirection, setByDirection] = useState(false);
   const [adding, setAdding] = useState(false);
   const [confirmRank, setConfirmRank] = useState(false);
+  const [againstOpen, setAgainstOpen] = useState(false);
+  const againstRef = useRef<HTMLDivElement>(null);
+  const reviewSetAside = () => {
+    setAgainstOpen(true);
+    window.requestAnimationFrame(() => againstRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
   const sel = useSelection();
   const [want, setWant] = useState(PAGE);
   const rate = useMutation(api.roles.rate);
@@ -400,7 +406,18 @@ export function Pursuits() {
 
   const folds = tab === "all" && (overview.against.count > 0 || overview.sortedOut.count > 0) && (
     <>
-      {overview.against.count > 0 && <AgainstFold key={`against:${picked ?? ""}`} scope={scope} count={overview.against} selected={role} onOpen={open} />}
+      {overview.against.count > 0 && (
+        <AgainstFold
+          key={`against:${picked ?? ""}`}
+          scope={scope}
+          count={overview.against}
+          selected={role}
+          onOpen={open}
+          open={againstOpen}
+          onOpenChange={setAgainstOpen}
+          foldRef={againstRef}
+        />
+      )}
       {overview.sortedOut.count > 0 && <OtherFold key={`other:${picked ?? ""}`} scope={scope} count={overview.sortedOut} selected={role} onOpen={open} />}
     </>
   );
@@ -432,7 +449,7 @@ export function Pursuits() {
     const onlyPosted = posted && JSON.stringify(others) === JSON.stringify(toFilters(start));
     body =
       tab === "interested" ? (
-        <Empty title="No matching roles marked Interested">Check your filters or look under Against your limits in All roles.</Empty>
+        <Empty title="No matching roles marked Interested">Check your filters or look under Set aside by your limits in All roles.</Empty>
       ) : onlyPosted ? (
         <Empty title={`No roles posted in the last ${posted.value === 1 ? "day" : `${posted.value} days`}`}>Choose more days under Posted within, or clear it.</Empty>
       ) : (
@@ -468,8 +485,18 @@ export function Pursuits() {
         onClearAll={isRoles && JSON.stringify(toFilters(form)) !== JSON.stringify(toFilters(start)) ? () => setForm(start) : undefined}
         menu={menu}
         banner={(() => {
+          const receipt =
+            tab === "all" && overview.ranked && overview.shown && overview.rankedLower ? (
+              <VisibilityReceipt
+                shown={overview.shown}
+                rankedLower={overview.rankedLower}
+                against={overview.against}
+                workCountries={overview.workCountries ?? []}
+                onReview={reviewSetAside}
+              />
+            ) : null;
           const staleDirs = overview.staleDirections ?? [];
-          if (!isRoles || !staleDirs.length) return undefined;
+          if (!isRoles || !staleDirs.length) return receipt;
           const staleCount = staleDirs.reduce((sum, d) => sum + d.count, 0);
           const staleMore = staleDirs.some((d) => d.more);
           const staleIds = staleDirs.map((d) => d.id);
@@ -494,26 +521,29 @@ export function Pursuits() {
               (e: unknown) => failed(e, "Couldn’t dismiss that."),
             );
           return (
-            <StaleBanner
-              text={text}
-              action={
-                <span className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    loading={busy}
-                    loadingLabel="Updating"
-                    detail="Updates only the roles scored before this direction changed. Existing scores stay visible while they refresh."
-                    note={staleCost ?? "Uses your AI budget"}
-                    onClick={updateStale}
-                  >
-                    Update {staleCount.toLocaleString("en-US")}
-                    {staleMore ? "+" : ""}
-                  </Button>
-                  <Button size="sm" variant="ghost" iconOnly icon="close" aria-label="Dismiss notice" detail="Hides this notice until the direction changes again." note="Free" onClick={dismiss} />
-                </span>
-              }
-            />
+            <>
+              {receipt}
+              <StaleBanner
+                text={text}
+                action={
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={busy}
+                      loadingLabel="Updating"
+                      detail="Updates only the roles scored before this direction changed. Existing scores stay visible while they refresh."
+                      note={staleCost ?? "Uses your AI budget"}
+                      onClick={updateStale}
+                    >
+                      Update {staleCount.toLocaleString("en-US")}
+                      {staleMore ? "+" : ""}
+                    </Button>
+                    <Button size="sm" variant="ghost" iconOnly icon="close" aria-label="Dismiss notice" detail="Hides this notice until the direction changes again." note="Free" onClick={dismiss} />
+                  </span>
+                }
+              />
+            </>
           );
         })()}
       >

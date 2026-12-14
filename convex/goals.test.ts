@@ -493,10 +493,17 @@ test("what limits do to the listed roles: a firm pay floor hides a role under it
 
   // The range no longer reaches it. The role starting at $200,000 doesn't state a ceiling.
   const draft = { id: pay, kind: "pay", firm: true, rule: { min: 210000, currency: "USD" }, appliesTo: [], when: [] };
-  expect(await asA.query(api.goals.effects, { draft })).toMatchObject({ hidden: 1, draft: { fails: 2, unknown: 2, hidden: 2 } });
+  expect(await asA.query(api.goals.effects, { draft })).toMatchObject({ hidden: 1, draft: { fails: 2, setsAside: 2, solelySetsAside: 2, unknown: 2, hidden: 2, adds: 1, restores: 0 } });
   expect((await asA.query(api.goals.hiddenBy, { id: pay, draft })).map((r) => r.title)).toEqual(["Low", "Range"]);
-  // The same floor as a preference ranks them lower but hides none.
-  expect((await asA.query(api.goals.effects, { draft: { ...draft, firm: false } })).draft).toMatchObject({ fails: 2, unknown: 2, hidden: 0 });
+  expect((await asA.query(api.goals.hiddenBy, { id: pay, draft, mode: "adds" })).map((r) => r.title)).toEqual(["Range"]);
+  // The same floor as a preference ranks them lower, restores the previously set-aside role, and hides none.
+  expect((await asA.query(api.goals.effects, { draft: { ...draft, firm: false } })).draft).toMatchObject({ fails: 2, setsAside: 0, lowers: 2, unknown: 2, hidden: 0, adds: 0, restores: 1 });
+  expect((await asA.query(api.goals.hiddenBy, { id: pay, draft: { ...draft, firm: false }, mode: "restores" })).map((r) => r.title)).toEqual(["Low"]);
+
+  // Flipping to Preference in one tap via setLimitFirm clears set-aside counts cleanly.
+  await asA.mutation(api.goals.setLimitFirm, { id: pay, firm: false });
+  expect(await asA.query(api.goals.effects, {})).toMatchObject({ hidden: 0, limits: [{ id: pay, setsAside: 0, lowers: 1 }, { id: travel, setsAside: 0, lowers: 1 }] });
+  await asA.mutation(api.goals.setLimitFirm, { id: pay, firm: true });
 
   // Switched off, it hides nothing, and still says what it would do.
   await asA.mutation(api.goals.setLimitOn, { id: pay, on: false });

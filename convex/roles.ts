@@ -165,9 +165,10 @@ type Judged<L extends LimitLike> = Choice<L> & { at: number; stale: boolean; lev
 export const companyFacts = (c?: Doc<"companies"> | null): CompanyFacts | undefined =>
   c ? { name: c.name, ...(c.details?.industry ? { industry: c.details.industry } : {}), ...(c.details?.size ? { size: c.details.size } : {}) } : undefined;
 
+export type SavedLimit = LimitLike & { id?: Id<"items">; label?: string };
 type Choices = {
   approved: Map<string, number>;
-  saved: LimitLike[];
+  saved: SavedLimit[];
   byCompany: boolean;
   inspect(p: Doc<"postings">, company?: string | CompanyFacts): {
     facts: JobFacts; values: Details; details: SourcedDetails;
@@ -179,7 +180,7 @@ type Choices = {
 export async function roleChoices(ctx: QueryCtx, workspaceId: Id<"workspaces">, preview?: LimitLike[]): Promise<Choices> {
   const directions = await itemsOf(ctx, workspaceId, "direction", "approved");
   const approved = new Map(directions.map((d) => [String(d._id), d.data.changedAt ?? d.at]));
-  const saved = preview ?? (await activeLimits(ctx, workspaceId)).map((l) => l.data);
+  const saved: SavedLimit[] = preview ?? (await activeLimits(ctx, workspaceId)).map((l) => ({ ...l.data, id: l._id, label: l.data.label }));
   const hasList = (x: unknown) => Array.isArray(x) && x.length > 0;
   const byEmployer = saved.some((l) => l.kind === "companies" && hasList(l.rule?.exclude));
   const byCompany = byEmployer || saved.some((l) => l.kind === "companies" && (hasList(l.rule?.industriesWant) || hasList(l.rule?.industriesAvoid) || hasList(l.rule?.sizes)));
@@ -1603,7 +1604,14 @@ function standing(p: Doc<"postings">, directionId: Id<"items">) {
   return { level: null, score: null, reason: null, method: null, sortedOut: false, at: null };
 }
 
-function roleOf(p: Doc<"postings">, c: Doc<"companies">, details: SourcedDetails, decision: Decision, choice?: Judged<LimitLike>, sortedFor?: { id: Id<"items">; name: string }) {
+function conflictLimitsOf(results?: LimitResult<SavedLimit>[]) {
+  if (!results?.length) return [];
+  return results
+    .filter((r) => r.setsAside && r.limit.id)
+    .map((r) => ({ id: r.limit.id!, label: r.limit.label ?? r.limit.kind, kind: r.limit.kind, reason: r.reason }));
+}
+
+function roleOf(p: Doc<"postings">, c: Doc<"companies">, details: SourcedDetails, decision: Decision, choice?: Judged<SavedLimit>, sortedFor?: { id: Id<"items">; name: string }) {
   return {
     id: p._id,
     title: p.title,
@@ -1615,6 +1623,7 @@ function roleOf(p: Doc<"postings">, c: Doc<"companies">, details: SourcedDetails
     sortedBy: p.sort?.method ?? null,
     details,
     decision,
+    conflictLimits: conflictLimitsOf(choice?.results),
     brief: p.brief?.job ?? null,
     location: p.location ?? null,
     remote: p.remote,
@@ -1951,8 +1960,25 @@ export const overview = query({
       const stale = await eligibleStaleCount(ctx, workspaceId, d._id, changedAt, STALE_SCAN_CAP, choices, companyOf);
       if (stale.count) staleDirections.push({ id: d._id, name: d.data.name, changedAt, count: stale.count, more: stale.more });
     }
+    const shown = await ctx.db
+      .query("roleRanks")
+      .withIndex("by_score", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "judged"))
+      .filter((q) => q.neq(q.field("rating"), "no"))
+      .take(COUNT_CAP + 1);
+    const rankedLower = await ctx.db
+      .query("roleRanks")
+      .withIndex("by_score", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "judged").eq("meetsPreferences", false))
+      .filter((q) => q.neq(q.field("rating"), "no"))
+      .take(COUNT_CAP + 1);
     const out = await ctx.db.query("roleRanks").withIndex("by_newest", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "sortedOut")).take(COUNT_CAP + 1);
     const against = await ctx.db.query("roleRanks").withIndex("by_newest", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "against")).take(COUNT_CAP + 1);
+    const workCountries = [
+      ...new Set(
+        choices.saved
+          .filter((l) => l.kind === "location" && !l.when && !l.off && Array.isArray(l.rule?.countries))
+          .flatMap((l) => l.rule!.countries as string[]),
+      ),
+    ];
     const last = await jobsOfKind(ctx, workspaceId, "roles").first();
     const now = await clockOf(ctx, workspaceId);
     return {
@@ -1963,8 +1989,11 @@ export const overview = query({
       stretch: rubricOf(settings) === "v2",
       fitRefresh: refreshesFit(settings),
       autoAdapt: autoAdapts(settings),
+      shown: { count: Math.min(COUNT_CAP, shown.length), more: shown.length > COUNT_CAP },
+      rankedLower: { count: Math.min(COUNT_CAP, rankedLower.length), more: rankedLower.length > COUNT_CAP },
       sortedOut: { count: Math.min(COUNT_CAP, out.length), more: out.length > COUNT_CAP },
       against: { count: Math.min(COUNT_CAP, against.length), more: against.length > COUNT_CAP },
+      workCountries,
       companies: companies.map((c) => ({ id: c._id, name: c.name, rating: watched(c)! })).sort((a, b) => a.name.localeCompare(b.name)),
       pass: last ? { status: last.status, error: last.error ?? null } : null,
       coverage: companies
@@ -2232,9 +2261,9 @@ export const get = query({
       details,
       brief: p.brief ? { job: p.brief.job, forYou: p.brief.forYou } : null,
       sort: p.sort ? { directionIds: p.sort.directionIds, method: p.sort.method, at: p.sort.at } : null,
-      unscored: unscored.map(({ directionId, name, decision }) => ({ directionId, name, decision })),
-      fit: judged.map(({ directionId, name, level, score, reason, decision, stale }) => ({
-        directionId, name, level, score, reason, decision, stale, stretch: p.fit?.find((f) => f.directionId === directionId)?.stretch ?? [],
+      unscored: unscored.map(({ directionId, name, decision, results }) => ({ directionId, name, decision, conflictLimits: conflictLimitsOf(results) })),
+      fit: judged.map(({ directionId, name, level, score, reason, decision, stale, results }) => ({
+        directionId, name, level, score, reason, decision, stale, conflictLimits: conflictLimitsOf(results), stretch: p.fit?.find((f) => f.directionId === directionId)?.stretch ?? [],
       })),
       rating: p.rating?.value ?? null,
       ratingReason: p.rating?.reason ?? null,

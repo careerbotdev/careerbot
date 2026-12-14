@@ -464,7 +464,7 @@ function FitRow({ word, title, line }: { word: ReactNode; title: string; line?: 
 // scored at a company that isn't a Target or Maybe.
 const GROUPS: { group: CompanyRole["group"]; label: (watched: boolean) => string; note: (watched: boolean) => string | undefined }[] = [
   { group: "fit", label: () => "Fit your directions", note: () => "No known firm conflict" },
-  { group: "against", label: () => "Against your limits", note: () => "Against a firm limit you set" },
+  { group: "against", label: () => "Set aside by your limits", note: () => "Set aside by a firm limit you set" },
   { group: "other", label: () => "Other roles", note: () => "Not the work of your directions" },
   { group: "waiting", label: (watched) => (watched ? "Waiting to be scored" : "Not scored"), note: (watched) => (watched ? undefined : "Rate it Target or Maybe to score them") },
 ];

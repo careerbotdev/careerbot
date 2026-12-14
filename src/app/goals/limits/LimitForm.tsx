@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -10,14 +11,15 @@ import { Button } from "@/components/Button";
 import { ErrorLine, Field, Input, Textarea } from "@/components/Field";
 import { MultiSelect } from "@/components/MultiSelect";
 import { NumberField } from "@/components/NumberField";
+import { Popover } from "@/components/Popover";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Select } from "@/components/Select";
 import { toast } from "@/components/Toast";
 import { useBar } from "../../shell/ShellContext";
-import { Notice } from "../ui";
+import { inlineLink, Notice } from "../ui";
 import { KEEP_BOTH_WORDS } from "./Clash";
 import { LimitEffect } from "./LimitEffect";
-import { type Clash, clashName, clashWhy, clashWith, conditionsOf, type Effects, type Limit, ruleFieldRows } from "./words";
+import { type Clash, clashName, clashWhy, clashWith, conditionsOf, type Effects, firmnessWords, type Limit, ruleFieldRows, scopeWords } from "./words";
 
 // One form for a limit, to change it (Save and approve) or to add one (its kind first): the sentence, how firm, the
 // directions it applies to, its rule's fields, when it holds, and what it would do with these values, counted as you
@@ -50,9 +52,11 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
   const addLimit = useMutation(api.goals.addLimit);
   const rule = useRuleDraft(kind, (limit?.data.rule ?? {}) as Record<string, unknown>);
   const [value, setValue] = useState(limit?.data.value ?? "");
-  const [firm, setFirm] = useState<Firmness>(limit && limit.data.firm !== true ? "preference" : "firm");
+  // New limits default to Preference so adding one never silently hides roles until the user opts into Firm.
+  const [firm, setFirm] = useState<Firmness>(limit ? (limit.data.firm === true ? "firm" : "preference") : "preference");
   const [scope, setScope] = useState<string[]>(limit?.data.appliesTo ?? []);
   const [when, setWhen] = useState<string[]>(limit ? conditionsOf(limit.data) : []);
+  const [scopeOpen, setScopeOpen] = useState(() => !!(limit?.data.appliesTo?.length || (limit && conditionsOf(limit.data).length)));
   const [error, setError] = useState<{ on: "value" | "form"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -69,6 +73,8 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
   const probe = useQuery(api.goals.effects, !limit && !draft.rule ? "skip" : { draft: JSON.parse(asked) as typeof draft });
   const now = limit ? effects?.limits.find((l) => l.id === limit.id)?.fails : undefined;
   const clash = clashWith(limits, { id: limit?.id, kind, appliesTo: scope, when, rule: draft.rule });
+  const showScope = scopeOpen || !!clash || scope.length > 0 || when.length > 0;
+  const scopeSummary = `${scopeWords(scope)} · ${when.length ? when.map((c) => CONDITION_LABELS[c as (typeof CONDITIONS)[number]]).join(", ") : "Always"}`;
   // Keep both, chosen here: saved with the limit, so the pair isn't marked as clashing (goals.keepBoth).
   const [keepWith, setKeepWith] = useState<Id<"items"> | null>(null);
   const keepBoth = useMutation(api.goals.keepBoth);
@@ -166,8 +172,10 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
       <Field label="Limit" error={error?.on === "value" ? error.text : undefined} hint={limit ? undefined : "In your words. Leave it empty to word it from the rule’s values."}>
         {(p) => <Textarea rows={2} value={value} onChange={(e) => setValue(e.target.value)} {...p} />}
       </Field>
-      <SegmentedControl label="How firm" value={firm} onChange={setFirm} options={FIRMNESS} />
-      <MultiSelect label="Applies to" value={scope} onChange={setScope} options={[...new Set([...directions, ...scope])].map((d) => ({ value: d, label: d }))} empty="Every direction" />
+      <div className="flex flex-col gap-1.5">
+        <SegmentedControl label="How firm" value={firm} onChange={setFirm} options={FIRMNESS} />
+        <p className="text-body-sm leading-body-sm text-muted">{firmnessWords(kind, firm === "firm", draft.rule, when)}</p>
+      </div>
       {clash && (
         <Notice
           tone="caution"
@@ -182,15 +190,51 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
         </Notice>
       )}
       <RuleInputs r={rule} />
-      <div className="max-w-sm">
-        <MultiSelect label="Only when" value={when} onChange={setWhen} options={CONDITIONS.map((c) => ({ value: c, label: CONDITION_LABELS[c] }))} empty="Always" />
+      <div className="flex flex-col gap-3 border-t pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-baseline gap-x-2 text-body-sm leading-body-sm">
+            <span className="font-medium text-text">Where this applies</span>
+            <span className="text-muted">{scopeSummary}</span>
+          </div>
+          {!showScope && (
+            <Button
+              size="sm"
+              variant="ghost"
+              detail="Limit this rule to specific directions or only when changing industry or kind of work."
+              note="Free"
+              onClick={() => setScopeOpen(true)}
+            >
+              Change
+            </Button>
+          )}
+        </div>
+        {showScope && (
+          <div className="flex flex-col gap-3">
+            <MultiSelect label="Applies to" value={scope} onChange={setScope} options={[...new Set([...directions, ...scope])].map((d) => ({ value: d, label: d }))} empty="Every direction" />
+            <p className="text-label leading-label text-muted">A direction-specific limit replaces your general limit of this kind for those directions.</p>
+            <div className="max-w-sm">
+              <MultiSelect label="Only when" value={when} onChange={setWhen} options={CONDITIONS.map((c) => ({ value: c, label: CONDITION_LABELS[c] }))} empty="Always" />
+            </div>
+          </div>
+        )}
       </div>
       <div aria-live="polite" className="flex flex-col gap-2 border-t pt-4 text-body-sm leading-body-sm">
         <p className="font-medium text-text">With these values</p>
         {!limit && !draft.rule ? (
           <p className="text-muted">Set a rule to preview it, or save your sentence to have the rule read from it.</p>
         ) : asked === key && probe?.draft ? (
-          <LimitEffect effects={probe} effect={probe.draft} firm={draft.firm} off={limit?.data.off}>
+          <LimitEffect
+            effects={probe}
+            effect={probe.draft}
+            firm={draft.firm}
+            off={limit?.data.off}
+            delta={
+              <>
+                {probe.draft.adds > 0 && <SeeDelta draft={JSON.parse(asked) as typeof draft} mode="adds" count={probe.draft.adds} label="See newly set aside" />}
+                {probe.draft.restores > 0 && <SeeDelta draft={JSON.parse(asked) as typeof draft} mode="restores" count={probe.draft.restores} label="See brought back" />}
+              </>
+            }
+          >
             {now !== undefined && `Now: ${now.toLocaleString("en-US")}`}
           </LimitEffect>
         ) : "Counting…"}
@@ -207,6 +251,58 @@ export function LimitForm({ target, limits, directions, effects, focus, small, o
         </div>
       )}
     </div>
+  );
+}
+
+// Preview the exact roles newly set aside or brought back by a draft change.
+function SeeDelta({
+  draft,
+  mode,
+  count,
+  label,
+}: {
+  draft: { id?: Id<"items">; kind: string; firm: boolean; rule: Record<string, unknown> | null; appliesTo: string[]; when: string[] };
+  mode: "adds" | "restores";
+  count: number;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const list = useQuery(api.goals.hiddenBy, open ? { id: draft.id, draft, mode } : "skip");
+  const title = mode === "adds" ? "Newly set aside by this change" : "Brought back by this change";
+  return (
+    <Popover
+      title={title}
+      showTitle
+      open={open}
+      onOpenChange={setOpen}
+      align="end"
+      width={360}
+      trigger={
+        <button type="button" className={`tap text-body-sm leading-body-sm text-text ${inlineLink}`}>
+          {label}
+        </button>
+      }
+    >
+      {!list ? (
+        <p className="text-body-sm leading-body-sm text-muted">Finding them…</p>
+      ) : (
+        <ul className="-mx-1 flex max-h-80 flex-col overflow-y-auto">
+          {list.map((r) => (
+            <li key={`${r.postingId}:${r.directionId ?? ""}`}>
+              <Link
+                href={`/pursuits?status=all&role=${r.postingId}${r.directionId ? `&direction=${r.directionId}` : ""}`}
+                className="flex min-h-11 flex-col justify-center rounded-sm px-1 py-1.5 transition-colors duration-100 hover:bg-subtle md:min-h-9"
+              >
+                <span className="truncate text-body-sm leading-body-sm font-medium text-text">{r.title}</span>
+                <span className="truncate text-body-sm leading-body-sm text-muted">{r.company}</span>
+                <span className="text-body-sm leading-body-sm wrap-anywhere text-caution-text">{r.reason}</span>
+              </Link>
+            </li>
+          ))}
+          {list.length < count && <li className="px-1 pt-1.5 text-body-sm leading-body-sm text-muted">Showing the first {list.length} of {count}.</li>}
+        </ul>
+      )}
+    </Popover>
   );
 }
 

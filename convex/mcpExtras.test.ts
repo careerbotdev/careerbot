@@ -312,9 +312,9 @@ test("live limits change the recommendation on every read without changing profe
   }
   await check("Check first", "unknowns");
   await t.run(({ db }) => db.patch(postingId, { boardDetails: { travel: 40 }, details: { travel: 10, at: 2 } }));
-  await check("Not recommended", "conflicts");
+  await check("Set aside", "conflicts");
   await t.run(({ db }) => db.patch(limit, { data: { ...data, firm: false } }));
-  await check("Lower priority", "preferences");
+  await check("Ranked lower", "preferences");
   await t.run(({ db }) => db.patch(limit, { data: { ...data, rule: { maxPercent: 60 } } }));
   await check("Worth a look");
 });

@@ -964,6 +964,17 @@ export const setLimitOn = mutation({
   },
 });
 
+// Flip a limit between Firm (sets roles aside) and Preference (ranks them lower) in one tap, e.g. from Pursuits.
+export const setLimitFirm = mutation({
+  args: { id: v.id("items"), firm: v.boolean() },
+  handler: async (ctx, { id, firm }) => {
+    const { workspaceId, item } = await limitOf(ctx, id);
+    if ((item.data.firm === true) === firm) return;
+    await ctx.db.patch(id, { data: { ...item.data, firm, edited: true } });
+    await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId });
+  },
+});
+
 // Read a reworded limit's rule again from its wording. A newer answer or edit wins over this one (setRule checks rev).
 export const updateRule = mutation({
   args: { id: v.id("items") },
@@ -1058,49 +1069,86 @@ async function judgeListed(ctx: QueryCtx, workspaceId: Id<"workspaces">, draft?:
     if (base) roles.push({ postingId: p._id, title: p.title, company: c.name, base, draft: withDraft && judge(withDraft) });
   }
   const effect = (limit: Judged) => {
-    let fails = 0, unknown = 0;
+    let fails = 0, setsAside = 0, solelySetsAside = 0, lowers = 0, unknown = 0;
     const examples = new Set<string>();
     for (const role of roles) {
-      const result = (limit === mine ? role.draft : role.base)?.results.get(limit);
+      const preview = limit === mine ? role.draft : role.base;
+      const result = preview?.results.get(limit);
       if (!result || result.verdict === "pass") continue;
-      if (result.verdict === "fail") fails++;
-      else unknown++;
+      if (result.verdict === "fail") {
+        fails++;
+        if (result.setsAside) {
+          setsAside++;
+          // Marginal count: roles set aside ONLY because of this limit (turning it off or relaxing it restores them).
+          let otherBlocks = 0;
+          for (const [other, r] of preview!.results) if (other !== limit && !other.off && r.setsAside) { otherBlocks++; break; }
+          if (!otherBlocks) solelySetsAside++;
+        }
+        if (result.lowers) lowers++;
+      } else {
+        unknown++;
+      }
       if (examples.size < 3) examples.add(result.reason);
     }
-    return { fails, unknown, examples: [...examples] };
+    return { fails, setsAside, solelySetsAside, lowers, unknown, examples: [...examples] };
   };
-  return { roles, capped: rows.length > EFFECTS_CAP, saved, mine, effect };
+  const draftDelta = mine
+    ? {
+        adds: roles.filter((r) => !r.base.hidden && r.draft?.hidden).length,
+        restores: roles.filter((r) => r.base.hidden && r.draft && !r.draft.hidden).length,
+      }
+    : null;
+  return { roles, capped: rows.length > EFFECTS_CAP, saved, mine, effect, draftDelta };
 }
 
-// What their limits do to the listed roles: how many each fails (off ones: what it would do when on), how many a firm
-// limit that's on hides, and the same with a draft limit in place.
+// What their limits do to the listed roles: how many each sets aside (total and solely) or ranks lower, how many a
+// firm limit that's on sets aside overall, and the exact before/after visibility delta for a draft limit.
 export const effects = query({
   args: { draft: v.optional(draftArg) },
   handler: async (ctx, { draft }) => {
     const { workspaceId } = await requireWorkspace(ctx);
-    const { roles, capped, saved, mine, effect } = await judgeListed(ctx, workspaceId, draft);
+    const { roles, capped, saved, mine, effect, draftDelta } = await judgeListed(ctx, workspaceId, draft);
     return {
       total: roles.length,
       hidden: roles.filter((r) => r.base.hidden).length,
       limits: saved.map((l) => ({ id: l.id, ...effect(l) })),
-      draft: mine && { ...effect(mine), hidden: roles.filter((r) => r.draft?.hidden).length },
+      draft: mine && { ...effect(mine), hidden: roles.filter((r) => r.draft?.hidden).length, ...draftDelta! },
       capped,
     };
   },
 });
 
-// The listed roles a limit fails (the first 50), with the draft in place when there is one.
+// The listed roles a limit affects (the first 50), with the draft in place when there is one.
+// mode: "fails" (all roles failing this limit), "adds" (newly set aside by the draft), "restores" (brought back by the draft).
 export const hiddenBy = query({
-  args: { id: v.id("items"), draft: v.optional(draftArg) },
-  handler: async (ctx, { id, draft }) => {
+  args: {
+    id: v.optional(v.id("items")),
+    draft: v.optional(draftArg),
+    mode: v.optional(v.union(v.literal("fails"), v.literal("adds"), v.literal("restores"))),
+  },
+  handler: async (ctx, { id, draft, mode = "fails" }) => {
     const { workspaceId } = await requireWorkspace(ctx);
     const { roles, saved, mine } = await judgeListed(ctx, workspaceId, draft);
-    const limit = mine?.id === id ? mine : saved.find((l) => l.id === id);
+    const limit = mine && (!id || mine.id === id) ? mine : saved.find((l) => l.id === id);
     if (!limit) throw new Error("Not found.");
     const failing = [];
-    for (const { postingId, title, company, draft, base } of roles) {
-      const result = (draft ?? base).results.get(limit);
-      if (result?.verdict === "fail") failing.push({ postingId, directionId: result.directionId, title, company, reason: result.reason });
+    for (const { postingId, title, company, draft: d, base } of roles) {
+      if (mode === "adds") {
+        if (!base.hidden && d?.hidden) {
+          const result = d.results.get(limit);
+          const any = result?.verdict === "fail" ? result : [...d.results.values()].find((r) => r.setsAside);
+          failing.push({ postingId, directionId: any?.directionId ?? base.results.values().next().value?.directionId, title, company, reason: any?.reason ?? "Set aside by this change" });
+        }
+      } else if (mode === "restores") {
+        if (base.hidden && d && !d.hidden) {
+          const result = base.results.get(limit);
+          const any = result?.verdict === "fail" ? result : [...base.results.values()].find((r) => r.setsAside);
+          failing.push({ postingId, directionId: any?.directionId ?? d.results.values().next().value?.directionId, title, company, reason: any?.reason ?? "Brought back by this change" });
+        }
+      } else {
+        const result = (d ?? base).results.get(limit);
+        if (result?.verdict === "fail") failing.push({ postingId, directionId: result.directionId, title, company, reason: result.reason });
+      }
       if (failing.length === 50) break;
     }
     return failing;

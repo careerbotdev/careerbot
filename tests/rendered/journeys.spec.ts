@@ -43,17 +43,17 @@ for (const size of [WIDTHS[1], WIDTHS[3]]) {
 
     test("Limits: softening a firm limit releases roles, and Undo restores the exclusions", async ({ page }) => {
       const errors = await openStory(page, "screens-limits--limit", size, theme);
-      const effects = page.getByRole("region", { name: "What it filters" });
+      const effects = page.getByRole("region", { name: "What it does" });
       const total = effects.getByText(/^All limits:/);
-      await expect(total).toHaveText("All limits: 38 of 50 roles excluded");
-      await expect(effects).toContainText("14 roles against this firm limit");
+      await expect(total).toHaveText("All limits: 38 of 50 roles set aside");
+      await expect(effects).toContainText("Sets aside 14 roles");
       await choose(page.getByRole("radio", { name: "Preference" }));
-      await expect(effects).toContainText("outside this preference");
+      await expect(effects).toContainText("Ranks 14 roles lower");
       // One conflict also fails another firm rule. Only the other thirteen can be released.
-      await expect(total).toHaveText("All limits: 25 of 50 roles excluded");
+      await expect(total).toHaveText("All limits: 25 of 50 roles set aside");
       await choose(page.getByRole("button", { name: /^Undo/ }));
       await expect(page.getByRole("radio", { name: "Firm" })).toBeChecked();
-      await expect(total).toHaveText("All limits: 38 of 50 roles excluded");
+      await expect(total).toHaveText("All limits: 38 of 50 roles set aside");
       expect(errors).toEqual([]);
     });
 

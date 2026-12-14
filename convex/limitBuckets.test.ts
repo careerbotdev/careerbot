@@ -163,7 +163,7 @@ test.each([
   const { facts } = jobFacts({ remote: false, boardDetails: { setup, locations: [...locations] } });
   const result = judgeJob([austin], facts);
   expect(result.results[0]).toMatchObject({ verdict: expected, source: "board", applicable: true });
-  expect(recommendation("strong", result.decision)).toBe(expected === "fail" ? "Not recommended" : expected === "pass" ? "Worth a look" : "Check first");
+  expect(recommendation("strong", result.decision)).toBe(expected === "fail" ? "Set aside" : expected === "pass" ? "Worth a look" : "Check first");
 });
 
 test("standalone conditional limits keep passing jobs as pass, unspecified total pay proves floors, and onsite-only fails out-of-area places even without stated setup", () => {
@@ -209,7 +209,7 @@ test("jobFacts wires company industry/size and role activities/citizenship/hours
   expect(prefRes.keep).toBe(true);
   expect(prefRes.decision.conflicts).toEqual([]);
   expect(prefRes.decision.preferences).toEqual(["Outside your preferred industries", "Missing work you want"]);
-  expect(recommendation("strong", prefRes.decision)).toBe("Lower priority");
+  expect(recommendation("strong", prefRes.decision)).toBe("Ranked lower");
 
   // Hard exclusions (avoided industry, excluded employer, avoided work) still hard-block on a Firm limit.
   const avoided = jobFacts(
@@ -219,4 +219,34 @@ test("jobFacts wires company industry/size and role activities/citizenship/hours
   const hardRes = judgeJob(limits, avoided.facts);
   expect(hardRes.keep).toBe(false);
   expect(hardRes.decision.conflicts).toEqual(["An industry you avoid", "Includes work you avoid"]);
+});
+
+test("only Firm unknowns trigger Check first, Preference unknowns stay quiet, and want-list misses never mask Firm unknowns", () => {
+  const prefTravel = L("travel", { maxPercent: 50 }, { firm: false });
+  const firmPay = L("pay", { min: 180000, currency: "USD", period: "year" });
+  const firmCompanies = L("companies", { industriesWant: ["ai"], sizes: ["51-200"] });
+
+  // Unstated travel on a Preference limit stays out of decision.unknowns so it never triggers Check first.
+  const travelOnly = judgeJob([prefTravel], {});
+  expect(travelOnly.decision.unknowns).toEqual([]);
+  expect(travelOnly.decision.preferenceUnknowns).toEqual(["Travel isn’t stated"]);
+  expect(recommendation("strong", travelOnly.decision)).toBe("Worth a look");
+
+  // Unstated industry on a Firm card with ONLY industriesWant is preference-level, not a Firm unknown.
+  const wantOnly = judgeJob([L("companies", { industriesWant: ["ai"] })], {});
+  expect(wantOnly.decision.unknowns).toEqual([]);
+  expect(wantOnly.decision.preferenceUnknowns).toEqual(["Check the industry"]);
+  expect(recommendation("strong", wantOnly.decision)).toBe("Worth a look");
+
+  // A known industriesWant miss on a Firm card never masks a missing hard requirement (size) on the same card.
+  const mixedCard = judgeJob([firmCompanies], { industry: "fintech" });
+  expect(mixedCard.decision.unknowns).toEqual(["Check the company size"]);
+  expect(mixedCard.decision.preferences).toEqual(["Outside your preferred industries"]);
+  expect(recommendation("strong", mixedCard.decision)).toBe("Check first");
+
+  // A soft preference gap does not mask a real Firm unknown in recommendation().
+  const firmAndPref = judgeJob([firmPay, prefTravel], { travelPercent: 80 });
+  expect(firmAndPref.decision.unknowns).toEqual(["Pay isn’t stated"]);
+  expect(firmAndPref.decision.preferences).toEqual(["Up to 80% travel, more than your 50%"]);
+  expect(recommendation("strong", firmAndPref.decision)).toBe("Check first");
 });

@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.51.0",
+    "date": "2026-12-14",
+    "title": "Clearer limit visibility and Pursuits receipts",
+    "summary": "Makes it obvious how your limits affect which roles you see, cuts low-stakes Check first noise, and lets you relax a blocking limit in one tap.",
+    "items": [
+      {
+        "kind": "better",
+        "area": "Pursuits",
+        "note": "Show a limit visibility receipt at the top of Pursuits with one-tap Make a preference on set-aside roles, limit Check first warnings to Firm rules, default new limits to Preference and show true before-and-after impact previews.",
+        "where": "/pursuits"
+      }
+    ],
+    "new": [],
+    "better": [
+      "Show a limit visibility receipt at the top of Pursuits with one-tap Make a preference on set-aside roles, limit Check first warnings to Firm rules, default new limits to Preference and show true before-and-after impact previews."
+    ],
+    "fixed": [],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.50.0",
     "date": "2026-12-14",
     "title": "Automatic industry, work and citizenship checks",

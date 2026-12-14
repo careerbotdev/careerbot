@@ -7,13 +7,13 @@ import { expectNothingPastTheEdge, openStory, PHONE, WIDTHS } from "./helpers";
 // cut tag's full words.
 
 for (const size of WIDTHS)
-  test(`${size.width}px: Against your limits keeps each role's title beside a long tag`, async ({ page }) => {
+  test(`${size.width}px: Set aside by your limits keeps each role's title beside a long tag`, async ({ page }) => {
     const errors = await openStory(page, "screens-pursuits--against-your-limits", size, "light");
-    const fold = page.getByRole("list", { name: "Against your limits" });
+    const fold = page.getByRole("list", { name: "Set aside by your limits" });
     await expect(fold.locator("[data-row]").first()).toBeVisible();
     await expectNothingPastTheEdge(page);
 
-    const name = page.getByRole("button", { name: /^Against your limits/ }).getByText("Against your limits", { exact: true });
+    const name = page.getByRole("button", { name: /^Set aside by your limits/ }).getByText("Set aside by your limits", { exact: true });
     const lines = await name.evaluate((el) => {
       const range = document.createRange();
       range.selectNodeContents(el);

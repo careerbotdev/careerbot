@@ -48,16 +48,16 @@ export const CappedPreview: Story = {
   render: () => <Fixture query="limit=lim-pay&edit=1" capped />,
   play: async ({ canvasElement }) => {
     const pane = inPane(canvasElement);
-    await pane.findByText("14 roles against this firm limit");
+    await pane.findByText(/Sets aside 14 roles/);
     await userEvent.click(await pane.findByRole("radio", { name: "Preference" }));
-    await pane.findByText("14 roles outside this preference");
+    await pane.findByText(/Ranks 14 roles lower/);
     const preview = pane.getByText(/^All limits:/).textContent;
     const examples = pane.getByText(/^Examples:/).textContent;
     await userEvent.click(await pane.findByRole("button", { name: /^Save and approve/ }));
     await pane.findByRole("button", { name: "See them" });
     await expect(pane.getByText(/^All limits:/).textContent).toBe(preview);
     await expect(pane.getByText(/^Examples:/).textContent).toBe(examples);
-    await expect(pane.getByText("8 unknown")).toBeVisible();
+    await expect(pane.getByText(/8 can’t be checked/)).toBeVisible();
     await expect(pane.getByText(/^Only the newest 500 roles/)).toBeVisible();
   },
 };
@@ -67,7 +67,7 @@ export const UnspecifiedFirmness: Story = {
   play: async ({ canvasElement }) => {
     const pane = inPane(canvasElement);
     await expect(await pane.findByRole("radio", { name: "Preference" })).toBeChecked();
-    await pane.findByText("11 roles outside this preference");
+    await pane.findByText(/Ranks 11 roles lower/);
   },
 };
 

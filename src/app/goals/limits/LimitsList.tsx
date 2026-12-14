@@ -45,15 +45,15 @@ export function LimitsList({
   onRestore: (l: Limit) => void;
   menu: MenuEntry[];
 }) {
-  const fails = new Map(effects?.limits.map((x) => [x.id as string, x.fails]));
+  const effectById = new Map(effects?.limits.map((x) => [x.id as string, x]));
   const trail = (l: Limit) => {
     const d = l.data;
-    const n = fails.get(l.id);
+    const e = effectById.get(l.id);
     let words: ReactNode = null;
     if (d.sentenceChanged) words = <span className="text-caution-text">Sentence changed</span>;
     else if (d.clashWith) words = <span className="text-caution-text">Clashes</span>;
     else if (l.status === "approved" && d.off) words = "Off";
-    else if (n !== undefined) words = effectShort(d.firm === true, n);
+    else if (e !== undefined) words = effectShort(d.firm === true, e);
     return (
       <span className="flex flex-col items-end gap-0.5">
         {l.status === "approved" && (

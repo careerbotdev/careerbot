@@ -772,6 +772,7 @@ export function pursuitsFixtures({
       directionId: d.id,
       name: d.name,
       decision: s.decision ?? clear,
+      conflictLimits: (s.decision?.conflicts.length ? [{ id: "lim-location" as Id<"items">, label: "Location", kind: "location", reason: s.decision.conflicts[0] }] : []),
     })),
     fit: [
       {
@@ -782,6 +783,7 @@ export function pursuitsFixtures({
         reason:
           "Palletwise and your Python forecast show you can build what planners use; you led a TMS rollout for 180 dispatchers and planners.",
         decision: s.decision ?? clear,
+        conflictLimits: (s.decision?.conflicts.length ? [{ id: "lim-location" as Id<"items">, label: "Location", kind: "location", reason: s.decision.conflicts[0] }] : []),
         stale: false,
         stretch: [
           "it asks for five years at a software vendor; your software work sits inside operations roles",
@@ -797,6 +799,7 @@ export function pursuitsFixtures({
               reason:
                 "You’d configure the product for customers rather than decide what gets built next.",
               decision: s.decision ?? clear,
+              conflictLimits: (s.decision?.conflicts.length ? [{ id: "lim-location" as Id<"items">, label: "Location", kind: "location", reason: s.decision.conflicts[0] }] : []),
               stale: false,
               stretch: [],
             },
@@ -809,6 +812,9 @@ export function pursuitsFixtures({
         score: s.key === "sc-demand" ? 92 : 52,
         reason: s.key === "sc-demand" ? "You’ve led demand planning for manufacturers." : "Running a plan yourself is a small part of this role.",
         decision: s.key === "sc-demand" ? planningConflict : s.decision ?? clear,
+        conflictLimits: s.key === "sc-demand"
+          ? [{ id: "lim-seniority" as Id<"items">, label: "Seniority", kind: "seniority", reason: planningConflict.conflicts[0] }]
+          : (s.decision?.conflicts.length ? [{ id: "lim-location" as Id<"items">, label: "Location", kind: "location", reason: s.decision.conflicts[0] }] : []),
         stale: s.key === "sc-demand",
         stretch: [],
       }]),
@@ -858,7 +864,7 @@ export function pursuitsFixtures({
       id: prior?.id ?? postingId(`manual-${postings.size}`), manual: true, title: m.title, location: m.location ?? null,
       company: { id: c.id, name: c.name, website: `https://${c.domain}` }, url: m.url ? new URL(m.url).href : "", applyUrl: null, remote: false,
       firstSeen: now, postedAt: null, closedAt: null, description: m.description ?? null, hasDescription: !!m.description,
-      details: {}, brief: null, sort: null, fit: [], unscored: DIRECTIONS.map((d) => ({ directionId: d.id, name: d.name, decision: clear })),
+      details: {}, brief: null, sort: null, fit: [], unscored: DIRECTIONS.map((d) => ({ directionId: d.id, name: d.name, decision: clear, conflictLimits: [] })),
       rating: null, ratingReason: null,
     };
     postings.set(role.id, role);
@@ -883,6 +889,7 @@ export function pursuitsFixtures({
       sortedBy: "model",
       details: r.details,
       decision: r.fit[0].decision,
+      conflictLimits: r.fit[0].conflictLimits,
       brief: r.brief?.job ?? null,
       location: s.place,
       remote: r.remote,
@@ -1270,8 +1277,11 @@ export function pursuitsFixtures({
     stretch: true,
     fitRefresh: true,
     autoAdapt: true,
+    shown: { count: listed({}, directionId).length, more: false },
+    rankedLower: { count: listed({ meetsPreferences: false }, directionId).length, more: false },
     sortedOut: { count: 212, more: false },
     against: { count: against(directionId).length, more: false },
+    workCountries: ["US"],
     companies: COMPANIES.map((c) => ({
       id: c.id,
       name: c.name,
@@ -1475,6 +1485,7 @@ export function pursuitsFixtures({
       },
     ]),
     ...answer(api.roles.overview, ({ directionId }) => overview(directionId)),
+    ...answer(api.goals.setLimitFirm, () => undefined),
     ...answer(api.roles.list, ({ filters, directionId, sort }) =>
       page(listed(filters, directionId, sort).map(rowOf)),
     ),

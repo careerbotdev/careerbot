@@ -282,7 +282,7 @@ export function RoleItem({ role, direction, nav, small }: { role: Role; directio
         {shown && (
           <section aria-label="Recommendation" className="flex flex-col gap-1 md:pl-[54px]">
             <Text size="sm" muted>Work fit · {shown.name}</Text>
-            <RoleDecision level={fit?.level ?? null} decision={shown.decision} stale={fit?.stale} />
+            <RoleDecision level={fit?.level ?? null} decision={shown.decision} stale={fit?.stale} conflictLimits={shown.conflictLimits} />
           </section>
         )}
         {!small && (
@@ -355,7 +355,7 @@ function Fit({ role }: { role: Role }) {
               </Text>
               {f.reason && <Text size="sm" muted>{f.reason}</Text>}
               {f.stretch.length > 0 && <Text size="sm" className="text-caution-text">Stretch: {f.stretch.join("; ")}</Text>}
-              <RoleDecision level={f.level} decision={f.decision} stale={f.stale} />
+              <RoleDecision level={f.level} decision={f.decision} stale={f.stale} conflictLimits={f.conflictLimits} />
             </div>
           </li>
         ))}

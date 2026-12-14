@@ -197,7 +197,7 @@ export function PursuitItem({ p, role, nav, small }: { p: Pursuit; role: Role | 
       {nav && <ItemTop nav={nav} small={small} menu={menu} title={p.title} />}
       <Head score={p.score} level={p.level} title={p.title} tag={p.internal.on && <StatusTag tone="info">Internal move</StatusTag>} companyId={p.companyId} company={p.company} line={role ? placeAndPay(role) : "No open role"} closed={p.closed}>
         {decision && (fit?.stale || decision.conflicts.length > 0 || decision.preferences.length > 0 || decision.unknowns.length > 0) && (
-          <RoleDecision level={fit?.level ?? null} decision={decision} stale={fit?.stale} />
+          <RoleDecision level={fit?.level ?? null} decision={decision} stale={fit?.stale} conflictLimits={fit?.conflictLimits} />
         )}
         <div data-tour="pursuits.status" className="flex flex-wrap items-center gap-x-3 gap-y-2 md:pl-[54px]">
           <StatusSelect p={p} />

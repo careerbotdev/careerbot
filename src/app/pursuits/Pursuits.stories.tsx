@@ -127,14 +127,14 @@ export const DirectionConflict: Story = {
   play: async ({ canvasElement }) => {
     const pane = inPane(canvasElement);
     const advice = within(await pane.findByRole("region", { name: "Recommendation" }));
-    await expect(advice.getByText("Not recommended")).toBeVisible();
+    await expect(advice.getByText("Set aside")).toBeVisible();
     await expect(advice.getByText("Fit may be out of date")).toBeVisible();
     const start = await pane.findByRole("button", { name: /^Start\b/ });
     const option = start.getAttribute("aria-haspopup") === "dialog" ? "button" : "menuitem";
     await userEvent.click(start);
     const viable = await page().findByRole(option, { name: /^Solutions Consulting/ });
     await expect(viable).toHaveTextContent("Worth a look");
-    await expect(page().getByRole(option, { name: /^Supply Planning/ })).toHaveTextContent("Not recommended");
+    await expect(page().getByRole(option, { name: /^Supply Planning/ })).toHaveTextContent("Set aside");
   },
 };
 
@@ -146,8 +146,8 @@ export const UnscoredConflict: Story = {
     const pane = inPane(canvasElement);
     const advice = within(await pane.findByRole("region", { name: "Recommendation" }));
     await expect(advice.getByText("Work fit · Solutions Consulting")).toBeVisible();
-    await expect(advice.getByText("Not recommended")).toBeVisible();
-    await expect(advice.getByText(/^Firm limit: On-site in Columbus/)).toBeVisible();
+    await expect(advice.getByText("Set aside")).toBeVisible();
+    await expect(advice.getByText(/^Set aside by: On-site in Columbus/)).toBeVisible();
     await expect(pane.getByRole("img", { name: "No score" })).toBeVisible();
   },
 };
@@ -165,7 +165,7 @@ export const MissingDetails: Story = {
     await userEvent.click(await page().findByRole("option", { name: "Preference gap" }));
     await pane.findByText(/^1 of \d+$/);
     await expect(pane.getByText("Product Manager, Fulfillment Software")).toBeVisible();
-    await expect(pane.getByText("Lower priority")).toBeVisible();
+    await expect(pane.getByText("Check first")).toBeVisible();
     await expect(pane.queryByText("Senior Solutions Consultant, Enterprise")).not.toBeInTheDocument();
   },
 };
@@ -182,13 +182,13 @@ export const InspectExcluded: Story = {
     await userEvent.click(await page().findByRole("option", { name: "Limit details" }));
     await userEvent.click(await page().findByRole("option", { name: "No unknowns" }));
     await pane.findByText("No roles match");
-    await userEvent.click(await pane.findByRole("button", { name: /^Against your limits/ }));
-    const blocked = within(await pane.findByRole("list", { name: "Against your limits" }));
+    await userEvent.click(await pane.findByRole("button", { name: /^Set aside by your limits/ }));
+    const blocked = within(await pane.findByRole("list", { name: "Set aside by your limits" }));
     await userEvent.click(await blocked.findByText("Director, Supply Planning"));
     const advice = within(await pane.findByRole("region", { name: "Recommendation" }));
     await expect(advice.getByText("Work fit · Supply Planning")).toBeVisible();
-    await expect(advice.getByText(/^Firm limit: On-site in Columbus/)).toBeVisible();
-    await expect(advice.getByText("Unknown: Base pay not listed")).toBeVisible();
+    await expect(advice.getByText(/^Set aside by: On-site in Columbus/)).toBeVisible();
+    await expect(advice.getByText("Check first: Base pay not listed")).toBeVisible();
   },
 };
 
@@ -368,7 +368,7 @@ export const AgainstYourLimits: Story = {
   name: "Against your limits",
   render: () => <Fixture query="status=all&direction=dir-solutions" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Against your limits/ }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: /Set aside by your limits/ }));
   },
 };
 

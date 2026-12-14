@@ -164,12 +164,15 @@ export function limitsFixtures(capped = false): Answers {
   };
   // The same example population before and after saving. Three more roles conflict when
   // the planning limit also applies to Procurement; one pay conflict overlaps another limit.
-  const effect = (key: string | undefined, kind: string, scope: readonly string[] = []) => {
+  const effect = (key: string | undefined, kind: string, firm: boolean, scope: readonly string[] = []) => {
     const base = (key ? FAILS[key.replace("lim-", "")] : undefined) ?? KIND_FAILS[kind] ?? 4;
     const fails = base + (key === id("seniority-planning") && scope.includes("Procurement") ? 3 : 0);
     const unknown = kind === "pay" ? 8 : 0;
     const examples = [reasons[kind], ...(unknown ? ["Base pay not listed"] : [])].filter(Boolean);
-    return { fails, unknown, examples };
+    const setsAside = firm ? fails : 0;
+    const solelySetsAside = firm ? Math.max(0, fails - Number(kind === "pay")) : 0;
+    const lowers = firm ? 0 : fails;
+    return { fails, setsAside, solelySetsAside, lowers, unknown, examples };
   };
   const costs: Costs = {
     followUp: null,
@@ -210,23 +213,35 @@ export function limitsFixtures(capped = false): Answers {
     ...answer(api.goals.items, () => state),
     ...answer(api.goals.effects, ({ draft }) => {
       const saved = limits().filter((l) => l.status === "approved");
-      const counted = saved.map((l) => ({ id: l.id, ...effect(l.id, l.data.kind, l.data.appliesTo) }));
-      const excluded = saved.map((l, i) => l.data.firm && !l.data.off ? counted[i].fails - Number(l.data.kind === "pay") : 0);
+      const counted = saved.map((l) => ({ id: l.id, ...effect(l.id, l.data.kind, l.data.firm === true, l.data.appliesTo) }));
+      const excluded = saved.map((l, i) => l.data.firm && !l.data.off ? counted[i].solelySetsAside : 0);
       const hidden = excluded.reduce((sum, n) => sum + n, 0);
       const index = saved.findIndex((l) => l.id === draft?.id);
-      const preview = draft && effect(draft.id, draft.kind, draft.appliesTo);
-      const added = draft?.firm && preview && !saved[index]?.data.off ? preview.fails - Number(draft.kind === "pay") : 0;
+      const preview = draft && effect(draft.id, draft.kind, draft.firm, draft.appliesTo);
+      const nextContrib = draft?.firm && preview && !saved[index]?.data.off ? preview.solelySetsAside : 0;
+      const prevContrib = excluded[index] ?? 0;
+      const draftHidden = hidden - prevContrib + nextContrib;
       return {
         total: capped ? 500 : 50,
         hidden,
         limits: counted,
-        draft: preview ? { ...preview, hidden: hidden - (excluded[index] ?? 0) + added } : null,
+        draft: preview
+          ? {
+              ...preview,
+              hidden: draftHidden,
+              adds: Math.max(0, nextContrib - prevContrib),
+              restores: Math.max(0, prevContrib - nextContrib),
+            }
+          : null,
         capped,
       };
     }),
-    ...answer(api.goals.hiddenBy, ({ id: key }) => {
-      const data = limits().find((l) => l.id === key)!.data;
-      return HIDDEN.slice(0, effect(key, data.kind, data.appliesTo).fails).map((r) => ({ ...r, reason: reasons[data.kind] }));
+    ...answer(api.goals.hiddenBy, ({ id: key, draft }) => {
+      const data = key ? limits().find((l) => l.id === key)?.data : undefined;
+      const kind = draft?.kind ?? data?.kind ?? "pay";
+      const firm = draft?.firm ?? data?.firm === true;
+      const scope = draft?.appliesTo ?? data?.appliesTo ?? [];
+      return HIDDEN.slice(0, effect(key, kind, firm, scope).fails).map((r) => ({ ...r, reason: reasons[kind] }));
     }),
     ...answer(api.estimates.costs, () => costs),
     ...answer(api.notes.list, ({ subject }) => notes[subject.id] ?? []),
@@ -245,6 +260,7 @@ export function limitsFixtures(capped = false): Answers {
       patch(key, (l) => ({ ...l, status: status === "skipped" ? l.status : status, data: { ...l.data, rejectedBecause: status === "rejected" ? (note ?? null) : null } })),
     ),
     ...answer(api.goals.setLimitOn, ({ id: key, on }) => patch(key, (l) => ({ ...l, data: { ...l.data, off: on ? undefined : true } }))),
+    ...answer(api.goals.setLimitFirm, ({ id: key, firm }) => patch(key, (l) => ({ ...l, data: { ...l.data, firm } }))),
     ...answer(api.goals.keepBoth, ({ id: key, with: other, kept }) => {
       patch(key, (l) => ({ ...l, data: { ...l.data, clashWith: kept ? undefined : other } }));
       patch(other, (l) => ({ ...l, data: { ...l.data, clashWith: kept ? undefined : key } }));

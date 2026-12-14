@@ -2,6 +2,16 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.51.0 · 2026-12-14 — Clearer limit visibility and Pursuits receipts
+
+Makes it obvious how your limits affect which roles you see, cuts low-stakes Check first noise, and lets you relax a blocking limit in one tap.
+
+### Better
+
+- **Pursuits:** Show a limit visibility receipt at the top of Pursuits with one-tap Make a preference on set-aside roles, limit Check first warnings to Firm rules, default new limits to Preference and show true before-and-after impact previews.
+
+All releases: https://careerbot.dev/changelog#v0.51.0
+
 ## 0.50.0 · 2026-12-14 — Automatic industry, work and citizenship checks
 
 CareerBot now extracts company industry and size plus role work activities, citizenship requirements and weekly hours so roles clear Check first automatically, and treats wanted industries and wanted work as preferences rather than hard exclusions.

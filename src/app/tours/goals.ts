@@ -10,7 +10,7 @@ export const GOALS_TOUR: TourDef = {
     { target: "goals.story", title: "The story", body: "Your goals as you wrote them: the work, the pay, where, and what to avoid. E edits it; ⌘↵ saves and Esc cancels." },
     { target: "goals.read", side: "bottom", title: "Read my goals", body: "Reads this version for your limits and directions, at the cost shown beside it. What it proposes waits in Review; the Produced tab lists what came from each read." },
     { target: "limits.list", side: "right", title: "Limits", body: "A firm limit rules out roles for the directions it applies to. A preference lowers their priority. Missing details stay unknown. The switch turns a limit off without deleting it." },
-    { target: "limits.effects", side: "top", title: "What your limits do", body: "Roles excluded across all directions are still in Pursuits, under Against your limits." },
+    { target: "limits.effects", side: "top", title: "What your limits do", body: "Roles set aside across all directions are still in Pursuits, under Set aside by your limits." },
     { target: "directions.list", side: "right", title: "Directions", body: "Approved directions rank roles for you. Proposed ones wait here with Approve and Reject on each row. J and K move through the list." },
     { target: "directions.suggest", side: "top", title: "Suggest more", body: "Proposes kinds of work your approved record supports that you haven’t considered, at the cost shown. They wait under Proposed." },
   ],

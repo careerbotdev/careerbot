@@ -1442,6 +1442,12 @@
       "note": "Free"
     },
     {
+      "screen": "pursuits",
+      "label": "Review",
+      "detail": "Opens the Set aside by your limits group so you can inspect excluded roles or relax a limit.",
+      "note": "Free"
+    },
+    {
       "screen": "companies",
       "label": "Edit website and job board",
       "detail": "Opens its website or job board for editing.",
@@ -2043,6 +2049,12 @@
     },
     {
       "screen": "goals",
+      "label": "Change",
+      "detail": "Limit this rule to specific directions or only when changing industry or kind of work.",
+      "note": "Free"
+    },
+    {
+      "screen": "goals",
       "label": "Undo approval",
       "detail": "Puts it back with the proposed limits; nothing filters by it until you approve it again.",
       "note": "Free · Undo with U"
@@ -2086,7 +2098,7 @@
     {
       "screen": "goals",
       "label": "Roles in Pursuits",
-      "detail": "Opens All roles, including the ones listed separately under Against your limits.",
+      "detail": "Opens All roles, including the ones listed separately under Set aside by your limits.",
       "note": "Free"
     },
     {

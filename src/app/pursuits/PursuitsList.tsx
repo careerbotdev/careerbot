@@ -2,9 +2,11 @@
 
 import { useMutation, usePaginatedQuery } from "convex/react";
 import { ConvexError } from "convex/values";
-import { type ReactNode, useState } from "react";
+import Link from "next/link";
+import { type ReactNode, type RefObject, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import { countryName } from "../../../convex/limitBuckets";
 import { REASON_LABELS, type Reminder, STATUS_LABELS } from "../../../convex/pursuitSteps";
 import { valuesOf, whereText } from "../../../convex/roleDetails";
 import { Button } from "@/components/Button";
@@ -109,6 +111,52 @@ export function StaleBanner({ text, action }: { text: string; action: ReactNode 
   );
 }
 
+// Calm visibility receipt at the top of All roles so users always see what their limits ranked lower or set aside.
+export function VisibilityReceipt({
+  shown,
+  rankedLower,
+  against,
+  workCountries,
+  onReview,
+}: {
+  shown: { count: number; more: boolean };
+  rankedLower: { count: number; more: boolean };
+  against: { count: number; more: boolean };
+  workCountries: string[];
+  onReview: () => void;
+}) {
+  if (!rankedLower.count && !against.count && !workCountries.length) return null;
+  const num = (x: { count: number; more: boolean }) => `${x.count.toLocaleString("en-US")}${x.more ? "+" : ""}`;
+  const parts = [
+    `${num(shown)} shown`,
+    ...(rankedLower.count ? [`${num(rankedLower)} ranked lower`] : []),
+    ...(against.count ? [`${num(against)} set aside by your limits`] : []),
+  ];
+  const countries = workCountries.length ? workCountries.map((c) => (c === "US" ? "US" : countryName(c))).join(", ") : null;
+  return (
+    <div aria-label="Limit visibility" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-4 py-1.5 text-label leading-label text-muted tabular-nums">
+      <span>{parts.join(" · ")}</span>
+      {against.count > 0 && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-auto px-1.5 py-0.5 text-label leading-label font-medium text-text"
+          detail="Opens the Set aside by your limits group so you can inspect excluded roles or relax a limit."
+          note="Free"
+          onClick={onReview}
+        >
+          Review
+        </Button>
+      )}
+      {countries && (
+        <Link href="/goals/limits" className="ml-auto underline decoration-border underline-offset-3 hover:text-text">
+          Scoring {countries} roles only
+        </Link>
+      )}
+    </div>
+  );
+}
+
 export function PursuitRows({ rows, selected, onOpen, empty }: { rows: PursuitEntry[]; selected: string | null; onOpen: Open; empty: ReactNode }) {
   if (!rows.length) return <>{empty}</>;
   return (
@@ -169,6 +217,7 @@ export function RoleRows({
 
 function RoleListRow({ roles, selected, onOpen, checked, onCheck, selecting, byPosted = false }: { roles: RoleRow[]; selected: string | null; onOpen: Open; checked: boolean; onCheck: ((id: string, on: boolean) => void) | null; selecting: boolean; byPosted?: boolean }) {
   const rate = useMutation(api.roles.rate);
+  const setFirm = useMutation(api.goals.setLimitFirm);
   const [why, setWhy] = useState(false);
   const r = roles[0];
   const many = roles.length > 1;
@@ -209,6 +258,27 @@ function RoleListRow({ roles, selected, onOpen, checked, onCheck, selecting, byP
           "separator" as const,
         ]
       : []),
+    ...(r.conflictLimits?.length
+      ? [
+          ...r.conflictLimits.map((l) => ({
+            label: `Make ${l.label} a preference`,
+            icon: "limits" as const,
+            detail: `Changes ${l.label} from Firm to Preference so matching roles stay in your main list, ranked lower.`,
+            note: "Free · Undo with U",
+            onSelect: () =>
+              void setFirm({ id: l.id, firm: false }).then(
+                () =>
+                  toast({
+                    message: `${l.label} is now a preference`,
+                    icon: "approve",
+                    action: { label: "Undo", key: "U", run: () => void setFirm({ id: l.id, firm: true }) },
+                  }),
+                (e: unknown) => failed(e, "Couldn’t update that limit."),
+              ),
+          })),
+          "separator" as const,
+        ]
+      : []),
     ...(many ? [{ group: "Places" }, ...roles.map((x) => ({ label: place(x) ?? "Place not given", hint: postedWord(x), detail: "Opens the role as listed for this place.", note: "Free", onSelect: () => onOpen(x.id, x.direction?.id ?? null) })), "separator" as const] : []),
     ...(r.url ? [{ label: "Open the posting", icon: "openElsewhere" as const, ...OPEN_POSTING, onSelect: () => window.open(r.url, "_blank", "noreferrer") }] : []),
   ];
@@ -237,12 +307,37 @@ function RoleListRow({ roles, selected, onOpen, checked, onCheck, selecting, byP
   );
 }
 
-// The roles set apart for being against a firm limit of theirs, folded, read a page at a time once opened.
-export function AgainstFold({ scope, count, selected, onOpen }: { scope: Scope; count: { count: number; more: boolean }; selected: string | null; onOpen: Open }) {
+// The roles set aside by a firm limit, folded, read a page at a time once opened.
+export function AgainstFold({
+  scope,
+  count,
+  selected,
+  onOpen,
+  open,
+  onOpenChange,
+  foldRef,
+}: {
+  scope: Scope;
+  count: { count: number; more: boolean };
+  selected: string | null;
+  onOpen: Open;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  foldRef?: RefObject<HTMLDivElement | null>;
+}) {
   return (
-    <ListFold label="Against your limits" count={count.count} note={`${count.more ? "Count capped · " : ""}Firm conflicts · only the direction filter applies`} defaultOpen={false}>
-      <Paged query="against" scope={scope} selected={selected} onOpen={onOpen} />
-    </ListFold>
+    <div ref={foldRef}>
+      <ListFold
+        label="Set aside by your limits"
+        count={count.count}
+        note={`${count.more ? "Count capped · " : ""}Firm limits · only the direction filter applies`}
+        defaultOpen={false}
+        open={open}
+        onOpenChange={onOpenChange}
+      >
+        <Paged query="against" scope={scope} selected={selected} onOpen={onOpen} />
+      </ListFold>
+    </div>
   );
 }
 

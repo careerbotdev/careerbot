@@ -284,13 +284,15 @@ export function ruleRows(kind: string, rule: Record<string, unknown> | null | un
 }
 
 // A recommendation is separate from the professional fit and never changes the score.
-export type Decision = { conflicts: string[]; preferences: string[]; unknowns: string[] };
+// `unknowns` holds missing facts that affect Firm limits (triggering "Check first"); `preferenceUnknowns` holds
+// missing facts on Preference limits or wanted-only lists so low-stakes gaps don't trigger amber warnings.
+export type Decision = { conflicts: string[]; preferences: string[]; unknowns: string[]; preferenceUnknowns?: string[] };
 export function recommendation(level: "strong" | "some" | "weak" | "none" | null, decision: Decision) {
-  if (decision.conflicts.length) return "Not recommended";
+  if (decision.conflicts.length) return "Set aside";
   if (level === "none") return "Not a fit";
   if (!level) return "Unscored";
-  if (decision.preferences.length) return "Lower priority";
   if (decision.unknowns.length) return "Check first";
+  if (decision.preferences.length) return "Ranked lower";
   return level === "weak" ? "Weak fit" : "Worth a look";
 }
 
