@@ -134,17 +134,13 @@ export function SearchSettingsBody({ data, small }: { data: CompaniesData; small
         />
       </div>
       <div className="border-t py-4">
-        <Switch
-          label="Auto-update scores and rules when goals change"
-          description="When you edit a direction (up to 500 stale roles) or reword a limit, CareerBot quietly refreshes affected scores and rules in the background while keeping your list live. Larger updates still ask first."
-          checked={data.autoAdapt}
-          onChange={(on) =>
-            void act
-              .setAutoAdapt({ on })
-              .then(() => toast({ message: on ? "Auto-updating scores and rules when goals change" : "Not auto-updating scores and rules when goals change", action: { label: "Undo", key: "U", run: () => void act.setAutoAdapt({ on: !on }).catch(failed) } }))
-              .catch(failed)
-          }
-        />
+        <Text size="sm" muted>
+          Auto-updating role scores, stretch scoring and pursuit reminders live in{" "}
+          <Link href="/settings?section=roles" className="text-text underline decoration-border underline-offset-3 hover:decoration-text">
+            Settings → Roles and reminders
+          </Link>
+          .
+        </Text>
       </div>
     </Rows>
   );

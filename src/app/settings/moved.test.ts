@@ -8,7 +8,7 @@ test("old Settings sections go to where their controls live now", () => {
   expect(to("section=drive")).toBe("/settings?section=connections");
   expect(to("section=contact")).toBe("/settings?section=account");
   expect(to("section=companies")).toBe("/companies?settings=search");
-  expect(to("section=reminders")).toBe("/pursuits");
+  expect(to("section=reminders")).toBe("/settings?section=roles");
 });
 
 test("coming back from Google to the old Drive address still finishes connecting in Connections", () => {
@@ -16,6 +16,6 @@ test("coming back from Google to the old Drive address still finishes connecting
 });
 
 test("sections that didn't move stay put", () => {
-  for (const section of ["account", "ai", "budgets", "connections", "updates", "yourdata"]) expect(to(`section=${section}`)).toBeNull();
+  for (const section of ["account", "ai", "budgets", "roles", "connections", "updates", "yourdata"]) expect(to(`section=${section}`)).toBeNull();
   expect(to("")).toBeNull();
 });

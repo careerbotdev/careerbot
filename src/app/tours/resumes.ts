@@ -13,6 +13,6 @@ export const RESUMES_TOUR: TourDef = {
     { target: "resumes.page", title: "The lines", body: "Built on shows the words of your stories each line quotes. Rewrite this line writes a reviewable wording draft from your stories. Edit, Pin, Hide and Move affect this resume only. Sent copies never change." },
     { target: "resumes.details", side: "left", title: "Details", body: "When it was written, what it’s built on, its length and roles, and on a direction resume the resumes tailored from it and Tailor a resume." },
     { target: "resumes.notes", side: "left", title: "Notes", body: "Your own notes on this resume, dated. Nothing that writes a resume reads them." },
-    { target: "resumes.more", side: "bottom", title: "More for Resumes", body: "Update all, Resumes to update, and this tour again." },
+    { target: "resumes.more", side: "bottom", title: "More for Resumes", body: "Update all and this tour again." },
   ],
 };

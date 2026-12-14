@@ -1,14 +1,18 @@
 "use client";
 
 import { useMutation, useQuery } from "convex/react";
+import { ConvexError } from "convex/values";
 import Link from "next/link";
 import { api } from "../../../convex/_generated/api";
-import { buttonLook } from "@/components/Button";
+import { Button, buttonLook } from "@/components/Button";
 import { Icons } from "@/components/icons";
+import { Menu, type MenuEntry } from "@/components/Menu";
 import type { ScreenSize } from "@/components/Panes";
 import { Switch } from "@/components/Switch";
 import { Text } from "@/components/Text";
+import { toast } from "@/components/Toast";
 import { useDemo } from "../demo/demo";
+import { useConfirm } from "../shell/ShellContext";
 import { Chats } from "./Chats";
 import { Drive } from "./Drive";
 import { FindingCompanies } from "./FindingCompanies";
@@ -71,35 +75,76 @@ function ApolloJobs() {
   );
 }
 
-// GitHub is connected in Record, Projects, where its repositories are chosen; this row says how it stands and goes there.
+// GitHub connection management lives alongside Google Drive here; repository import stays in Record → Projects.
 // When the copy has no GitHub App yet, it says so; a self-hosted copy's owner (who sees Updates) gets how to set it up.
 const SETUP = "https://careerbot.dev/docs/self-hosting/keys#github-repositories-careerbots-github-app";
+const githubFail = (e: unknown, fallback: string) => toast({ message: e instanceof ConvexError ? String(e.data) : fallback, icon: "failed" });
 
 function GitHub({ size }: { size: ScreenSize }) {
   const github = useQuery(api.github.status);
   const owner = !!useQuery(api.updates.status);
+  const connect = useMutation(api.github.connect);
+  const disconnect = useMutation(api.github.disconnect);
+  const ask = useConfirm();
   const connected = github?.connected;
   const notSetUp = github?.ready === false;
   const sized = size === "small" ? "lg" : "sm";
+
+  const start = () => void connect().then((url) => window.location.assign(url), (e: unknown) => githubFail(e, "Couldn’t start connecting. Try again."));
+  const letGo = async () => {
+    if (
+      !(await ask({
+        title: "Disconnect GitHub?",
+        body: "Projects already read stay in your record. Read again stops working until you connect GitHub again. To remove CareerBot’s access entirely, uninstall the app in GitHub’s settings.",
+        confirmLabel: "Disconnect",
+      }))
+    )
+      return;
+    await disconnect().then(() => toast({ message: "GitHub is disconnected. Your projects stay.", icon: "link" }), (e: unknown) => githubFail(e, "GitHub didn’t let go. Try again."));
+  };
+
+  const more: MenuEntry[] = connected
+    ? [
+        { label: "Choose repositories on GitHub", icon: "openElsewhere", detail: "Opens GitHub’s settings for CareerBot to change which repositories it can see.", note: "Free", onSelect: () => window.open(connected.settingsUrl, "_blank", "noreferrer") },
+        "separator",
+        { label: "Disconnect", icon: "link", detail: "Disconnects GitHub from this workspace. Projects already read stay.", note: "Free · Asks first · Connect again any time", onSelect: () => void letGo() },
+      ]
+    : [];
+
   // Wrapped, because the button's own inline-flex beats a hidden passed with it.
-  const button = notSetUp ? (
+  const control = notSetUp ? (
     owner ? (
       <a href={SETUP} target="_blank" rel="noreferrer" className={buttonLook("secondary", "", sized)}>
         <Icons.openElsewhere aria-hidden="true" />
         How to set it up
       </a>
     ) : null
+  ) : connected ? (
+    <div className="flex items-center gap-2">
+      <Link href="/record/projects?github=1" className={buttonLook("secondary", "", sized)}>
+        <Icons.openElsewhere aria-hidden="true" />
+        Manage projects
+      </Link>
+      <Menu label="More for GitHub" items={more} />
+    </div>
   ) : (
-    <Link href="/record/projects?github=1" className={buttonLook("secondary", "", sized)}>
-      <Icons.openElsewhere aria-hidden="true" />
-      Open Projects
-    </Link>
+    <Button
+      variant="primary"
+      size={size === "small" ? "lg" : "md"}
+      icon="link"
+      reason={github?.ready ? undefined : "Not available yet"}
+      detail="Opens GitHub to give CareerBot read-only access to all your repositories or the ones you choose."
+      note="Free"
+      onClick={start}
+    >
+      Connect GitHub
+    </Button>
   );
   const line = notSetUp ? "Not set up on this copy yet." : connected ? `Connected as ${connected.account} · ${connected.selection === "all" ? "all repositories" : "repositories you chose"}` : "Not connected.";
   return (
-    <SettingRow title="GitHub" line="Connected in Projects, where you choose which repositories CareerBot reads." control={button && <div className="hidden @lg:flex">{button}</div>}>
+    <SettingRow title="GitHub" line="Read-only access to your repositories. Import projects in Record → Projects." control={control && <div className="hidden @lg:flex">{control}</div>}>
       {github !== undefined && <Text size="sm">{line}</Text>}
-      {button && <div className="flex @lg:hidden">{button}</div>}
+      {control && <div className="flex @lg:hidden">{control}</div>}
     </SettingRow>
   );
 }

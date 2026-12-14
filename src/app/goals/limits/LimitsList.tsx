@@ -10,6 +10,7 @@ import { Menu, type MenuEntry } from "@/components/Menu";
 import { PaneHeader } from "@/components/Panes";
 import { RejectedRow } from "@/components/RejectedRow";
 import { Switch } from "@/components/Switch";
+import { GoalsSubNav } from "../GoalsSubNav";
 import { limitSummary } from "../limitWords";
 import { ADD_LIMIT_WORDS, allWords, effectShort, type Effects, kindName, type Limit, rowScope } from "./words";
 
@@ -87,7 +88,8 @@ export function LimitsList({
           </>
         }
       />
-      <div className="min-h-0 flex-1 overflow-y-auto border-t">
+      <GoalsSubNav current="limits" />
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {rows.length ? (
           <List label="Limits" className="p-2">
             {rows.map((g) => (

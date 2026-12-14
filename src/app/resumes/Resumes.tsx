@@ -130,7 +130,6 @@ export function Resumes() {
   if (!overview) return null;
   const listMenu: MenuEntry[] = [
     { label: "Update all", icon: "tryAgain", hint: allAmount ?? undefined, detail: EXPLAIN.updateAll, note: allAmount ?? "Uses your AI budget", onSelect: runAll, ...(due.length ? {} : { disabled: true, reason: "Every resume is up to date" }) },
-    { label: "Resumes to update", icon: "filter", detail: "Shows the resumes your record has changed under, or with a new version waiting.", note: "Free", onSelect: () => go({ tab: "update" }) },
     "separator",
     tour.menu,
   ];

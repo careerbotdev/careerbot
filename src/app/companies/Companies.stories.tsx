@@ -507,8 +507,7 @@ export const FindCompanies: Story = {
   name: "Find companies",
   render: () => <Fixture tab="targets" company="loadstar" />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "More for Companies" }));
-    await userEvent.click(await within(document.body).findByRole("menuitem", { name: /Find companies/ }));
+    await userEvent.click(await inPane(canvasElement).findByRole("button", { name: "Find companies" }));
   },
 };
 export const FindCompaniesNotLearning: Story = {

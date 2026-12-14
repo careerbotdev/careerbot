@@ -305,7 +305,7 @@ function Screen({ data }: { data: CompaniesData }) {
   const listMenu: MenuEntry[] = [
     ...selectEntries(sel, renderedIds, "companies"),
     "separator",
-    { label: "Find companies", icon: "search", hint: estimate, detail: WORDS.find.detail, note: WORDS.find.note, onSelect: openFind },
+    { group: "Run" },
     {
       label: filling ? "Filling in details" : `Fill in details${unfilled.length ? ` for ${unfilled.length}` : ""}`,
       icon: "tryAgain",
@@ -617,7 +617,16 @@ function Screen({ data }: { data: CompaniesData }) {
       <PaneHeader
         title="Companies"
         actions={
-          <span className="relative flex" data-tour="companies.more">
+          <span className="relative flex items-center gap-1" data-tour="companies.more">
+            <Button
+              variant="ghost"
+              iconOnly
+              icon="add"
+              aria-label="Find companies"
+              detail={WORDS.find.detail}
+              note={estimate ? `${estimate} · ${WORDS.find.note}` : WORDS.find.note}
+              onClick={() => setDialog("find")}
+            />
             <Menu label="More for Companies" items={listMenu} />
             {findAnchor}
           </span>

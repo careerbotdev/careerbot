@@ -1425,9 +1425,15 @@
     },
     {
       "screen": "pursuits",
-      "label": "Add a role",
-      "detail": "Choose a company and paste a posting or link to start a pursuit.",
-      "note": "Free · review before saving"
+      "label": "Roles and reminders settings",
+      "detail": "Opens Settings to change auto-updates, stretch scoring and pursuit reminders.",
+      "note": "Free"
+    },
+    {
+      "screen": "pursuits",
+      "label": "Dismiss notice",
+      "detail": "Hides this notice until the direction changes again.",
+      "note": "Free"
     },
     {
       "screen": "pursuits",
@@ -1437,9 +1443,9 @@
     },
     {
       "screen": "pursuits",
-      "label": "Dismiss notice",
-      "detail": "Hides this notice until the direction changes again.",
-      "note": "Free"
+      "label": "Add a role",
+      "detail": "Choose a company and paste a posting or link to start a pursuit.",
+      "note": "Free · review before saving"
     },
     {
       "screen": "pursuits",
@@ -1673,12 +1679,6 @@
       "screen": "resumes",
       "label": "Open the pursuit",
       "detail": "Opens the pursuit for this posting.",
-      "note": "Free"
-    },
-    {
-      "screen": "resumes",
-      "label": "Resumes to update",
-      "detail": "Shows the resumes your record has changed under, or with a new version waiting.",
       "note": "Free"
     },
     {
@@ -2037,18 +2037,6 @@
     },
     {
       "screen": "goals",
-      "label": "Limits",
-      "detail": "Opens the limits read from your goals and the ones you added.",
-      "note": "Free"
-    },
-    {
-      "screen": "goals",
-      "label": "Directions",
-      "detail": "Opens the kinds of work you’re going for.",
-      "note": "Free"
-    },
-    {
-      "screen": "goals",
       "label": "Back to the current version",
       "detail": "Shows the story as it reads now.",
       "note": "Free"
@@ -2087,12 +2075,6 @@
       "screen": "goals",
       "label": "Keep the rule",
       "detail": "Keeps filtering by the rule as it is, and stops asking.",
-      "note": "Free"
-    },
-    {
-      "screen": "goals",
-      "label": "Your goals story",
-      "detail": "Opens your goals story, where proposed limits are read from.",
       "note": "Free"
     },
     {
@@ -2183,6 +2165,24 @@
       "screen": "settings",
       "label": "What the model sent back",
       "detail": "Shows the start of the reply the model sent back.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Choose repositories on GitHub",
+      "detail": "Opens GitHub’s settings for CareerBot to change which repositories it can see.",
+      "note": "Free"
+    },
+    {
+      "screen": "settings",
+      "label": "Disconnect",
+      "detail": "Disconnects GitHub from this workspace. Projects already read stay.",
+      "note": "Free · Asks first · Connect again any time"
+    },
+    {
+      "screen": "settings",
+      "label": "Connect GitHub",
+      "detail": "Opens GitHub to give CareerBot read-only access to all your repositories or the ones you choose.",
       "note": "Free"
     },
     {

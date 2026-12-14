@@ -93,6 +93,15 @@ export function settingsFixtures({
     { id: "grant-2" as Id<"mcpGrants">, name: "ChatGPT", at: Date.now() - 5 * DAY, usedAt: null, permissions: [] },
   ];
   let apolloJobs = true;
+  let autoAdapt = true;
+  let stretch = true;
+  let reminderRules = { followUp: true, prepare: true, stale: true };
+  let githubConnected: { account: string; selection: "all" | "selected"; settingsUrl: string; at: number } | null = {
+    account: "wrencastellano",
+    selection: "selected",
+    settingsUrl: "https://github.com/settings/installations/1",
+    at: Date.now() - 12 * DAY,
+  };
   let finding: "apollo" | "apolloWeb" | "web" = "apolloWeb";
   let drive: { parentName?: string; syncing: boolean } | null = driveOn ? { syncing: false } : null;
   let test: TestCall = fresh
@@ -214,7 +223,17 @@ export function settingsFixtures({
     ...answer(api.apolloKey.remove, removeKey("apollo")),
     ...answer(api.braveKey.remove, removeKey("brave")),
     ...answer(api.apolloKey.balance, () => (keys.apollo ? { left: 788, limit: 1000, consumed: 212, cycleStart: at("2026-09-14T00:00:00"), cycleEnd: at("2026-10-14T00:00:00") } : null)),
-    ...answer(api.discovery.companySettings, () => ({ apolloJobs })),
+    ...answer(api.discovery.companySettings, () => ({ apolloJobs, autoAdapt, stretch })),
+    ...answer(api.discovery.setAutoAdapt, ({ on }) => {
+      autoAdapt = on;
+    }),
+    ...answer(api.roles.setStretch, ({ on }) => {
+      stretch = on;
+    }),
+    ...answer(api.pursuits.reminderRules, () => ({ ...reminderRules })),
+    ...answer(api.pursuits.setReminderRule, ({ rule, on }) => {
+      reminderRules = { ...reminderRules, [rule]: on };
+    }),
     ...answer(api.findCompanies.settings, () => ({ choice: finding, finding: keys.apollo ? finding : ("web" as const), apolloKey: !!keys.apollo, braveKey: !!keys.brave })),
     ...answer(api.findCompanies.set, ({ finding: next }) => {
       finding = next;
@@ -223,7 +242,11 @@ export function settingsFixtures({
       apolloJobs = on;
     }),
     ...answer(api.profile.get, () => ({ name: "Wren Castellano", email: "wren@example.com", phone: "(412) 555-0137", location: "Pittsburgh, Pennsylvania", links: [] })),
-    ...answer(api.github.status, () => ({ ready: true, connected: { account: "wrencastellano", selection: "selected" as const, settingsUrl: "https://github.com/settings/installations/1", at: Date.now() - 12 * DAY } })),
+    ...answer(api.github.status, () => ({ ready: true, connected: githubConnected })),
+    ...answer(api.github.connect, () => "#"),
+    ...answer(api.github.disconnect, () => {
+      githubConnected = null;
+    }),
     ...answer(api.mcpAuth.connected, () => ({
       url: "https://example.convex.site/mcp",
       chats: chats.map((c) => ({ ...c })),

@@ -28,6 +28,7 @@ import { aboutUsd } from "../costs";
 import { useBar, useCommands } from "../shell/ShellContext";
 import { useTour } from "../shell/useTour";
 import { GOALS_TOUR } from "../tours/goals";
+import { GoalsSubNav } from "./GoalsSubNav";
 import { limitSummary } from "./limitWords";
 import { day, dayTime, failed, inlineLink, ItemHead, ItemTop, onItemKey, padOf, Section } from "./ui";
 
@@ -87,6 +88,7 @@ export function Goals() {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <PaneHeader title="Goals" />
+        <GoalsSubNav current="story" />
         <EmptyState icon="goals" title="No goals yet" action={<Button variant="primary" detail="Opens your goals story to write in. Reading it later proposes your limits and directions." note="Free" onClick={write}>Write your goals</Button>}>
           Say what you want next, in your own words: the work, the pay, where, and what to avoid.
         </EmptyState>
@@ -126,6 +128,7 @@ export function Goals() {
   const listPane = (
     <div data-tour="goals.versions" className="flex min-h-0 flex-1 flex-col">
       <PaneHeader title="Goals" />
+      <GoalsSubNav current="story" />
       <Tabs label="Goals story" value="versions" onValueChange={() => {}} className="px-4" tabs={[{ value: "versions", label: "Versions", count: story.versions.length }]}>
         <TabPanel value="versions" className="overflow-y-auto p-2">
           {versions}
@@ -242,8 +245,6 @@ function GoalsItem({
     { label: readLabel, icon: "tryAgain", hint: cost ?? undefined, detail: readDetail, note: readNote, onSelect: startRead, ...(readReason ? { disabled: true, reason: readReason } : {}) },
     ...(shown ? [{ label: `Restore version ${shown.version} as newest`, icon: "undo" as const, detail: RESTORE_WORDS.detail, note: RESTORE_WORDS.note, onSelect: () => restore(shown.version) }] : []),
     "separator",
-    { label: "Limits", icon: "limits", detail: "Opens the limits read from your goals and the ones you added.", note: "Free", onSelect: () => router.push("/goals/limits") },
-    { label: "Directions", icon: "directions", detail: "Opens the kinds of work you’re going for.", note: "Free", onSelect: () => router.push("/goals/directions") },
     tourMenu,
   ];
 
@@ -312,6 +313,7 @@ function GoalsItem({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
       <ItemTop small={small} position={null} back={{ label: "More", onBack: () => router.back() }} menu={menu} title="Goals" />
+      {small && <GoalsSubNav current="story" />}
       <ItemHead icon="goals" title="Goals" line={line} size={size}>
         {shown ? (
           <>

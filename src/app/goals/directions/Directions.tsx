@@ -23,6 +23,7 @@ import { aboutUsd } from "../../costs";
 import { GOALS_TOUR } from "../../tours/goals";
 import { useCommands } from "../../shell/ShellContext";
 import { useTour } from "../../shell/useTour";
+import { GoalsSubNav } from "../GoalsSubNav";
 import { failed } from "../ui";
 import { useDirectionActs } from "./acts";
 import { DirectionItem } from "./Direction";
@@ -271,6 +272,7 @@ export function Directions() {
           </>
         }
       />
+      <GoalsSubNav current="directions" />
       <div data-tour="directions.list" className="flex min-h-0 flex-1 flex-col *:flex-1">
       <Tabs
         label="Directions"

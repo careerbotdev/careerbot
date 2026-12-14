@@ -2,6 +2,18 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.53.0 · 2026-12-14 — Clearer navigation, header actions and unified settings
+
+Related Goals pages share one tab strip, primary creation buttons sit in pane headers, scoring and reminder preferences have a single home in Settings, and GitHub connects right alongside Google Drive.
+
+### Better
+
+- **Goals:** Goals, Limits and Directions now share a local tab bar at the top so you can switch between them in one tap on desktop and phone.
+- **Pursuits:** Add a role, By direction and Find companies now sit directly in their pane headers instead of behind the More menu, and duplicate Resumes and Review menu controls were cleaned up.
+- **Settings:** Auto-updating scores, stretch scoring and pursuit reminders now have one home in Settings under Roles and reminders, and GitHub can be connected or disconnected directly in Connections.
+
+All releases: https://careerbot.dev/changelog#v0.53.0
+
 ## 0.52.0 · 2026-12-14 — Toolbar sort, lighter mobile header and filter fixes
 
 Ordering and narrowing your lists now live side by side across Pursuits and Companies, phone headers take far less vertical room, and role filters behave consistently on pay ranges, work setups and remote locations.

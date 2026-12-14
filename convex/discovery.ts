@@ -480,13 +480,13 @@ export const list = query({
   },
 });
 
-// Settings, Connections: whether Apollo is asked for job postings a company doesn't publish.
+// Settings: Apollo job postings (Connections), plus auto-updates and stretch scoring (Roles and reminders).
 export const companySettings = query({
   args: {},
   handler: async (ctx) => {
     const { workspaceId } = await requireWorkspace(ctx);
     const row = await settings(ctx, workspaceId);
-    return { apolloJobs: !!row?.apolloJobs };
+    return { apolloJobs: !!row?.apolloJobs, autoAdapt: row?.autoAdapt !== false, stretch: row?.stretch !== false };
   },
 });
 

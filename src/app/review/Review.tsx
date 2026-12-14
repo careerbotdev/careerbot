@@ -148,7 +148,7 @@ export function Review() {
               ]}
             />
           </div>
-          {!small && <Menu label="More for Review" items={menu} trigger={<Button variant="ghost" iconOnly icon="more" aria-label="More for Review" data-tour="review.more" />} />}
+          <Menu label="More for Review" items={menu} trigger={<Button variant="ghost" iconOnly icon="more" aria-label="More for Review" data-tour="review.more" />} />
         </>
       }
     />
@@ -199,11 +199,6 @@ export function Review() {
           </ListGroup>
         )}
       </List>
-      {small && (
-        <div className="px-4 pb-4">
-          <Menu label="More for Review" items={menu} trigger={<Button variant="ghost" icon="more" data-tour="review.more">More</Button>} />
-        </div>
-      )}
     </div>
   );
 

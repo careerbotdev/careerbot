@@ -57,6 +57,8 @@ export function PursuitsList({
   sort,
   matches,
   onClearAll,
+  onAdd,
+  onByDirection,
   menu,
   banner,
   children,
@@ -69,6 +71,8 @@ export function PursuitsList({
   sort?: SortControl;
   matches?: FilterMatches;
   onClearAll?: () => void;
+  onAdd: () => void;
+  onByDirection?: () => void;
   menu: MenuEntry[];
   banner?: ReactNode;
   children: ReactNode;
@@ -76,7 +80,35 @@ export function PursuitsList({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PaneHeader title="Pursuits" count={small ? counts.pursuing || undefined : undefined} actions={<Menu label="More for Pursuits" items={menu} trigger={<Button variant="ghost" iconOnly icon="more" aria-label="More for Pursuits" data-tour="pursuits.more" />} />} />
+      <PaneHeader
+        title="Pursuits"
+        count={small ? counts.pursuing || undefined : undefined}
+        actions={
+          <>
+            {onByDirection && (
+              <Button
+                variant="ghost"
+                iconOnly
+                icon="directions"
+                aria-label="By direction"
+                detail="Shows how your pursuits went for each direction, and where roles come from."
+                note="Free"
+                onClick={onByDirection}
+              />
+            )}
+            <Button
+              variant="ghost"
+              iconOnly
+              icon="add"
+              aria-label="Add a role"
+              detail="Choose a company and paste a posting or link to start a pursuit."
+              note="Free · review before saving"
+              onClick={onAdd}
+            />
+            <Menu label="More for Pursuits" items={menu} trigger={<Button variant="ghost" iconOnly icon="more" aria-label="More for Pursuits" data-tour="pursuits.more" />} />
+          </>
+        }
+      />
       <div data-tour="pursuits.tabs">
         <Tabs
           label="Roles by status"

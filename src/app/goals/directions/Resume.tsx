@@ -110,7 +110,6 @@ export function ResumePane({ d, version, onVersion }: { d: Direction; version: s
       <div className="-ml-2.5 flex flex-wrap items-center gap-x-1 gap-y-1">
         {write}
         <Link href={`/resumes?resume=${d.id}`} className={buttonLook("ghost", "", "sm")}>Open in Resumes</Link>
-        <Menu label="Copy" items={exports.filter((e) => typeof e === "object" && "icon" in e && e.icon === "copy")} align="start" trigger={<Button variant="ghost" size="sm" icon="copy" disabled={!doc}>Copy</Button>} />
         <Menu label="Export" items={exports} align="start" trigger={<Button variant="ghost" size="sm" icon="export" disabled={!doc}>Export</Button>} />
       </div>
       {!busy && data.last?.status === "failed" && <Text size="sm">The last try failed: {data.last.error}</Text>}

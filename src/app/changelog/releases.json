@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.53.0",
+    "date": "2026-12-14",
+    "title": "Clearer navigation, header actions and unified settings",
+    "summary": "Related Goals pages share one tab strip, primary creation buttons sit in pane headers, scoring and reminder preferences have a single home in Settings, and GitHub connects right alongside Google Drive.",
+    "items": [
+      {
+        "kind": "better",
+        "area": "Goals",
+        "note": "Goals, Limits and Directions now share a local tab bar at the top so you can switch between them in one tap on desktop and phone.",
+        "where": "/goals"
+      },
+      {
+        "kind": "better",
+        "area": "Pursuits",
+        "note": "Add a role, By direction and Find companies now sit directly in their pane headers instead of behind the More menu, and duplicate Resumes and Review menu controls were cleaned up.",
+        "where": "/pursuits"
+      },
+      {
+        "kind": "better",
+        "area": "Settings",
+        "note": "Auto-updating scores, stretch scoring and pursuit reminders now have one home in Settings under Roles and reminders, and GitHub can be connected or disconnected directly in Connections.",
+        "where": "/settings?section=roles"
+      }
+    ],
+    "new": [],
+    "better": [
+      "Goals, Limits and Directions now share a local tab bar at the top so you can switch between them in one tap on desktop and phone.",
+      "Add a role, By direction and Find companies now sit directly in their pane headers instead of behind the More menu, and duplicate Resumes and Review menu controls were cleaned up.",
+      "Auto-updating scores, stretch scoring and pursuit reminders now have one home in Settings under Roles and reminders, and GitHub can be connected or disconnected directly in Connections."
+    ],
+    "fixed": [],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.52.0",
     "date": "2026-12-14",
     "title": "Toolbar sort, lighter mobile header and filter fixes",

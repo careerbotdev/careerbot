@@ -190,6 +190,7 @@ export const CompareInsights: Story = {
 };
 
 export const Budgets: Story = { name: "Budgets and spending", render: () => <Fixture query="section=budgets" /> };
+export const RolesAndReminders: Story = { name: "Roles and reminders", render: () => <Fixture query="section=roles" /> };
 // On careerbot.dev without an OpenRouter key of their own: CareerBot's AI within its allowance, and the allowance used
 // up (Settings — large, Budgets, CareerBot's AI and allowance used up).
 export const BudgetsAllowance: Story = { name: "Budgets, CareerBot's AI", render: () => <Fixture query="section=budgets" allowance={{ spentUsd: 3.12 }} /> };

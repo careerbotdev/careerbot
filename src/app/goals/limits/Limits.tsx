@@ -130,7 +130,6 @@ export function Limits() {
   const menu: MenuEntry[] = [
     { label: "Add a limit", icon: "add", detail: ADD_LIMIT_WORDS.detail, note: ADD_LIMIT_WORDS.note, onSelect: add },
     "separator",
-    { label: "Your goals story", icon: "goals", detail: "Opens your goals story, where proposed limits are read from.", note: "Free", onSelect: () => router.push("/goals") },
     { label: "Proposed limits in Review", icon: "review", detail: "Opens Review, where proposed limits wait for you to approve or reject them.", note: "Free", onSelect: () => router.push("/review") },
     { label: "Roles in Pursuits", icon: "pursuits", detail: "Opens All roles, including the ones listed separately under Set aside by your limits.", note: "Free", onSelect: () => router.push("/pursuits?status=all") },
     tour.menu,

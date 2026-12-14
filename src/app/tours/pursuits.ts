@@ -12,6 +12,6 @@ export const PURSUITS_TOUR: TourDef = {
     { target: "pursuits.role", title: "Deciding on a role", body: "Start (S) begins a pursuit of the role, free. Interested (I) keeps it in mind. Not for me (R) sets it aside at once, and U undoes; Not for me with a note, in ⋯, asks why first." },
     { target: "pursuits.status", title: "A pursuit", body: "Status records where it stands; set Closed with the reason when it ends, and Undo takes a change back. The tabs below hold its Overview, the Role as it was posted, Resume, Letter, Answers, People and Notes." },
     { target: "pursuits.keys", title: "Keys", body: "J and K move to the next and previous item in the list. Esc closes the one open." },
-    { target: "pursuits.more", title: "More for Pursuits", body: "By direction shows how your pursuits went for each direction. Select several marks many roles at once; Rank again and Check roles again refresh the list and show what they cost." },
+    { target: "pursuits.more", title: "More for Pursuits", body: "Add a role and By direction sit beside this menu. Inside: Select several to rate many roles at once, paid Rank again and Check roles again runs, and a shortcut to Roles and reminders settings." },
   ],
 };

@@ -4,6 +4,7 @@ import { useQuery } from "convex/react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo } from "react";
 import { api } from "../../../convex/_generated/api";
+import { REMINDER_RULES } from "../../../convex/pursuitSteps";
 import { List, ListGroup, ListRow } from "@/components/ListRow";
 import { PaneHeader, PaneLayout, useScreenSize } from "@/components/Panes";
 import { useDemo } from "../demo/demo";
@@ -21,6 +22,7 @@ import { usePlans } from "./operator/reports";
 import { PeoplePane } from "./operator/People";
 import { PlansPane } from "./operator/Plans";
 import { PlatformPane, SignupsPane } from "./operator/Platform";
+import { RolesSettings } from "./RolesSettings";
 import { Updates, updatesLine } from "./Updates";
 import { YourData } from "./YourData";
 
@@ -33,6 +35,7 @@ const SECTIONS = [
   { key: "account", title: "Account" },
   { key: "ai", title: "AI" },
   { key: "budgets", title: "Budgets and spending" },
+  { key: "roles", title: "Roles and reminders" },
   { key: "connections", title: "Connections" },
   { key: "updates", title: "Updates" },
   { key: "yourdata", title: "Your data" },
@@ -106,6 +109,7 @@ export function Settings({ signOut, selfHosted }: { signOut: () => void; selfHos
     account: <Account size={size} signOut={signOut} selfHosted={selfHosted} />,
     ai: comparing ? <Compare size={size} recommended={recommended} /> : <Ai size={size} recommended={recommended} />,
     budgets: <Budgets size={size} />,
+    roles: <RolesSettings size={size} />,
     connections: <Connections size={size} />,
     updates: <Updates size={size} />,
     yourdata: <YourData size={size} />,
@@ -162,6 +166,8 @@ function useLines(recommended?: { id: string; name: string }[]): Partial<Record<
   const apollo = useQuery(api.apolloKey.status);
   const brave = useQuery(api.braveKey.status);
   const drive = useQuery(api.drive.status);
+  const companySettings = useQuery(api.discovery.companySettings);
+  const reminderRules = useQuery(api.pursuits.reminderRules);
   const updates = useQuery(api.updates.status);
   const demo = useDemo();
 
@@ -170,10 +176,16 @@ function useLines(recommended?: { id: string; name: string }[]): Partial<Record<
   const finding = useQuery(api.findCompanies.settings);
   const keysLine = demo ? "No keys in the demo" : keys.length ? (finding ? FINDING_LABEL[finding.finding] : listWords(keys)) : "No keys yet";
   const driveLine = drive?.connected && (drive.connected.broken ? "Drive needs connecting again" : "Drive connected");
+  const remindersOn = reminderRules ? REMINDER_RULES.filter((r) => reminderRules[r]).length : null;
+  const rolesLine =
+    companySettings && remindersOn !== null
+      ? [companySettings.autoAdapt ? "Auto-update on" : "Auto-update off", companySettings.stretch ? "stretch on" : "stretch off", `${remindersOn} of ${REMINDER_RULES.length} reminders`].join(" · ")
+      : undefined;
   return {
     account: me?.username ?? me?.email ?? undefined,
     ai: main === undefined ? undefined : !main ? "No model chosen yet" : `${modelName(main.model, undefined, recommended)} ${own ? `· ${own} ${own === 1 ? "task" : "tasks"} with their own` : "for every task"}`,
     budgets: budgets && (budgets.aiMonthlyUsd > 0 ? `${usd(budgets.aiSpentUsd)} of ${usd(budgets.aiMonthlyUsd)} this month` : "No AI budget set"),
+    roles: rolesLine,
     connections: (demo || (openrouter && apollo && brave)) && drive ? [keysLine, driveLine].filter(Boolean).join(" · ") : undefined,
     updates: updates ? updatesLine(updates) : undefined,
     yourdata: "Export, import, reset or delete everything",
