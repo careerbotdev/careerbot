@@ -8,6 +8,7 @@ import { CLOSED_REASONS, PATHS, PURSUIT_STATUSES, REMINDER_RULES } from "./pursu
 import { CONTACT_GROUPS } from "./contactGroups";
 import { BOARD_PROVIDERS } from "./boardProviders";
 import { CLEARANCES, detailsValidator, EMPLOYMENT_TYPES, LEVELS, SETUPS } from "./roleDetails";
+import { INDUSTRIES, SIZES } from "./limitBuckets";
 import { conflictData, contextData, directionData, educationData, factData, followupData, insightData, itemStatus, limitData, projectData, roleData, skillData } from "./itemShapes";
 import { factMarks, resumeBasis } from "./resumeBasis";
 import { voiceLevel } from "./writingGuides";
@@ -759,6 +760,8 @@ export default defineSchema({
       v.object({
         summary: v.optional(v.string()),
         siteDescription: v.optional(v.string()),
+        industry: v.optional(v.union(...INDUSTRIES.map((x) => v.literal(x)))),
+        size: v.optional(v.union(...SIZES.map((x) => v.literal(x)))),
         board: v.optional(v.object({ provider: v.union(...BOARD_PROVIDERS.map((p) => v.literal(p))), slug: v.string(), url: v.string(), foundBy: v.optional(v.string()) })),
         jobs: v.optional(v.object({ open: v.number(), remote: v.number(), matching: v.array(v.object({ title: v.string(), url: v.string(), location: v.optional(v.string()), direction: v.string() })) })),
         sources: v.array(v.string()),

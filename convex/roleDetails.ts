@@ -2,22 +2,25 @@
 // states them, else by the AI from the description; the board wins. Pure, so the Roles pages use it too.
 // Vocabularies are the ones limits use (limitBuckets.ts), so a role's details compare with the person's limits.
 import { v } from "convex/values";
-import { BASES, CLEARANCES, cap, LEVELS, MODES } from "./limitBuckets";
+import { ACTIVITIES, BASES, CLEARANCES, cap, countryCode, LEVELS, MODES } from "./limitBuckets";
 
 export const SETUPS = MODES;
 export const EMPLOYMENT_TYPES = ["full-time", "part-time", "contract", "temporary", "internship"] as const;
 export const PAY_PERIODS = ["year", "month", "week", "day", "hour"] as const;
-export { CLEARANCES, LEVELS };
+export { ACTIVITIES, CLEARANCES, LEVELS };
 
 export type Setup = (typeof SETUPS)[number];
 export type Seniority = (typeof LEVELS)[number];
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
 export type Clearance = (typeof CLEARANCES)[number];
+export type Activity = (typeof ACTIVITIES)[number];
 export type PayPeriod = (typeof PAY_PERIODS)[number];
 export type Pay = { min?: number; max?: number; currency: string; period: PayPeriod; basis?: (typeof BASES)[number] };
 
-// Missing fields mean the role doesn't say. travel: the most travel it expects, in percent of time (0: none).
-// clearance: the clearance it requires ("none": says none is needed). visa: whether it sponsors a visa.
+// Missing fields mean the role doesn't say (or wasn't read yet). travel: the most travel it expects, in percent of
+// time (0: none). clearance: the clearance it requires ("none": says none is needed). visa: whether it sponsors a
+// visa. activities: matching work activities from ACTIVITIES ([] means the description was read and none applied).
+// citizenship: ISO country codes required ([] means the description was read and no citizenship restriction was stated).
 export type Details = {
   pay?: Pay;
   setup?: Setup;
@@ -28,8 +31,11 @@ export type Details = {
   travel?: number;
   clearance?: Clearance;
   visa?: boolean;
+  activities?: Activity[];
+  citizenship?: string[];
+  hoursPerWeek?: number;
 };
-export const DETAIL_KEYS = ["pay", "setup", "locations", "seniority", "yearsAsked", "employmentType", "travel", "clearance", "visa"] as const;
+export const DETAIL_KEYS = ["pay", "setup", "locations", "seniority", "yearsAsked", "employmentType", "travel", "clearance", "visa", "activities", "citizenship", "hoursPerWeek"] as const;
 export type Source = "board" | "ai";
 export type SourcedDetails = { [K in keyof Details]?: { value: NonNullable<Details[K]>; source: Source } };
 
@@ -45,6 +51,9 @@ export const detailsValidator = v.object({
   travel: v.optional(v.number()),
   clearance: v.optional(literals(CLEARANCES)),
   visa: v.optional(v.boolean()),
+  activities: v.optional(v.array(literals(ACTIVITIES))),
+  citizenship: v.optional(v.array(v.string())),
+  hoursPerWeek: v.optional(v.number()),
 });
 
 // How a role is done when the board's word or place for it names one way only.
@@ -118,6 +127,14 @@ export function cleanDetails(x: unknown): Details {
   const clearance = oneOf(CLEARANCES, r.clearance);
   if (clearance) out.clearance = clearance;
   if (typeof r.visa === "boolean") out.visa = r.visa;
+  if (Array.isArray(r.activities)) {
+    out.activities = [...new Set(r.activities.map((a) => oneOf(ACTIVITIES, a)).filter((a): a is Activity => !!a))];
+  }
+  if (Array.isArray(r.citizenship)) {
+    out.citizenship = [...new Set(r.citizenship.map((c) => (typeof c === "string" ? countryCode(c) : null)).filter((c): c is string => !!c))];
+  }
+  const hours = num(r.hoursPerWeek);
+  if (hours !== undefined && hours > 0 && hours <= 168) out.hoursPerWeek = Math.round(hours);
   return out;
 }
 

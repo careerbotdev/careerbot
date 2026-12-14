@@ -20,8 +20,8 @@ import { currentEmployers } from "./internalMove";
 import { type Board, careerSite, completeListing, interleave, type Read, readBoard, readDescription } from "./boards";
 import { type ApolloJobs, apolloJobsFor, freshenJobs, startPass as startFill } from "./enrich";
 import { activeLimits, itemsOf } from "./itemShapes";
-import { CLEARANCES, type Decision, LEVELS, type LimitLike } from "./limitBuckets";
-import { inWorkCountries, jobFacts, type JobFacts, judgeJob, type LimitResult } from "./jobLimits";
+import { ACTIVITIES, CLEARANCES, type Decision, LEVELS, type LimitLike } from "./limitBuckets";
+import { type CompanyFacts, inWorkCountries, jobFacts, type JobFacts, judgeJob, type LimitResult } from "./jobLimits";
 import { chatJson, giveBack, isConflict, OpenRouterError, retryConflicts, spendingFor, withBackoff } from "./metering";
 import { listOf, number, orNull, type ReplySchema, replyOf, strictObject, string, strings } from "./replyJson";
 import { inPlace, placeOptions } from "./places";
@@ -162,11 +162,14 @@ const sameRow = (a: Row, b: Row) => ROW_KEYS.every((k) => JSON.stringify(a[k]) =
 const priority = (d: Decision) => d.conflicts.length ? 2 : d.preferences.length ? 1 : 0;
 type Choice<L extends LimitLike> = { directionId: Id<"items">; name: string; decision: Decision; results: LimitResult<L>[] };
 type Judged<L extends LimitLike> = Choice<L> & { at: number; stale: boolean; level: Level; score: number | null; reason: string | null };
+export const companyFacts = (c?: Doc<"companies"> | null): CompanyFacts | undefined =>
+  c ? { name: c.name, ...(c.details?.industry ? { industry: c.details.industry } : {}), ...(c.details?.size ? { size: c.details.size } : {}) } : undefined;
+
 type Choices = {
   approved: Map<string, number>;
   saved: LimitLike[];
-  byEmployer: boolean;
-  inspect(p: Doc<"postings">, employer?: string): {
+  byCompany: boolean;
+  inspect(p: Doc<"postings">, company?: string | CompanyFacts): {
     facts: JobFacts; values: Details; details: SourcedDetails;
     assess<L extends LimitLike>(limits: L[], directionId?: Id<"items">): {
       judged: Judged<L>[]; out: (Choice<L> & { at: number })[]; best?: Judged<L>; unscored: Choice<L>[]; other?: Choice<L>;
@@ -177,10 +180,13 @@ export async function roleChoices(ctx: QueryCtx, workspaceId: Id<"workspaces">, 
   const directions = await itemsOf(ctx, workspaceId, "direction", "approved");
   const approved = new Map(directions.map((d) => [String(d._id), d.data.changedAt ?? d.at]));
   const saved = preview ?? (await activeLimits(ctx, workspaceId)).map((l) => l.data);
-  const byEmployer = saved.some((l) => l.kind === "companies" && Array.isArray(l.rule?.exclude) && l.rule.exclude.length);
+  const hasList = (x: unknown) => Array.isArray(x) && x.length > 0;
+  const byEmployer = saved.some((l) => l.kind === "companies" && hasList(l.rule?.exclude));
+  const byCompany = byEmployer || saved.some((l) => l.kind === "companies" && (hasList(l.rule?.industriesWant) || hasList(l.rule?.industriesAvoid) || hasList(l.rule?.sizes)));
   const works = byEmployer ? await currentEmployers(ctx, workspaceId) : null;
-  function inspect(p: Doc<"postings">, employer?: string) {
-    const job = jobFacts(p, employer, !!(works && employer && works.has(normName(employer))));
+  function inspect(p: Doc<"postings">, company?: string | CompanyFacts) {
+    const employer = typeof company === "string" ? company : company?.name;
+    const job = jobFacts(p, company, !!(works && employer && works.has(normName(employer))));
     function assess<L extends LimitLike>(limits: L[], directionId?: Id<"items">) {
       const judged: Judged<L>[] = [];
       const out: (Choice<L> & { at: number })[] = [];
@@ -207,7 +213,7 @@ export async function roleChoices(ctx: QueryCtx, workspaceId: Id<"workspaces">, 
     }
     return { ...job, assess };
   }
-  return { approved, saved, byEmployer, inspect };
+  return { approved, saved, byCompany, inspect };
 }
 
 // Resolve live rules even while a background refresh is rebuilding the index. Only the chosen
@@ -216,7 +222,7 @@ export async function roleDecisions(ctx: QueryCtx, workspaceId: Id<"workspaces">
   const { saved, inspect } = await roleChoices(ctx, workspaceId);
   return (p: Doc<"postings">, c: Doc<"companies">, directionId?: Id<"items">) => {
     if (p.workspaceId !== workspaceId || c.workspaceId !== workspaceId || p.companyId !== c._id) return null;
-    const { best } = inspect(p, c.name).assess(saved, directionId);
+    const { best } = inspect(p, companyFacts(c)).assess(saved, directionId);
     if (!best) return null;
     const { level, score, reason, stale, decision } = best;
     return { directionId: best.directionId, level, score, reason, stale, decision };
@@ -225,10 +231,10 @@ export async function roleDecisions(ctx: QueryCtx, workspaceId: Id<"workspaces">
 
 
 // The role index is disposable: rebuild entirely from the posting, keeping paid assessments intact.
-async function syncRanks(ctx: MutationCtx, p: Doc<"postings">, rated: Rated | null, choices: Choices, employer?: string) {
+async function syncRanks(ctx: MutationCtx, p: Doc<"postings">, rated: Rated | null, choices: Choices, company?: CompanyFacts) {
   const want = new Map<string, Row>();
   if (rated && (p.fit?.length || p.sort || p.fitAt !== undefined)) {
-    const { values: d, facts, assess } = choices.inspect(p, employer);
+    const { values: d, facts, assess } = choices.inspect(p, company);
     const places = facts.places?.map((x) => x.place);
     const countries = [...new Set(facts.places?.flatMap((x) => x.countries ?? []))];
     const base: Row = {
@@ -304,14 +310,14 @@ async function replaceRanks(ctx: MutationCtx, p: Doc<"postings">, want: Map<stri
 // sort or posting. A paid assessment is always indexed, even when it belongs under conflicts.
 export async function ranker(ctx: MutationCtx, workspaceId: Id<"workspaces">, watchedRatings?: Map<string, Rated>) {
   const choices = await roleChoices(ctx, workspaceId);
-  const { approved, saved, inspect, byEmployer } = choices;
-  const known = new Map<string, { name?: string; rating: Rated | null }>();
+  const { approved, saved, inspect, byCompany } = choices;
+  const known = new Map<string, { facts?: CompanyFacts; rating: Rated | null }>();
   async function companyOf(id: Id<"companies">) {
-    if (watchedRatings && !byEmployer) return { name: undefined, rating: watchedRatings.get(id) ?? null };
+    if (watchedRatings && !byCompany) return { facts: undefined, rating: watchedRatings.get(id) ?? null };
     const had = known.get(id);
     if (had) return had;
     const c = await ctx.db.get(id);
-    const company = { name: c?.name, rating: c && c.workspaceId === workspaceId ? watched(c) : null };
+    const company = { facts: companyFacts(c), rating: c && c.workspaceId === workspaceId ? watched(c) : null };
     known.set(id, company);
     return company;
   }
@@ -322,7 +328,7 @@ export async function ranker(ctx: MutationCtx, workspaceId: Id<"workspaces">, wa
     async step(p: Doc<"postings">) {
       const step = stepFor(p, approved);
       if (!step || (!hasFirm && !hasCountries)) return step;
-      const { facts, assess } = inspect(p, byEmployer ? (await companyOf(p.companyId)).name : undefined);
+      const { facts, assess } = inspect(p, byCompany ? (await companyOf(p.companyId)).facts : undefined);
       const { judged, unscored } = assess(saved);
       const byId = new Map([...judged, ...unscored].map((c) => [String(c.directionId), c]));
       // Check only directions still awaiting this step (including directions marked for rerank/rejudge while keeping
@@ -343,7 +349,7 @@ export async function ranker(ctx: MutationCtx, workspaceId: Id<"workspaces">, wa
     },
     async sync(p: Doc<"postings">) {
       const company = p.closedAt === undefined ? await companyOf(p.companyId) : null;
-      await syncRanks(ctx, p, company?.rating ?? null, choices, company?.name);
+      await syncRanks(ctx, p, company?.rating ?? null, choices, company?.facts);
     },
   };
 }
@@ -976,7 +982,7 @@ async function postingInput(ctx: QueryCtx, p: Doc<"postings">, directionIds: Id<
 // What one judging call reads (judgeContext, then its roles from postingInput).
 // turnedDown: roles they said Not for me to, with why, when they learn from their ratings (only role fit reads them; a
 // rubric comparison is scored against their ratings, so it doesn't).
-type JudgeInput = { rubric: Rubric; stories: { title: string; kind: string; body: string }[]; goals: string | null; record: string; years: number; directions: unknown[]; turnedDown?: unknown[]; postings: { id: Id<"postings">; directionIds: Id<"items">[] }[] };
+type JudgeInput = { rubric: Rubric; stories: { title: string; kind: string; body: string }[]; goals: string | null; record: string; years: number; directions: unknown[]; turnedDown?: unknown[]; postings: { id: Id<"postings">; directionIds: Id<"items">[]; description?: string | null }[] };
 
 // Roles they turned down with a reason, latest first: preferences for ranking, never limits.
 const TURNED_DOWN_MAX = 30;
@@ -1110,6 +1116,9 @@ Details: what the posting states about the job, in these fields; leave a field o
 - "travel": the most travel it expects, as a percent of time (0 when it says there's none)
 - "clearance": the security clearance it requires, one of ${CLEARANCES.map((c) => `"${c}"`).join("|")} ("none" when it says none is needed)
 - "visa": true when it offers visa sponsorship, false when it says it doesn't
+- "activities": which of these activities are a real part of the job as described, from ${ACTIVITIES.map((a) => `"${a}"`).join("|")} ([] when the posting has a description and none of those activities apply)
+- "citizenship": ISO 3166-1 alpha-2 country codes when the posting explicitly requires citizenship of specific countries (e.g. ["US"]), or [] when the posting has a description and states no citizenship requirement
+- "hoursPerWeek": expected weekly hours as a number only when explicitly stated (else null)
 
 Brief, for every posting, however well it fits:
 - "job": two or three neutral sentences on what the job is: the work, who it serves, what it asks for. From the posting only.
@@ -1134,6 +1143,9 @@ const DETAILS = strictObject({
   travel: orNull("number"),
   clearance: string,
   visa: orNull("boolean"),
+  activities: strings,
+  citizenship: strings,
+  hoursPerWeek: orNull("number"),
 });
 export const roleFitSchema = (rubric: Rubric): ReplySchema =>
   replyOf("role_fit", "postings", {
@@ -1258,6 +1270,11 @@ export async function judgeCall(ctx: ActionCtx, ws: Id<"workspaces">, input: Jud
   const results = input.postings.map((p) => {
     const r = byId.get(String(p.id));
     const details = r ? cleanDetails(r.details) : {};
+    // Without a description, empty lists aren't evidence that no avoided work or citizenship requirements apply.
+    if (!p.description) {
+      if (!details.activities?.length) delete details.activities;
+      if (!details.citizenship?.length) delete details.citizenship;
+    }
     const brief = { job: text(r?.brief?.job), forYou: text(r?.brief?.forYou) };
     return {
       id: p.id,
@@ -1697,7 +1714,7 @@ async function* liveRoles(ctx: QueryCtx, workspaceId: Id<"workspaces">, rows: Do
     if (!companies.has(r.companyId)) companies.set(r.companyId, await ctx.db.get(r.companyId));
     const c = companies.get(r.companyId);
     if (!c || c.workspaceId !== workspaceId || !watched(c)) continue;
-    const { details, assess } = inspect(p, c.name);
+    const { details, assess } = inspect(p, companyFacts(c));
     const { best, other, out } = assess(saved, r.directionId);
     const state = best ? (best.decision.conflicts.length ? "against" : "judged") : out.length ? "sortedOut" : null;
     if (state !== r.state || (strongOnly && (best?.level !== "strong" || p.rating))) continue;
@@ -1832,8 +1849,8 @@ export const companyCoverage = query({
 // one it was ranked for, or judged a fit for none), or "waiting" (not ranked yet; at a company that isn't a Target or
 // Maybe, not ranked at all).
 export type CompanyGroup = "fit" | "against" | "other" | "waiting";
-function companyStanding(p: Doc<"postings">, choices: Choices, employer: string) {
-  const { assess, values } = choices.inspect(p, employer);
+function companyStanding(p: Doc<"postings">, choices: Choices, company: CompanyFacts) {
+  const { assess, values } = choices.inspect(p, company);
   const { best, out, other } = assess(choices.saved);
   const decision = (best ?? other)?.decision ?? { conflicts: [], preferences: [], unknowns: [] };
   const group: CompanyGroup = decision.conflicts.length ? "against" : best ? best.level === "none" ? "other" : "fit" : out.length ? "other" : "waiting";
@@ -1861,7 +1878,7 @@ export const atCompany = query({
       rows.push({
         id: p._id,
         title: p.title,
-        ...companyStanding(p, choices, c.name),
+        ...companyStanding(p, choices, companyFacts(c)!),
         postedAt: p.postedAt ?? null,
         firstSeen: p.firstSeen,
         rating: p.rating?.value ?? null,
@@ -1883,7 +1900,7 @@ async function eligibleStaleCount(
   changedAt: number,
   cap: number,
   choices: Choices,
-  companyNameOf: (id: Id<"companies">) => Promise<string | undefined>,
+  companyOf: (id: Id<"companies">) => Promise<CompanyFacts | undefined>,
 ) {
   const limit = Math.max(cap + 1, STALE_SCAN_CAP);
   const rows = await ctx.db
@@ -1899,7 +1916,7 @@ async function eligibleStaleCount(
     if (hasFirm || hasCountries) {
       const p = await ctx.db.get(row.postingId);
       if (!p || p.closedAt !== undefined) continue;
-      const { facts, assess } = choices.inspect(p, choices.byEmployer ? await companyNameOf(p.companyId) : undefined);
+      const { facts, assess } = choices.inspect(p, choices.byCompany ? await companyOf(p.companyId) : undefined);
       const { judged, unscored } = assess(choices.saved, directionId);
       const choice = judged[0] ?? unscored[0];
       if (!choice || choice.decision.conflicts.length || !inWorkCountries(choices.saved, { ...facts, direction: choice.name })) continue;
@@ -1922,8 +1939,8 @@ export const overview = query({
     const { workspaceId } = await requireWorkspace(ctx);
     const directions = await scopeOf(ctx, workspaceId, directionId);
     const companies = (await ctx.db.query("companies").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect()).filter(watched);
-    const companyNames = new Map(companies.map((c) => [String(c._id), c.name]));
-    const companyNameOf = async (id: Id<"companies">) => companyNames.get(String(id)) ?? (await ctx.db.get(id))?.name;
+    const companyMap = new Map(companies.map((c) => [String(c._id), companyFacts(c)]));
+    const companyOf = async (id: Id<"companies">) => companyMap.get(String(id)) ?? companyFacts(await ctx.db.get(id));
     const settings = await settingsOf(ctx, workspaceId);
     const dismissed = new Map((settings?.staleDismissed ?? []).map((x) => [String(x.directionId), x.changedAt]));
     const choices = await roleChoices(ctx, workspaceId);
@@ -1931,7 +1948,7 @@ export const overview = query({
     for (const d of directions.filter((x) => !directionId || x._id === directionId)) {
       const changedAt = d.data.changedAt ?? d.at;
       if (dismissed.get(String(d._id)) === changedAt) continue;
-      const stale = await eligibleStaleCount(ctx, workspaceId, d._id, changedAt, STALE_SCAN_CAP, choices, companyNameOf);
+      const stale = await eligibleStaleCount(ctx, workspaceId, d._id, changedAt, STALE_SCAN_CAP, choices, companyOf);
       if (stale.count) staleDirections.push({ id: d._id, name: d.data.name, changedAt, count: stale.count, more: stale.more });
     }
     const out = await ctx.db.query("roleRanks").withIndex("by_newest", (q) => q.eq("workspaceId", workspaceId).eq("directionId", directionId).eq("state", "sortedOut")).take(COUNT_CAP + 1);
@@ -2127,12 +2144,12 @@ export const autoAdaptDirection = internalMutation({
     if (!d || d.workspaceId !== workspaceId || d.kind !== "direction" || d.status !== "approved") return { skipped: "missing" as const };
     if ((d.data.changedAt ?? d.at) !== changedAt) return { skipped: "superseded" as const };
     const choices = await roleChoices(ctx, workspaceId);
-    const names = new Map<string, string | undefined>();
-    const companyNameOf = async (id: Id<"companies">) => {
-      if (!names.has(String(id))) names.set(String(id), (await ctx.db.get(id))?.name);
-      return names.get(String(id));
+    const seen = new Map<string, CompanyFacts | undefined>();
+    const companyOf = async (id: Id<"companies">) => {
+      if (!seen.has(String(id))) seen.set(String(id), companyFacts(await ctx.db.get(id)));
+      return seen.get(String(id));
     };
-    const stale = await eligibleStaleCount(ctx, workspaceId, directionId, changedAt, AUTO_ADAPT_MAX, choices, companyNameOf);
+    const stale = await eligibleStaleCount(ctx, workspaceId, directionId, changedAt, AUTO_ADAPT_MAX, choices, companyOf);
     if (!stale.count) return { skipped: "fresh" as const };
     if (stale.more) return { skipped: "overCap" as const, count: stale.count };
     await rankAgainFor(ctx, workspaceId, "automatic", directionId, true);
@@ -2196,7 +2213,7 @@ export const get = query({
     const c = await ctx.db.get(p.companyId);
     const text = await textOf(ctx, id);
     const { inspect, saved } = await roleChoices(ctx, workspaceId);
-    const { details, assess } = inspect(p, c?.name);
+    const { details, assess } = inspect(p, companyFacts(c));
     const { judged, unscored } = assess(saved);
     return {
       id: p._id,

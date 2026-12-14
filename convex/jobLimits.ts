@@ -12,8 +12,11 @@ export type JobFacts = Scope & {
   sources?: Partial<Record<keyof Details, Source>>;
 };
 
+export type CompanyFacts = { name?: string; industry?: string; size?: string };
+
 // Board fields win, including a changed location line. A false remote flag is not evidence of onsite work.
-export function jobFacts(p: { remote: boolean; location?: string; boardDetails?: Details; details?: Details }, employer?: string, internalMove = false) {
+export function jobFacts(p: { remote: boolean; location?: string; boardDetails?: Details; details?: Details }, company?: string | CompanyFacts, internalMove = false) {
+  const co = typeof company === "string" ? { name: company } : company;
   const board = p.boardDetails;
   const setup = board?.setup ?? setupOf(p.location) ?? (p.remote ? "remote" : undefined);
   const locations = board?.locations?.length ? board.locations : p.location && !/^(remote|hybrid|on[- ]?site)$/i.test(p.location) ? [p.location] : undefined;
@@ -21,7 +24,9 @@ export function jobFacts(p: { remote: boolean; location?: string; boardDetails?:
   const d = valuesOf(details);
   const places = d.locations?.flatMap((line) => line.split(/\s*(?:[;|]|\s\/\s)\s*/).filter(Boolean).map((place) => ({ place, countries: jobCountries(place) })));
   const facts: JobFacts = {
-    employer, internalMove, pay: d.pay, level: d.seniority, travelPercent: d.travel, clearanceRequired: d.clearance, sponsors: d.visa,
+    employer: co?.name, internalMove, industry: co?.industry, size: co?.size,
+    pay: d.pay, level: d.seniority, travelPercent: d.travel, hoursPerWeek: d.hoursPerWeek,
+    clearanceRequired: d.clearance, sponsors: d.visa, activities: d.activities, citizenshipRequired: d.citizenship,
     fullTime: d.employmentType === "full-time" ? true : d.employmentType === "part-time" ? false : undefined,
     modes: d.setup ? [d.setup] : undefined, places, sources: Object.fromEntries(Object.entries(details).map(([k, x]) => [k, x.source])),
   };
@@ -30,7 +35,7 @@ export function jobFacts(p: { remote: boolean; location?: string; boardDetails?:
 
 type Verdict = "pass" | "fail" | "unknown";
 type Evidence = Source | "company" | "missing" | "stated";
-type Check = { verdict: Verdict; reason: string; source: Evidence };
+type Check = { verdict: Verdict; reason: string; source: Evidence; preferenceOnly?: boolean };
 export type LimitResult<L extends LimitLike> = Check & { limit: L; applicable: boolean | null };
 
 function check(limit: LimitLike, job: JobFacts): Check {
@@ -39,9 +44,9 @@ function check(limit: LimitLike, job: JobFacts): Check {
   const missing = (reason: string): Check => ({ verdict: "unknown", reason, source: "missing" });
   if (!Object.keys(r).length) return missing(`Check ${label.toLowerCase()} against your wording`);
   const checks: Check[] = [];
-  const add = (key: keyof Details | "company" | null, ok: boolean | undefined, reason: string, unknown: string) => {
+  const add = (key: keyof Details | "company" | null, ok: boolean | undefined, reason: string, unknown: string, preferenceOnly = false) => {
     if (ok === undefined) checks.push(missing(unknown));
-    else checks.push({ verdict: ok ? "pass" : "fail", reason: ok ? `${label} fits` : reason, source: key === "company" ? key : (key && job.sources?.[key]) || "stated" });
+    else checks.push({ verdict: ok ? "pass" : "fail", reason: ok ? `${label} fits` : reason, source: key === "company" ? key : (key && job.sources?.[key]) || "stated", ...(preferenceOnly ? { preferenceOnly: true } : {}) });
   };
   switch (limit.kind) {
     case "location": {
@@ -88,7 +93,7 @@ function check(limit: LimitLike, job: JobFacts): Check {
       break;
     }
     case "schedule":
-      if (typeof r.hoursPerWeekMax === "number") add(null, job.hoursPerWeek === undefined ? undefined : job.hoursPerWeek <= r.hoursPerWeekMax, `More than ${r.hoursPerWeekMax} hours a week`, "Hours per week aren’t stated");
+      if (typeof r.hoursPerWeekMax === "number") add("hoursPerWeek", job.hoursPerWeek === undefined ? undefined : job.hoursPerWeek <= r.hoursPerWeekMax, `More than ${r.hoursPerWeekMax} hours a week`, "Hours per week aren’t stated");
       if (typeof r.fullTime === "boolean") add("employmentType", job.fullTime === undefined ? undefined : job.fullTime === r.fullTime, r.fullTime ? "Part-time; you set full-time" : "Full-time; you set part-time", "Check whether this is full-time or part-time");
       break;
     case "seniority":
@@ -97,16 +102,17 @@ function check(limit: LimitLike, job: JobFacts): Check {
       break;
     case "companies":
       if (Array.isArray(r.exclude)) add("company", job.internalMove || (job.employer ? !r.exclude.some((e: string) => e.toLowerCase() === job.employer!.toLowerCase()) : undefined), "An employer you ruled out", "Check the employer");
-      if (Array.isArray(r.industriesWant)) add("company", job.industry ? r.industriesWant.includes(job.industry) : undefined, "Outside your preferred industries", "Check the industry");
+      // Positive "wanted" lists steer priority rather than hard-excluding roles even when the limit card is Firm.
+      if (Array.isArray(r.industriesWant)) add("company", job.industry ? r.industriesWant.includes(job.industry) : undefined, "Outside your preferred industries", "Check the industry", true);
       if (Array.isArray(r.industriesAvoid)) add("company", job.industry ? !r.industriesAvoid.includes(job.industry) : undefined, "An industry you avoid", "Check the industry");
       if (Array.isArray(r.sizes)) add("company", job.size ? r.sizes.includes(job.size) : undefined, "Outside the company sizes you set", "Check the company size");
       break;
     case "work":
-      if (Array.isArray(r.avoid)) add(null, job.activities && !job.activities.some((a) => (r.avoid as string[]).includes(a)), "Includes work you avoid", "Check for work you avoid");
-      if (Array.isArray(r.want)) add(null, job.activities?.some((a) => (r.want as string[]).includes(a)), "Missing work you want", "Check for the work you want");
+      if (Array.isArray(r.avoid)) add("activities", job.activities && !job.activities.some((a) => (r.avoid as string[]).includes(a)), "Includes work you avoid", "Check for work you avoid");
+      if (Array.isArray(r.want)) add("activities", job.activities?.some((a) => (r.want as string[]).includes(a)), "Missing work you want", "Check for the work you want", true);
       break;
     case "eligibility":
-      if (r.citizenship || job.citizenshipRequired?.length) add(null, job.citizenshipRequired && Array.isArray(r.citizenship) ? !job.citizenshipRequired.length || job.citizenshipRequired.some((c) => (r.citizenship as string[]).includes(c)) : undefined, "Requires another citizenship", "Check citizenship requirements");
+      if (r.citizenship || job.citizenshipRequired?.length) add("citizenship", job.citizenshipRequired && Array.isArray(r.citizenship) ? !job.citizenshipRequired.length || job.citizenshipRequired.some((c) => (r.citizenship as string[]).includes(c)) : undefined, "Requires another citizenship", "Check citizenship requirements");
       if (r.clearance || job.clearanceRequired) {
         const rank = (x: string) => CLEARANCES.indexOf(x as (typeof CLEARANCES)[number]);
         add("clearance", job.clearanceRequired === "none" || (job.clearanceRequired && typeof r.clearance === "string" ? rank(r.clearance) >= rank(job.clearanceRequired) : undefined), PROBLEM_LABELS.clearance, "Check the clearance required");
@@ -115,7 +121,11 @@ function check(limit: LimitLike, job: JobFacts): Check {
       break;
   }
   const fails = checks.filter((c) => c.verdict === "fail");
-  if (fails.length) return { ...fails[0], reason: fails.map((c) => c.reason).join("; ") };
+  if (fails.length) {
+    const hard = fails.filter((c) => !c.preferenceOnly);
+    const chosen = hard.length ? hard : fails;
+    return { ...chosen[0], reason: chosen.map((c) => c.reason).join("; "), ...(hard.length ? { preferenceOnly: undefined } : { preferenceOnly: true }) };
+  }
   const unknown = checks.filter((c) => c.verdict === "unknown");
   if (unknown.length) return missing([...new Set(unknown.map((c) => c.reason))].join("; "));
   return checks[0] ?? { verdict: "pass", reason: `${label} fits`, source: "stated" };
@@ -172,7 +182,8 @@ export function judgeJob<L extends LimitLike>(limits: L[], job: JobFacts) {
     }
     results.push({ limit, ...result, applicable: applicable ?? null });
     // Old approvals without an explicit choice remain preferences, never new exclusions.
-    const bucket = result.verdict === "unknown" ? decision.unknowns : limit.firm === true ? decision.conflicts : decision.preferences;
+    // Positive "wanted" lists (industriesWant, work.want) also stay preferences even on a Firm card.
+    const bucket = result.verdict === "unknown" ? decision.unknowns : limit.firm === true && !result.preferenceOnly ? decision.conflicts : decision.preferences;
     if (result.verdict !== "pass" && !bucket.includes(result.reason)) bucket.push(result.reason);
   }
   return { keep: !decision.conflicts.length, decision, results };

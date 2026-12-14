@@ -2,6 +2,16 @@
 
 What changed in each version of CareerBot, newest first. The same notes are at https://careerbot.dev/changelog.
 
+## 0.50.0 · 2026-12-14 — Automatic industry, work and citizenship checks
+
+CareerBot now extracts company industry and size plus role work activities, citizenship requirements and weekly hours so roles clear Check first automatically, and treats wanted industries and wanted work as preferences rather than hard exclusions.
+
+### Better
+
+- **Pursuits:** Extract company industry and size plus role work activities and citizenship rules so roles clear Check first automatically instead of leaving those limits unknown.
+
+All releases: https://careerbot.dev/changelog#v0.50.0
+
 ## 0.49.1 · 2026-12-14 — Faster stale-role updates and accurate banner
 
 Roles blocked by firm limits no longer appear on the stale-roles banner, and clicking Update reads stale rows directly from the index so the job appears in Activity right away.

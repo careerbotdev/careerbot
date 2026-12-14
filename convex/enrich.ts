@@ -12,7 +12,7 @@ import { braveKeyFor } from "./braveKey";
 import { cancelledError, refuseCancelled, stopIfCancelled, wasCancelled } from "./cancel";
 import { boardAt, interleave, matchesTitle, NOT_READ, pageText, publicHost, type Read } from "./boards";
 import { findBoard, homePage } from "./boardFinder";
-import { countryCode, countryName, type LimitLike } from "./limitBuckets";
+import { countryCode, countryName, INDUSTRIES, type LimitLike, SIZES } from "./limitBuckets";
 import { jobFacts, judgeJob } from "./jobLimits";
 import type { Details } from "./roleDetails";
 import { DEFAULT_LENS } from "./lens";
@@ -166,10 +166,14 @@ export const save = internalMutation({
     if (!c || c.workspaceId !== workspaceId) return false;
     // Refuse an operator's stale snapshot rather than overwrite concurrent enrichment or role counts.
     if (expectedDetails !== undefined && JSON.stringify(c.details) !== JSON.stringify(expectedDetails)) return false;
+    const nextDetails = details as Doc<"companies">["details"];
     // A Target or Maybe whose board this read found first (one they rated before its details were filled in): its
     // roles are read now, not at the next daily pass.
-    const found = !c.details?.board && !!(details as Doc<"companies">["details"])?.board && (c.rating?.value === "excited" || c.rating?.value === "maybe");
-    await ctx.db.patch(id, { details: details as Doc<"companies">["details"], ...(found ? { rolesCheckAt: Date.now() } : {}) });
+    const watchedNow = c.rating?.value === "excited" || c.rating?.value === "maybe";
+    const found = !c.details?.board && !!nextDetails?.board && watchedNow;
+    const companyFactsChanged = watchedNow && (c.details?.industry !== nextDetails?.industry || c.details?.size !== nextDetails?.size);
+    await ctx.db.patch(id, { details: nextDetails, ...(found ? { rolesCheckAt: Date.now() } : {}) });
+    if (companyFactsChanged) await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId, companyId: id });
     if (found) await ctx.scheduler.runAfter(0, internal.roles.readAsked, { workspaceId });
     return true;
   },
@@ -289,13 +293,31 @@ export const setWebsite = mutation({
   },
 });
 
-const KNOWN_SUMMARY = `Each company's website couldn't be read. For each company you actually know (matching both the name and the website), write "summary": one plain sentence on what it builds or sells and for whom. No hype. If you don't know the company for sure, set "summary" to null; never guess from the name. Reply with JSON: {"companies":[{"id","summary"}]}.`;
+export type CompanyIndustry = (typeof INDUSTRIES)[number];
+export type CompanySize = (typeof SIZES)[number];
+const pick = <T extends string>(list: readonly T[], x: unknown): T | undefined =>
+  typeof x === "string" && (list as readonly string[]).includes(x.trim().toLowerCase()) ? (x.trim().toLowerCase() as T) : undefined;
+export const cleanCompanyIndustry = (x: unknown): CompanyIndustry | undefined => pick(INDUSTRIES, x);
+export const cleanCompanySize = (x: unknown): CompanySize | undefined => pick(SIZES, x);
 
-const SUMMARY = `For each company, write "summary": one plain sentence on what the company actually builds or sells and for whom, from its own website text only. No hype, no adjectives it didn't earn, no guessing. If the text doesn't say, write "Its website doesn't say what it builds." Reply with JSON only: {"companies":[{"id": "...", "summary": "..."}]}.`;
+const INDUSTRY_WORDS = INDUSTRIES.map((x) => `"${x}"`).join("|");
+const SIZE_WORDS = SIZES.map((x) => `"${x}"`).join("|");
+
+const KNOWN_SUMMARY = `Each company's website couldn't be read. For each company you actually know (matching both the name and the website), write:
+- "summary": one plain sentence on what it builds or sells and for whom. No hype. If you don't know the company for sure, set "summary" to null; never guess from the name.
+- "industry": one of ${INDUSTRY_WORDS}, or "" if you don't know.
+- "size": approximate employee headcount bucket, one of ${SIZE_WORDS}, or "" if you don't know.
+Reply with JSON: {"companies":[{"id","summary","industry","size"}]}.`;
+
+const SUMMARY = `For each company, from its own website text only, write:
+- "summary": one plain sentence on what the company actually builds or sells and for whom. No hype, no adjectives it didn't earn, no guessing. If the text doesn't say, write "Its website doesn't say what it builds."
+- "industry": best-matching primary industry from ${INDUSTRY_WORDS}, or "" if the text doesn't say.
+- "size": employee headcount bucket from ${SIZE_WORDS} if stated or clearly known for a well-known company, else "".
+Reply with JSON only: {"companies":[{"id": "...", "summary": "...", "industry": "...", "size": "..."}]}.`;
 
 // The replies' shapes (structured output, metering.chat), as runEnrich and judgeFit read them.
-export const SUMMARY_SCHEMA = replyOf("company_summaries", "companies", { id: string, summary: string });
-export const KNOWN_SUMMARY_SCHEMA = replyOf("company_summaries_known", "companies", { id: string, summary: orNull("string") });
+export const SUMMARY_SCHEMA = replyOf("company_summaries", "companies", { id: string, summary: string, industry: string, size: string });
+export const KNOWN_SUMMARY_SCHEMA = replyOf("company_summaries_known", "companies", { id: string, summary: orNull("string"), industry: string, size: string });
 // With the company goals judged, each company also carries "goals".
 export const companyFitSchema = (judge: boolean): ReplySchema =>
   replyOf("company_fit", "companies", { id: string, fit: listOf({ directionId: string, level: string, reason: string }), ...(judge ? { goals: strictObject({ level: string, reason: string }) } : {}) });
@@ -408,9 +430,11 @@ export async function runEnrich(ctx: ActionCtx, job: Doc<"jobs">) {
   const withText = results.filter((r) => r.text.length > 80);
   let costUsd = 0;
   const summaries = new Map<string, string>();
+  const industries = new Map<string, CompanyIndustry>();
+  const sizes = new Map<string, CompanySize>();
   if (withText.length) {
     const choice = await modelFor(ctx, ws, "companies");
-    const reply = await chatJson<{ companies?: { id?: string; summary?: string }[] }>(ctx, {
+    const reply = await chatJson<{ companies?: { id?: string; summary?: string; industry?: string; size?: string }[] }>(ctx, {
       workspaceId: ws,
       purpose: "company summaries",
       maxTokens: 16_000,
@@ -423,14 +447,21 @@ export async function runEnrich(ctx: ActionCtx, job: Doc<"jobs">) {
       ],
     });
     costUsd = reply.costUsd;
-    for (const x of reply.out.companies ?? []) if (x.id && x.summary) summaries.set(x.id, x.summary.trim());
+    for (const x of reply.out.companies ?? []) {
+      if (!x.id) continue;
+      if (x.summary) summaries.set(x.id, x.summary.trim());
+      const ind = cleanCompanyIndustry(x.industry);
+      if (ind) industries.set(x.id, ind);
+      const sz = cleanCompanySize(x.size);
+      if (sz) sizes.set(x.id, sz);
+    }
   }
   // No readable or useful site: a summary from general knowledge, labelled, only for companies the model actually knows.
   // Also when the site was read but says nothing about what the company does (menus and cookie notices only).
   const noText = results.filter((r) => { const x = summaries.get(String(r.id)); return !x || x.startsWith("Its website doesn't say") || x.startsWith("Its website doesn’t say"); });
   if (noText.length) {
     const choice = await modelFor(ctx, ws, "companies");
-    const reply = await chatJson<{ companies?: { id?: string; summary?: string | null }[] }>(ctx, {
+    const reply = await chatJson<{ companies?: { id?: string; summary?: string | null; industry?: string; size?: string }[] }>(ctx, {
       workspaceId: ws,
       purpose: "company summaries (general knowledge)",
       maxTokens: 16_000,
@@ -443,14 +474,28 @@ export async function runEnrich(ctx: ActionCtx, job: Doc<"jobs">) {
       ],
     });
     costUsd += reply.costUsd;
-    for (const x of reply.out.companies ?? [])
-      if (x.id && x.summary?.trim()) summaries.set(x.id, `From general knowledge: ${x.summary.trim().replace(/^From general knowledge:\s*/i, "")}`);
+    for (const x of reply.out.companies ?? []) {
+      if (!x.id) continue;
+      if (x.summary?.trim()) summaries.set(x.id, `From general knowledge: ${x.summary.trim().replace(/^From general knowledge:\s*/i, "")}`);
+      const ind = cleanCompanyIndustry(x.industry);
+      if (ind && !industries.has(x.id)) industries.set(x.id, ind);
+      const sz = cleanCompanySize(x.size);
+      if (sz && !sizes.has(x.id)) sizes.set(x.id, sz);
+    }
   }
   // Cancelled from Activity while this batch was read: what it found isn't saved.
   await stopIfCancelled(ctx, job._id);
   for (const r of results) {
-    const summary = summaries.get(String(r.id));
-    await ctx.runMutation(internal.enrich.save, { workspaceId: ws, jobId: job._id, id: r.id, details: { ...r.details, ...(summary ? { summary } : {}) } });
+    const id = String(r.id);
+    const summary = summaries.get(id);
+    const industry = industries.get(id);
+    const size = sizes.get(id);
+    await ctx.runMutation(internal.enrich.save, {
+      workspaceId: ws,
+      jobId: job._id,
+      id: r.id,
+      details: { ...r.details, ...(summary ? { summary } : {}), ...(industry ? { industry } : {}), ...(size ? { size } : {}) },
+    });
   }
   // Keep going until details are in; the batches after that judge fit.
   await ctx.runMutation(internal.enrich.next, { workspaceId: ws, origin: job.origin, after: job._id });

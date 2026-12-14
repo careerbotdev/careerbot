@@ -2138,3 +2138,43 @@ test("stale roles blocked by a firm limit are not counted in overview.staleDirec
   expect(ov.stale).toBe(false);
   expect(ov.staleDirections).toEqual([]);
 });
+
+test("judging extracts work activities and citizenship, combines company industry and size, and clears Check first on Roles", async () => {
+  const s = await setup();
+  await s.t.run(async (ctx) => {
+    await ctx.db.patch(s.company, {
+      details: {
+        board: { provider: "greenhouse", slug: "acme", url: "https://boards.greenhouse.io/acme" },
+        industry: "ai",
+        size: "201-1000",
+        sources: [],
+        at: 0,
+      },
+    });
+    await ctx.db.insert("items", {
+      workspaceId: s.a.w, kind: "limit", status: "approved",
+      data: { kind: "companies", label: "Companies", value: "AI companies", firm: true, rule: { industriesWant: ["ai"], industriesAvoid: ["staffing"] } },
+      sources: [], at: 0,
+    });
+    await ctx.db.insert("items", {
+      workspaceId: s.a.w, kind: "limit", status: "approved",
+      data: { kind: "work", label: "Work", value: "No cold calling; want partnerships", firm: true, rule: { avoid: ["cold calling"], want: ["partnerships"] } },
+      sources: [], at: 0,
+    });
+    await ctx.db.insert("items", {
+      workspaceId: s.a.w, kind: "limit", status: "approved",
+      data: { kind: "eligibility", label: "Eligibility", value: "US citizen", firm: true, rule: { citizenship: ["US"], sponsorshipNeeded: false } },
+      sources: [], at: 0,
+    });
+  });
+  stubWorld({ jobs: [{ id: 1, title: "Partner Sales Lead", location: "Remote, US" }] });
+  reshapeJudging((p) => ({
+    ...p,
+    details: { setup: "remote", locations: ["Remote, US"], seniority: "lead", activities: ["partnerships", "closing deals"], citizenship: [] },
+  }));
+  await s.pass("2026-09-20T09:00:00Z");
+
+  const listed = (await view(s, undefined)).ranked;
+  expect(listed).toHaveLength(1);
+  expect(listed[0].decision).toEqual({ conflicts: [], preferences: [], unknowns: [] });
+});

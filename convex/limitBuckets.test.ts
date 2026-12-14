@@ -175,3 +175,48 @@ test("standalone conditional limits keep passing jobs as pass, unspecified total
   const { facts } = jobFacts({ remote: false, boardDetails: { locations: ["New York, NY"] } });
   expect(judgeJob([onsiteAustin], facts).results[0]).toMatchObject({ verdict: "fail" });
 });
+
+test("jobFacts wires company industry/size and role activities/citizenship/hours, and wanted lists stay preference-only even on Firm limits", () => {
+  const limits = [
+    L("companies", { exclude: ["OldCo"], industriesAvoid: ["staffing"], industriesWant: ["ai", "robotics"], sizes: ["51-200", "201-1000"] }),
+    L("work", { avoid: ["cold calling", "customer support"], want: ["partnerships", "closing deals"] }),
+    L("eligibility", { citizenship: ["US"], sponsorshipNeeded: false }),
+    L("schedule", { hoursPerWeekMax: 45, fullTime: true }),
+  ];
+
+  // Everything passes cleanly when company industry/size and role activities/citizenship are populated.
+  const clear = jobFacts(
+    {
+      remote: true,
+      details: { activities: ["partnerships", "solution design"], citizenship: [], hoursPerWeek: 40, employmentType: "full-time" },
+    },
+    { name: "Acme AI", industry: "ai", size: "201-1000" },
+  );
+  const clearRes = judgeJob(limits, clear.facts);
+  expect(clearRes.keep).toBe(true);
+  expect(clearRes.decision).toEqual({ conflicts: [], preferences: [], unknowns: [] });
+  expect(recommendation("strong", clearRes.decision)).toBe("Worth a look");
+
+  // Non-matching industriesWant or work.want lowers priority (preference) instead of hard-blocking even when firm: true.
+  const outsideWanted = jobFacts(
+    {
+      remote: true,
+      details: { activities: ["solution design"], citizenship: [], hoursPerWeek: 40, employmentType: "full-time" },
+    },
+    { name: "FinCo", industry: "fintech", size: "201-1000" },
+  );
+  const prefRes = judgeJob(limits, outsideWanted.facts);
+  expect(prefRes.keep).toBe(true);
+  expect(prefRes.decision.conflicts).toEqual([]);
+  expect(prefRes.decision.preferences).toEqual(["Outside your preferred industries", "Missing work you want"]);
+  expect(recommendation("strong", prefRes.decision)).toBe("Lower priority");
+
+  // Hard exclusions (avoided industry, excluded employer, avoided work) still hard-block on a Firm limit.
+  const avoided = jobFacts(
+    { remote: true, details: { activities: ["cold calling"], citizenship: [], hoursPerWeek: 40, employmentType: "full-time" } },
+    { name: "StaffCo", industry: "staffing", size: "201-1000" },
+  );
+  const hardRes = judgeJob(limits, avoided.facts);
+  expect(hardRes.keep).toBe(false);
+  expect(hardRes.decision.conflicts).toEqual(["An industry you avoid", "Includes work you avoid"]);
+});

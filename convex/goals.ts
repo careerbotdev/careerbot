@@ -10,7 +10,7 @@ import { clashKey, clashOf, CONDITIONS, cleanRule, cleanWhen, invalidFields, LIM
 import { boolean, listOf, orNull, type ReplySchema, strictObject, string, strings } from "./replyJson";
 import { type ItemOf, type ItemStatus, itemsOf, pickDirection, pickLimit, STATUSES } from "./itemShapes";
 import { autoAdapts } from "./discovery";
-import { roleChoices, scheduleAutoAdapt } from "./roles";
+import { companyFacts, roleChoices, scheduleAutoAdapt } from "./roles";
 import type { LimitResult } from "./jobLimits";
 import { backgroundNarratives, counted, sourceCheck } from "./recordContext";
 import { factsOn } from "./factsSwitch";
@@ -1040,7 +1040,7 @@ async function judgeListed(ctx: QueryCtx, workspaceId: Id<"workspaces">, draft?:
     if (!companies.has(row.companyId)) companies.set(row.companyId, await ctx.db.get(row.companyId));
     const c = companies.get(row.companyId);
     if (!c || c.workspaceId !== workspaceId || c.archived || c.screened?.employer === false || !(c.rating?.value === "excited" || c.rating?.value === "maybe")) continue;
-    const { assess } = inspect(p, c.name);
+    const { assess } = inspect(p, companyFacts(c));
     const judge = (limits: Judged[]) => {
       const { best } = assess(limits);
       if (!best) return null;

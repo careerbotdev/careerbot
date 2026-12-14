@@ -680,7 +680,7 @@ model {
         }
       }
       rankRoles = aiStep 'Rank roles' {
-        description 'Rank the work for each eligible direction using the saved rubric: level, score, reason and any stretch in experience. Read details from the posting and prefer explicit board facts. Apply limits separately from the professional assessment: a firm conflict sets a role apart, a preference gap lowers priority and an unknown calls for confirmation. Reapplying these rules does not call the model.'
+        description 'Rank the work for each eligible direction using the saved rubric: level, score, reason and any stretch in experience. Read details from the posting (including work activities, citizenship requirements and weekly hours) and prefer explicit board facts; combine with company industry and size. Apply limits separately from the professional assessment: a firm conflict sets a role apart, a preference gap (including wanted industries or wanted work) lowers priority and an unknown calls for confirmation. Reapplying these rules does not call the model.'
         metadata {
           functions 'roles:judgeInput, roles:saveFit'
           model_task 'companies'
@@ -866,7 +866,7 @@ model {
       admin = service 'Admin fixes' {
         #operatorOnly
         metadata {
-          functions 'admin:mergeRoles, admin:rankAgain, admin:setBoard, admin:applyRubric, admin:setStretch, admin:clearRoleFailures, admin:clearRoleQueue, admin:stopRoles, admin:rejudgeRoles, admin:clearStuckRechecks, admin:probe, admin:probeReader, admin:rejudge, admin:setNarrativeKind, admin:deleteNarrative, admin:setItemStatus, admin:setFactText, admin:deleteItem, admin:setSuggestion, admin:setAiChoice, admin:setAiTask, admin:startGoals, admin:startJob, admin:addNarrative, admin:saveNarrative, admin:readNarrative, admin:purgeNarrative, admin:createTrialWorkspace, admin:addTrialPosting, admin:readTrialProject, admin:setLikes, admin:screenNow, admin:clearBoards, admin:clearNoBoard, admin:coverageCompanies, admin:boardCoverage, admin:boardlessWatched, admin:saveFoundBoard, admin:findBoards, admin:purgePage'
+          functions 'admin:mergeRoles, admin:rankAgain, admin:setBoard, admin:applyRubric, admin:setStretch, admin:clearRoleFailures, admin:clearRoleQueue, admin:setLimitFirm, admin:companyBackfillBatch, admin:saveCompanyFacts, admin:backfillCompanyDetails, admin:roleDetailsBackfillBatch, admin:saveRoleDetailsBackfill, admin:backfillRoleDetails, admin:stopRoles, admin:rejudgeRoles, admin:clearStuckRechecks, admin:probe, admin:probeReader, admin:rejudge, admin:setNarrativeKind, admin:deleteNarrative, admin:setItemStatus, admin:setFactText, admin:deleteItem, admin:setSuggestion, admin:setAiChoice, admin:setAiTask, admin:startGoals, admin:startJob, admin:addNarrative, admin:saveNarrative, admin:readNarrative, admin:purgeNarrative, admin:createTrialWorkspace, admin:addTrialPosting, admin:readTrialProject, admin:setLikes, admin:screenNow, admin:clearBoards, admin:clearNoBoard, admin:coverageCompanies, admin:boardCoverage, admin:boardlessWatched, admin:saveFoundBoard, admin:findBoards, admin:purgePage'
         }
       }
       funnelApi = service 'Funnel' {

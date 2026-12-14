@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.50.0",
+    "date": "2026-12-14",
+    "title": "Automatic industry, work and citizenship checks",
+    "summary": "CareerBot now extracts company industry and size plus role work activities, citizenship requirements and weekly hours so roles clear Check first automatically, and treats wanted industries and wanted work as preferences rather than hard exclusions.",
+    "items": [
+      {
+        "kind": "better",
+        "area": "Pursuits",
+        "note": "Extract company industry and size plus role work activities and citizenship rules so roles clear Check first automatically instead of leaving those limits unknown.",
+        "where": "/pursuits"
+      }
+    ],
+    "new": [],
+    "better": [
+      "Extract company industry and size plus role work activities and citizenship rules so roles clear Check first automatically instead of leaving those limits unknown."
+    ],
+    "fixed": [],
+    "selfHost": [],
+    "needsAction": false,
+    "shots": []
+  },
+  {
     "version": "0.49.1",
     "date": "2026-12-14",
     "title": "Faster stale-role updates and accurate banner",

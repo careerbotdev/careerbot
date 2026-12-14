@@ -1,6 +1,7 @@
 import Ajv from "ajv";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { COMPANY_CLASSIFY_SCHEMA, ROLE_DETAILS_BACKFILL_SCHEMA } from "./admin";
 import { ASK_SCHEMA } from "./ask";
 import { CONFLICTS_SCHEMA } from "./conflicts";
 import { DETAIL_SCHEMA, SUGGEST_SCHEMA } from "./directions";
@@ -64,6 +65,9 @@ const details = {
   travel: null,
   clearance: "",
   visa: null,
+  activities: ["onboarding", "implementation"],
+  citizenship: [],
+  hoursPerWeek: null,
 };
 const posting = { id: "p1", fit: [{ directionId: "d1", level: "strong", score: 82, reason: "Runs onboarding for clinics." }], details, brief: { job: "Leads onboarding.", forYou: "You led onboarding at Brightline." } };
 const skill = { id: "", kind: "tool", name: "Salesforce", group: "CRM", from: { roles: ["brightline-cs-lead"], projects: [], facts: ["f1"] }, lowValue: "", issuer: "", earned: "", sameAs: "", sameWhy: "" };
@@ -110,8 +114,10 @@ const cases: Case[] = [
   { step: "limit rule", schema: limitRuleSchema("pay"), reads: { rule: payRule }, refuses: { rule: { min: 120000 } } },
   { step: "role sort", schema: sortSchema(3), reads: { r1: ["d2"], r2: [], r3: ["d1", "d3"] }, refuses: { r1: ["d2"], r2: [] } },
   { step: "line check", schema: LINE_CHECK_SCHEMA, reads: { supported: false, beyond: ["40 clinics"] }, refuses: { supported: "no", beyond: [] } },
-  { step: "company summaries", schema: SUMMARY_SCHEMA, reads: { companies: [{ id: "c1", summary: "Builds scheduling software for clinics." }] }, refuses: { companies: [{ id: "c1", summary: null }] } },
-  { step: "company summaries (general knowledge)", schema: KNOWN_SUMMARY_SCHEMA, reads: { companies: [{ id: "c1", summary: null }, { id: "c2", summary: "Sells payroll software." }] }, refuses: { companies: [{ id: "c1" }] } },
+  { step: "company summaries", schema: SUMMARY_SCHEMA, reads: { companies: [{ id: "c1", summary: "Builds scheduling software for clinics.", industry: "healthcare", size: "51-200" }] }, refuses: { companies: [{ id: "c1", summary: null, industry: "", size: "" }] } },
+  { step: "company summaries (general knowledge)", schema: KNOWN_SUMMARY_SCHEMA, reads: { companies: [{ id: "c1", summary: null, industry: "", size: "" }, { id: "c2", summary: "Sells payroll software.", industry: "fintech", size: "201-1000" }] }, refuses: { companies: [{ id: "c1" }] } },
+  { step: "company classification", schema: COMPANY_CLASSIFY_SCHEMA, reads: { companies: [{ id: "c1", industry: "ai", size: "201-1000" }] }, refuses: { companies: [{ id: "c1", industry: "ai" }] } },
+  { step: "role details backfill", schema: ROLE_DETAILS_BACKFILL_SCHEMA, reads: { postings: [{ id: "p1", activities: ["partnerships"], citizenship: [], hoursPerWeek: null }] }, refuses: { postings: [{ id: "p1", activities: "partnerships", citizenship: [], hoursPerWeek: null }] } },
   { step: "company fit", schema: companyFitSchema(false), reads: { companies: [{ id: "c1", fit: [{ directionId: "d1", level: "some", reason: "Hiring for onboarding." }] }] }, refuses: { companies: [{ id: "c1", fit: [], goals: { level: "fits", reason: "x" } }] } },
   { step: "company fit with goals", schema: companyFitSchema(true), reads: { companies: [{ id: "c1", fit: [], goals: { level: "fits", reason: "A clinic software company." } }] }, refuses: { companies: [{ id: "c1", fit: [] }] } },
   { step: "role fit (v1)", schema: roleFitSchema("v1"), reads: { postings: [posting] }, refuses: { postings: [{ ...posting, stretch: [] }] } },

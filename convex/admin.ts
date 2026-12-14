@@ -2,14 +2,19 @@ import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { aiTask, reasoningLevel } from "./aiTasks";
 import { saveDefault, saveTask } from "./aiSettings";
+import { modelFor } from "./aiSettings";
 import { isKind, itemStatus } from "./itemShapes";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { publicHost, publicRedirect, publicUrl, viaReader } from "./boards";
 import { addCoverage, type CoverageTotals, coverageOf, noCoverage } from "./boardFinder";
 import { braveKeyFor } from "./braveKey";
-import { directionTitles, readCompany, startPass, workAreaOf } from "./enrich";
+import { cleanCompanyIndustry, cleanCompanySize, directionTitles, readCompany, startPass, workAreaOf } from "./enrich";
 import { refreshesFit } from "./discovery";
+import { ACTIVITIES, countryCode, INDUSTRIES, SIZES } from "./limitBuckets";
+import { chatJson, withBackoff } from "./metering";
+import { orNull, replyOf, string, strings } from "./replyJson";
+import { cleanDetails } from "./roleDetails";
 import { screenCompanies } from "./screening";
 import { rankAgainFor, ranker, saveStretch } from "./roles";
 import { rubric } from "./roleRubric";
@@ -539,5 +544,242 @@ export const clearRoleQueue = internalMutation({
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, internal.admin.clearRoleQueue, { workspaceId, ...(onlyIneligible ? { onlyIneligible } : {}), cursor: page.continueCursor });
     return cleared;
+  },
+});
+
+// Operator: flip a limit between Firm (hard blocker) and Preference, then refresh role ranks for the workspace.
+export const setLimitFirm = internalMutation({
+  args: { id: v.id("items"), firm: v.boolean() },
+  handler: async (ctx, { id, firm }) => {
+    const item = await ctx.db.get(id);
+    if (!item || !isKind("limit")(item)) throw new Error("Not a limit.");
+    await ctx.db.patch(id, { data: { ...item.data, firm, edited: true } });
+    await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId: item.workspaceId });
+  },
+});
+
+export const COMPANY_CLASSIFY_SCHEMA = replyOf("company_classify", "companies", { id: string, industry: string, size: string });
+export const ROLE_DETAILS_BACKFILL_SCHEMA = replyOf("role_details_backfill", "postings", {
+  id: string,
+  activities: strings,
+  citizenship: strings,
+  hoursPerWeek: orNull("number"),
+});
+
+const COMPANY_CLASSIFY_PROMPT = `Classify each company into:
+- "industry": best-matching primary industry from ${INDUSTRIES.map((x) => `"${x}"`).join("|")}, or "" if truly unknown.
+- "size": approximate employee headcount bucket from ${SIZES.map((x) => `"${x}"`).join("|")}, or "" if unknown.
+Use the given summary, site description, domain, and general knowledge of well-known companies. Reply with JSON only: {"companies":[{"id":"...","industry":"...","size":"..."}]}.`;
+
+const ROLE_DETAILS_BACKFILL_PROMPT = `Read each job posting description and extract only these three practical facts:
+- "activities": which of these activities are a real part of the job as described, from ${ACTIVITIES.map((a) => `"${a}"`).join("|")} ([] when none of them are a real part of the job)
+- "citizenship": ISO 3166-1 alpha-2 country codes when the posting explicitly requires citizenship of specific countries (e.g. ["US"]), or [] when no citizenship requirement is stated
+- "hoursPerWeek": expected weekly hours as a number only when explicitly stated (else null)
+Reply with JSON only: {"postings":[{"id":"...","activities":[...],"citizenship":[...],"hoursPerWeek":null}]}.`;
+
+export const companyBackfillBatch = internalQuery({
+  args: { workspaceId: v.id("workspaces"), watchedOnly: v.optional(v.boolean()) },
+  handler: async (ctx, { workspaceId, watchedOnly = true }) => {
+    const all = await ctx.db.query("companies").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect();
+    return all
+      .filter((c) => {
+        if (c.archived || c.screened?.employer === false) return false;
+        if (watchedOnly && c.rating?.value !== "excited" && c.rating?.value !== "maybe") return false;
+        return !c.details?.industry || !c.details?.size;
+      })
+      .map((c) => ({
+        id: c._id,
+        name: c.name,
+        ...(c.domain ? { domain: c.domain } : {}),
+        ...(c.foundedYear ? { foundedYear: c.foundedYear } : {}),
+        ...(c.details?.summary ? { summary: c.details.summary } : {}),
+        ...(c.details?.siteDescription ? { siteDescription: c.details.siteDescription } : {}),
+      }));
+  },
+});
+
+export const saveCompanyFacts = internalMutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    updates: v.array(v.object({ id: v.id("companies"), industry: v.optional(v.string()), size: v.optional(v.string()) })),
+  },
+  handler: async (ctx, { workspaceId, updates }) => {
+    const changed: Id<"companies">[] = [];
+    const now = Date.now();
+    for (const u of updates) {
+      const c = await ctx.db.get(u.id);
+      if (!c || c.workspaceId !== workspaceId) continue;
+      const industry = cleanCompanyIndustry(u.industry) ?? c.details?.industry;
+      const size = cleanCompanySize(u.size) ?? c.details?.size;
+      if (industry === c.details?.industry && size === c.details?.size) continue;
+      const details = c.details
+        ? { ...c.details, ...(industry ? { industry } : {}), ...(size ? { size } : {}) }
+        : { sources: [], at: now, ...(industry ? { industry } : {}), ...(size ? { size } : {}) };
+      await ctx.db.patch(c._id, { details });
+      if (c.rating?.value === "excited" || c.rating?.value === "maybe") changed.push(c._id);
+    }
+    if (changed.length) await ctx.scheduler.runAfter(0, internal.roles.refreshRanks, { workspaceId, companyIds: changed });
+    return changed.length;
+  },
+});
+
+type CompanyBackfillItem = { id: Id<"companies">; name: string; domain?: string; foundedYear?: number; summary?: string; siteDescription?: string };
+
+// Operator: classify watched (or all) companies into structured industry and size buckets from existing summaries,
+// then refresh role ranks so "Check the industry" and company-size unknowns clear immediately.
+export const backfillCompanyDetails = internalAction({
+  args: { workspaceId: v.id("workspaces"), watchedOnly: v.optional(v.boolean()) },
+  handler: async (ctx, { workspaceId, watchedOnly = true }): Promise<{ total: number; updated: number; costUsd: number }> => {
+    const todo: CompanyBackfillItem[] = await ctx.runQuery(internal.admin.companyBackfillBatch, { workspaceId, watchedOnly });
+    if (!todo.length) return { total: 0, updated: 0, costUsd: 0 };
+    const choice = await modelFor(ctx, workspaceId, "companies");
+    let updated = 0;
+    let costUsd = 0;
+    for (let i = 0; i < todo.length; i += 25) {
+      const batch = todo.slice(i, i + 25);
+      const reply = await withBackoff(() =>
+        chatJson<{ companies?: { id?: string; industry?: string; size?: string }[] }>(ctx, {
+          workspaceId,
+          purpose: "company classification",
+          model: choice.model,
+          reasoning: choice.reasoning,
+          schema: COMPANY_CLASSIFY_SCHEMA,
+          messages: [
+            { role: "system", content: COMPANY_CLASSIFY_PROMPT },
+            { role: "user", content: JSON.stringify(batch) },
+          ],
+        }),
+      );
+      costUsd += reply.costUsd;
+      const byId = new Map((reply.out.companies ?? []).map((x) => [String(x.id), x]));
+      const updates = batch.flatMap((c) => {
+        const r = byId.get(String(c.id));
+        const industry = cleanCompanyIndustry(r?.industry);
+        const size = cleanCompanySize(r?.size);
+        return industry || size ? [{ id: c.id, ...(industry ? { industry } : {}), ...(size ? { size } : {}) }] : [];
+      });
+      if (updates.length) updated += (await ctx.runMutation(internal.admin.saveCompanyFacts, { workspaceId, updates })) as number;
+    }
+    return { total: todo.length, updated, costUsd };
+  },
+});
+
+export const roleDetailsBackfillBatch = internalQuery({
+  args: { workspaceId: v.id("workspaces"), cursor: v.union(v.string(), v.null()), limit: v.optional(v.number()) },
+  handler: async (ctx, { workspaceId, cursor, limit = 12 }) => {
+    const page = await ctx.db
+      .query("roleRanks")
+      .withIndex("by_score", (q) => q.eq("workspaceId", workspaceId).eq("directionId", undefined).eq("state", "judged"))
+      .order("desc")
+      .paginate({ cursor, numItems: Math.max(limit * 3, 40) });
+    const items: { id: Id<"postings">; title: string; description: string }[] = [];
+    for (const row of page.page) {
+      if (items.length >= limit) break;
+      const p = await ctx.db.get(row.postingId);
+      if (!p || p.workspaceId !== workspaceId || p.closedAt !== undefined || !p.hasDescription) continue;
+      if (p.details?.activities !== undefined && p.details?.citizenship !== undefined) continue;
+      const text = await ctx.db.query("postingTexts").withIndex("by_posting", (q) => q.eq("postingId", p._id)).unique();
+      const description = text?.clean ?? text?.text;
+      if (!description) continue;
+      items.push({ id: p._id, title: p.title, description: description.slice(0, 6000) });
+    }
+    return { items, isDone: page.isDone, cursor: page.continueCursor };
+  },
+});
+
+export const saveRoleDetailsBackfill = internalMutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    updates: v.array(v.object({ id: v.id("postings"), activities: v.array(v.string()), citizenship: v.array(v.string()), hoursPerWeek: v.optional(v.number()) })),
+  },
+  handler: async (ctx, { workspaceId, updates }) => {
+    const rank = await ranker(ctx, workspaceId);
+    const now = Date.now();
+    let updated = 0;
+    for (const u of updates) {
+      const p = await ctx.db.get(u.id);
+      if (!p || p.workspaceId !== workspaceId || p.closedAt !== undefined) continue;
+      const cleaned = cleanDetails({ activities: u.activities, citizenship: u.citizenship, hoursPerWeek: u.hoursPerWeek });
+      const activities = cleaned.activities ?? [];
+      const citizenship = cleaned.citizenship ?? [];
+      const nextDetails = {
+        ...(p.details ?? { at: now }),
+        activities,
+        citizenship,
+        ...(cleaned.hoursPerWeek !== undefined ? { hoursPerWeek: cleaned.hoursPerWeek } : {}),
+      };
+      await ctx.db.patch(p._id, { details: nextDetails });
+      await rank.sync({ ...p, details: nextDetails });
+      updated++;
+    }
+    return updated;
+  },
+});
+
+// Operator: lightweight detail-only backfill for already-judged open roles (activities, citizenship, hoursPerWeek)
+// without changing any fit verdicts or scores. Processes top-scored roles first and self-schedules across action slices.
+export const backfillRoleDetails = internalAction({
+  args: {
+    workspaceId: v.id("workspaces"),
+    cursor: v.optional(v.union(v.string(), v.null())),
+    maxRoles: v.optional(v.number()),
+    doneSoFar: v.optional(v.number()),
+    costSoFar: v.optional(v.number()),
+  },
+  handler: async (ctx, { workspaceId, cursor = null, maxRoles, doneSoFar = 0, costSoFar = 0 }): Promise<{ updated: number; costUsd: number; done: boolean }> => {
+    const choice = await modelFor(ctx, workspaceId, "companies");
+    const deadline = Date.now() + 5 * 60 * 1000;
+    let nextCursor: string | null = cursor;
+    let updated = doneSoFar;
+    let costUsd = costSoFar;
+    let isDone = false;
+    while (!isDone && Date.now() < deadline) {
+      if (maxRoles !== undefined && updated >= maxRoles) break;
+      const batch: { items: { id: Id<"postings">; title: string; description: string }[]; isDone: boolean; cursor: string } = await ctx.runQuery(
+        internal.admin.roleDetailsBackfillBatch,
+        { workspaceId, cursor: nextCursor, limit: 12 },
+      );
+      nextCursor = batch.cursor;
+      isDone = batch.isDone;
+      if (!batch.items.length) continue;
+      const reply = await withBackoff(() =>
+        chatJson<{ postings?: { id?: string; activities?: string[]; citizenship?: string[]; hoursPerWeek?: number | null }[] }>(ctx, {
+          workspaceId,
+          purpose: "role details backfill",
+          model: choice.model,
+          reasoning: choice.reasoning,
+          schema: ROLE_DETAILS_BACKFILL_SCHEMA,
+          messages: [
+            { role: "system", content: ROLE_DETAILS_BACKFILL_PROMPT },
+            { role: "user", content: JSON.stringify(batch.items) },
+          ],
+        }),
+      );
+      costUsd += reply.costUsd;
+      const byId = new Map((reply.out.postings ?? []).map((x) => [String(x.id), x]));
+      const updates = batch.items.map((item) => {
+        const r = byId.get(String(item.id));
+        const citizenship = Array.isArray(r?.citizenship) ? r.citizenship.map((c) => countryCode(c)).filter((c): c is string => !!c) : [];
+        const activities = Array.isArray(r?.activities) ? r.activities : [];
+        return {
+          id: item.id,
+          activities,
+          citizenship,
+          ...(typeof r?.hoursPerWeek === "number" && Number.isFinite(r.hoursPerWeek) ? { hoursPerWeek: r.hoursPerWeek } : {}),
+        };
+      });
+      updated += (await ctx.runMutation(internal.admin.saveRoleDetailsBackfill, { workspaceId, updates })) as number;
+    }
+    const more = !isDone && (maxRoles === undefined || updated < maxRoles);
+    if (more) {
+      await ctx.scheduler.runAfter(0, internal.admin.backfillRoleDetails, {
+        workspaceId,
+        cursor: nextCursor,
+        ...(maxRoles !== undefined ? { maxRoles } : {}),
+        doneSoFar: updated,
+        costSoFar: costUsd,
+      });
+    }
+    return { updated, costUsd, done: !more };
   },
 });
